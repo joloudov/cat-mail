@@ -300,6 +300,14 @@ pub fn checked_messages(w: Window) -> Vec<MessageSummary> {
         .with(|c| w.local::<Listing>().with(|l| l.checked(&c.0)))
 }
 
+/// Returns the messages a drag of the row `id` carries: the checked messages when it is one
+/// of them, otherwise that message alone.
+pub fn dragged(w: Window, id: MessageId) -> Vec<MessageSummary> {
+    // Tracked: what follows the pointer names them, and follows the checks.
+    w.local::<Checked>()
+        .with(|c| w.local::<Listing>().with(|l| l.dragged(id, &c.0)))
+}
+
 /// Returns the target messages for keyboard shortcuts: checked items, or the selected message.
 pub fn keyed(w: Window) -> Vec<MessageSummary> {
     let selected = w.local::<Selected>().with_untracked(|s| s.0);

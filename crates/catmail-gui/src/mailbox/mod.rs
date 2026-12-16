@@ -7,6 +7,7 @@
 pub mod commands;
 pub mod compose;
 mod draft;
+mod drag;
 mod folder_commands;
 pub mod list;
 mod listing;

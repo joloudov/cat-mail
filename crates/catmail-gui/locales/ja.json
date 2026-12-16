@@ -165,6 +165,7 @@
   "list.clear_search": "検索をクリア",
   "list.results_for": "「%{query}」の検索結果",
   "list.unread_count": "未読 %{count} 件",
+  "list.dragged_count": "%{count} 件のメール",
   "list.outbox_waiting_connection": "接続が回復すると送信を再開します。",
   "list.sync_now": "今すぐ同期",
   "list.syncing": "同期中",

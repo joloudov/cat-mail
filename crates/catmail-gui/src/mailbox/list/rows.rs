@@ -238,7 +238,7 @@ fn message_row(rows: Rows, item: Memo<Option<Line>>) -> impl IntoElement {
     };
     let avatar = move || avatar(rows, message);
     let marks = move || marks(rows, message);
-    row_box(rows, item)
+    crate::mailbox::drag::source(row_box(rows, item), w, id)
         .label(move || {
             SharedString::from(message.with(|m| {
                 m.as_ref()

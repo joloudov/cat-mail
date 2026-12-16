@@ -2,6 +2,7 @@
 
 use catmail_frontend::new_mail::Target;
 use catmail_testkit::{FakeHttp, Reply, response};
+use nsh_core::geometry::{Point, Points, point};
 use nsh_core::notifications::NotificationEvent;
 use nsh_core::{EventKind, EventPayload, PayloadValue, ROOT_ID};
 
@@ -238,6 +239,78 @@ fn archives_the_messages_checked_from_the_heading() {
     wait_until("the server archived them", || {
         mail.on_server("Archive").len() == 2
     });
+}
+
+/// Where the drag of `from` goes to end on the middle of `onto`.
+fn way_onto(app: &nsh_testing::Headless, from: &str, onto: &str) -> Point<Points> {
+    let middle = |selector: &str| {
+        let bounds = app.screen().layout(selector).unwrap().unwrap().bounds;
+        (
+            bounds.origin.x.0 + bounds.size.width.0 / 2.0,
+            bounds.origin.y.0 + bounds.size.height.0 / 2.0,
+        )
+    };
+    let (from, onto) = (middle(from), middle(onto));
+    point(Points(onto.0 - from.0), Points(onto.1 - from.1))
+}
+
+#[test]
+fn a_message_dragged_onto_a_folder_moves_there() {
+    let mail = TestMail::start();
+    let (mut desktop, _main) = mail.open();
+    let app = &mut desktop.app;
+    app.wait_for("3 unread").unwrap();
+
+    let (row, folder) = ("text:Quarterly report", "text:Archive");
+    let way = way_onto(app, row, folder);
+    app.drag(row, way, nsh_testing::DragOptions::default())
+        .unwrap();
+    wait_until("the server has it in Archive", || {
+        mail.on_server("Archive") == ["Quarterly report"]
+    });
+    assert_eq!(mail.on_server("INBOX").len(), 2);
+    app.wait_for_gone(row, WAIT).unwrap();
+}
+
+#[test]
+fn a_checked_message_is_dragged_with_the_others_checked() {
+    let mail = TestMail::start();
+    let (mut desktop, _main) = mail.open();
+    let app = &mut desktop.app;
+    app.wait_for("3 unread").unwrap();
+
+    app.press("label:Select >> nth=0").unwrap();
+    app.press("label:Select >> nth=1").unwrap();
+    app.press("label:Select >> nth=2").unwrap();
+    let (row, folder) = ("text:Quarterly report", "text:Archive");
+    assert!(!app.screen().shows("3 messages"));
+    let way = way_onto(app, row, folder);
+    app.drag_and_hold(row, way, nsh_testing::DragOptions::default())
+        .unwrap();
+    // What follows the pointer says how many are dragged.
+    app.wait_for_within("3 messages", WAIT).unwrap();
+    app.drop_held().unwrap();
+    wait_until("the server has all three in Archive", || {
+        mail.on_server("Archive").len() == 3
+    });
+    assert!(mail.on_server("INBOX").is_empty());
+}
+
+#[test]
+fn a_message_dropped_on_its_own_folder_stays() {
+    let mail = TestMail::start();
+    let (mut desktop, _main) = mail.open();
+    let app = &mut desktop.app;
+    app.wait_for("3 unread").unwrap();
+
+    // The account's Inbox, below All Inboxes: where the message already is.
+    let (row, folder) = ("text:Quarterly report", "text:Inbox >> nth=1");
+    let way = way_onto(app, row, folder);
+    app.drag(row, way, nsh_testing::DragOptions::default())
+        .unwrap();
+    app.wait(std::time::Duration::from_millis(500)).unwrap();
+    assert_eq!(mail.on_server("INBOX").len(), 3);
+    assert!(app.screen().shows("Quarterly report"));
 }
 
 #[test]

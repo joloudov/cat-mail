@@ -116,6 +116,15 @@ impl Listing {
         selected.into_iter().cloned().collect()
     }
 
+    /// Returns the messages a drag of the row `row` carries: every checked message when
+    /// `row` is one of them, otherwise `row` alone.
+    pub fn dragged(&self, row: MessageId, checked: &HashSet<MessageId>) -> Vec<MessageSummary> {
+        if checked.contains(&row) {
+            return self.checked(checked);
+        }
+        self.message(row).into_iter().cloned().collect()
+    }
+
     pub fn len(&self) -> usize {
         self.lines.len()
     }
@@ -871,6 +880,23 @@ mod tests {
         list.checked.clear();
         list.selected = Some(RowId::Draft(catmail_core::DraftId(2)));
         assert!(keyed(&list).is_empty());
+    }
+
+    #[test]
+    fn a_drag_carries_its_row_or_every_checked_message_when_the_row_is_checked() {
+        let (mut list, first) = List::new();
+        list.load(&first, &[1, 2, 3]);
+        let dragged = |list: &List, row: i64| -> Vec<i64> {
+            let dragged = list.listing.dragged(MessageId(row), &list.checked);
+            dragged.iter().map(|m| m.id.0).collect()
+        };
+        assert_eq!(dragged(&list, 2), [2]);
+        list.checked = HashSet::from([MessageId(3), MessageId(1)]);
+        assert_eq!(dragged(&list, 3), [1, 3]);
+        // A row that isn't checked goes alone, and leaves the checked ones where they are.
+        assert_eq!(dragged(&list, 2), [2]);
+        // A row that has left the list carries nothing.
+        assert!(dragged(&list, 9).is_empty());
     }
 
     #[test]

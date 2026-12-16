@@ -287,6 +287,15 @@ pub fn outbox_status(entry: &OutboxEntry) -> (Text, Option<Severity>) {
     (text, severity)
 }
 
+/// Returns what follows the pointer while `messages` are dragged: the subject of one
+/// message, or how many there are.
+pub fn dragged_label(messages: &[MessageSummary]) -> Text {
+    match messages {
+        [one] => crate::format::subject(one.subject.as_deref()),
+        many => Text::key("list.dragged_count").arg("count", many.len()),
+    }
+}
+
 /// Returns the empty-state message when `source` yields no rows under `filter`.
 pub fn empty_text(source: Option<&Source>, filter: FlagFilter) -> Text {
     Text::key(match source {
