@@ -27,6 +27,7 @@ use crate::buttons::{
 use crate::engine::client;
 use crate::icons::{Icon, icon};
 use crate::mailbox::compose;
+use crate::mailbox::drag;
 use crate::mailbox::folder_commands::{folder_menu, rename_selected};
 use crate::mailbox::listing::{self, SelectedPlace};
 use crate::mailbox::update::update_button;
@@ -472,10 +473,13 @@ fn place_row(w: Window, item: ReadSignal<Item>) -> View {
         place.is_some() && w.local::<SelectedPlace>().with(|p| p.0) == place
     };
     let open = move || item.with(|i| i.open == Some(true));
-    menu_item(
+    let folder = move || item.with_untracked(|i| i.folder);
+    // A folder that would take the messages dragged over it is lit as the selected one is.
+    let lit = move || selected() || drag::over(w, item.with(|i| i.folder));
+    let row = menu_item(
         move || item.with(|i| i.icon).into(),
         move || item.with(|i| i18n::text(&i.label)),
-        selected,
+        lit,
     )
     // Single-click selects the place; double-click also toggles its subfolder disclosure.
     .on_press(move |press: &PressEvent| {
@@ -517,7 +521,8 @@ fn place_row(w: Window, item: ReadSignal<Item>) -> View {
             )
             .mr(px(-4.0))
         },
-    ))
+    ));
+    drag::destination(row, w, folder)
 }
 
 /// Shows a badge beside Settings with the count of unreviewed AI-proposed rule drafts, opening Settings › Rules on click.

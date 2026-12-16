@@ -75,6 +75,7 @@ Win32 和 WebView2。它起初是
 - [x] Reply、Reply all、Forward（Ctrl+R、Ctrl+Shift+R、Ctrl+Shift+F）
 - [x] 打开即已读；归档、删除、移动、去掉标签后打开下一封（`Removal`）；永久删除先确认（`form::confirmed`）
 - [x] "Move to"、"Labels"对话框
+- [x] 把邮件（或勾选的那些）拖到侧栏的文件夹上移动（`mailbox/drag.rs`，nsh 0.10.0 的拖放）。折叠着的文件夹不会在拖动经过时展开
 - [x] 服务器拒绝的改动用通知说明。⚠️ nsh-base 只有无样式的 toast 原件，通知的样式和计时在 `toast.rs`；出错也
       改成通知，不再写在侧栏底部
 - [x] 远程图片：先显示缓存里的；点击后逐批显示，换邮件即取消。不重新载入页面：页面早就请求了这些图片，

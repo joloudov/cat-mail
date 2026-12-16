@@ -165,6 +165,7 @@
   "list.clear_search": "清除搜尋",
   "list.results_for": "「%{query}」的搜尋結果",
   "list.unread_count": "%{count} 封未讀",
+  "list.dragged_count": "%{count} 封郵件",
   "list.outbox_waiting_connection": "連線恢復後將會繼續寄出。",
   "list.sync_now": "立即同步",
   "list.syncing": "正在同步",

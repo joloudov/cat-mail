@@ -165,6 +165,7 @@
   "list.clear_search": "Clear search",
   "list.results_for": "Results for “%{query}”",
   "list.unread_count": "%{count} unread",
+  "list.dragged_count": "%{count} messages",
   "list.outbox_waiting_connection": "Sending resumes when the connection is back.",
   "list.sync_now": "Sync now",
   "list.syncing": "Syncing",
