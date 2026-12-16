@@ -1,6 +1,8 @@
 //! Headless tests for mail rules, AI-proposed rule draft review, and sender blocking.
 
 use catmail_core::{Rule, RuleActions, RuleCriteria, RuleSpec, RuleState};
+use nsh_core::geometry::{Point, Points, point};
+use nsh_testing::{DragOptions, Headless};
 
 use super::{TestMail, WAIT, answer, asked, open_message, wait_until};
 
@@ -454,4 +456,142 @@ fn a_rules_menu_closes_when_its_rule_is_deleted() {
         app.menu().is_none(),
         "the menu of a deleted rule stayed open"
     );
+}
+
+/// Makes three rules that run in the order bob, carol, dave, and opens Settings › Rules.
+fn three_rules(mail: &TestMail) -> super::Desktop {
+    let account = mail.account.unwrap();
+    for from in ["bob", "carol", "dave"] {
+        let spec = RuleSpec {
+            criteria: RuleCriteria {
+                from: from.into(),
+                ..RuleCriteria::default()
+            },
+            ..from_bob(mark_read())
+        };
+        pollster::block_on(mail.client.create_rule(account, spec)).unwrap();
+    }
+    let (mut desktop, _main) = mail.open();
+    let app = &mut desktop.app;
+    app.press_key("mod+,").unwrap();
+    app.press("Rules").unwrap();
+    app.wait_for_within("From dave", WAIT).unwrap();
+    desktop
+}
+
+/// Who the rules are from, in the order they run.
+fn order(mail: &TestMail) -> Vec<String> {
+    let rules = mail.rules();
+    rules.into_iter().map(|r| r.spec.criteria.from).collect()
+}
+
+/// Where a drag of the title of the rule from `from` goes to end `below` the middle of
+/// the row of the rule from `onto` (above it when negative). A row's menu button sits at
+/// the middle of its height.
+fn way_to_row(app: &Headless, from: &str, onto: &str, below: f32) -> Point<Points> {
+    let middle = |selector: &str| {
+        let bounds = app.screen().layout(selector).unwrap().unwrap().bounds;
+        (
+            bounds.origin.x.0 + bounds.size.width.0 / 2.0,
+            bounds.origin.y.0 + bounds.size.height.0 / 2.0,
+        )
+    };
+    let from = middle(&format!("text:From {from}"));
+    let onto = middle(&format!("label:More for “From {onto}”")).1 + below;
+    // Straight down or up: the pointer stays over the titles.
+    point(Points(0.0), Points(onto - from.1))
+}
+
+#[test]
+fn a_rule_dragged_onto_another_runs_before_or_after_it() {
+    let mail = TestMail::start();
+    let mut desktop = three_rules(&mail);
+    let app = &mut desktop.app;
+    assert_eq!(order(&mail), ["bob", "carol", "dave"]);
+
+    // On the upper half of a row: before it.
+    let way = way_to_row(app, "dave", "bob", -6.0);
+    app.drag("text:From dave", way, DragOptions::default())
+        .unwrap();
+    wait_until("dave runs first", || {
+        order(&mail) == ["dave", "bob", "carol"]
+    });
+    // The rows follow.
+    wait_until("the rows are in the new order", || {
+        let top = |app: &Headless, from: &str| {
+            let row = app.screen().layout(&format!("text:From {from}"));
+            row.unwrap().unwrap().bounds.origin.y.0
+        };
+        app.wait(std::time::Duration::from_millis(20)).unwrap();
+        top(app, "dave") < top(app, "bob") && top(app, "bob") < top(app, "carol")
+    });
+
+    // On the lower half: after it. The handle at the end of the row drags it too.
+    let handle = "label:More for “From dave”";
+    let from = app.screen().layout(handle).unwrap().unwrap().bounds;
+    let onto = "label:More for “From carol”";
+    let onto = app.screen().layout(onto).unwrap().unwrap().bounds;
+    let way = point(Points(0.0), Points(onto.origin.y.0 - from.origin.y.0 + 6.0));
+    app.drag(handle, way, DragOptions::default()).unwrap();
+    wait_until("dave runs last", || {
+        order(&mail) == ["bob", "carol", "dave"]
+    });
+    // Dragging the handle didn't press it.
+    assert!(app.menu().is_none());
+}
+
+#[test]
+fn a_line_shows_where_a_dragged_rule_would_go_and_only_where_it_would_move() {
+    let mail = TestMail::start();
+    let mut desktop = three_rules(&mail);
+    let app = &mut desktop.app;
+    let gap = |app: &Headless| app.screen().layout("id:rule-gap").unwrap();
+
+    assert!(gap(app).is_none());
+    let way = way_to_row(app, "dave", "bob", 6.0);
+    app.drag_and_hold("text:From dave", way, DragOptions::default())
+        .unwrap();
+    app.wait_for_within("id:rule-gap", WAIT).unwrap();
+    // Below bob's row, above carol's title.
+    let line = gap(app).unwrap().bounds.origin.y.0;
+    let top = |app: &Headless, from: &str| {
+        let row = app.screen().layout(&format!("text:From {from} >> nth=0"));
+        row.unwrap().unwrap().bounds.origin.y.0
+    };
+    assert!(top(app, "bob") < line && line < top(app, "carol"));
+    app.drop_held().unwrap();
+    wait_until("dave runs second", || {
+        order(&mail) == ["bob", "dave", "carol"]
+    });
+    app.wait_for_gone("id:rule-gap", WAIT).unwrap();
+
+    // The gap below bob is where dave already is: no line, and the drop moves nothing.
+    let way = way_to_row(app, "dave", "bob", 6.0);
+    app.drag_and_hold("text:From dave", way, DragOptions::default())
+        .unwrap();
+    app.wait(std::time::Duration::from_millis(300)).unwrap();
+    assert!(gap(app).is_none());
+    app.drop_held().unwrap();
+    app.wait(std::time::Duration::from_millis(300)).unwrap();
+    assert_eq!(order(&mail), ["bob", "dave", "carol"]);
+}
+
+#[test]
+fn escape_ends_a_drag_of_a_rule_and_leaves_settings_open() {
+    let mail = TestMail::start();
+    let mut desktop = three_rules(&mail);
+    let app = &mut desktop.app;
+
+    let way = way_to_row(app, "dave", "bob", -6.0);
+    app.drag_and_hold("text:From dave", way, DragOptions::default())
+        .unwrap();
+    app.wait_for_within("id:rule-gap", WAIT).unwrap();
+    app.press_key("Escape").unwrap();
+    app.wait_for_gone("id:rule-gap", WAIT).unwrap();
+    assert!(app.screen().shows("From bob"), "Escape closed Settings");
+    // Letting go afterwards drops nothing.
+    let _ = app.drop_held();
+    app.wait(std::time::Duration::from_millis(300)).unwrap();
+    assert_eq!(order(&mail), ["bob", "carol", "dave"]);
+    assert!(app.screen().shows("From bob"));
 }

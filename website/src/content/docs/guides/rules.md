@@ -39,6 +39,7 @@ Check **Also apply to mail already in the Inbox** to sort matching messages righ
 
 Rules belong to a single account and run from top to bottom in **Settings › Rules**. Use each
 rule's menu to **Move up**, **Move down**, edit, or delete it, or toggle its switch to pause it.
+You can also drag a rule onto another one of the same account to put it before or after that rule.
 
 - Rules run on new mail arriving in the Inbox during sync, including mail that arrived while
   catmail was closed. Initial sync never runs rules, so existing mail isn't moved unexpectedly.
