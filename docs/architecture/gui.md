@@ -529,8 +529,9 @@ From 是条目实际发出用的身份（`OutboxEntry::identity`），叫法和�
 - 设置放在 `catmail_frontend::settings::watched::Watched` 里：视图读当前值和开始跟随在同一把锁下，改设置、排队写文件、
   通知跟随者也在同一把锁下。两个窗口的线程同时改设置时，各视图按改的先后收到，最后停在最新的值上，文件写的
   也是最新的；读和跟随之间的修改不会漏掉。外壳里的 MCP 状态也用它。
-- **Ctrl+,** 打开设置。没有文字大小的设置：`run_app` 不给应用调整字号（nsh 只在嵌入的 `AppView` 上有
-  `set_font_scale`），以前的设置不生效，已经去掉。
+- **Ctrl+,** 打开设置。没有文字大小的设置：以前 `run_app` 不给应用调整字号（nsh 只在嵌入的 `AppView` 上有
+  `set_font_scale`），那时的设置不生效，已经去掉。nsh 0.10.0 起应用自己也能调（`element::set_font_scale`），
+  设置还没加回来。
 - **主题都从终端调色板推导**（`catmail_frontend::settings::theme`）：背景、前景和 16 个 ANSI 色推导出全部颜色；内置主题
   也写成调色板。导入按内容识别 Alacritty、kitty、Ghostty、WezTerm、Windows Terminal、iTerm2、foot、Xresources、
   base16 / base24 和主题 JSON，结果写进主题目录（可手工修改，启动时读取）。主题文件的格式沿用 gpui-kit 的主题
@@ -636,7 +637,6 @@ password；一个服务商都没有时直接是密码表单。内容在窗口里
 
 应用里有些值抄自 nsh 的内部实现，nsh 改了不会报错，只会悄悄对不上。升级 nsh 时逐条看一遍：
 
-- nsh 给 `run_app` 的应用文字大小（引擎里的 `set_font_scale` 或等价的）以后，可以再加文字大小的设置。
 - Windows 的 Ctrl+Q：nsh 不用应用菜单也接它（或让应用绑）以后，去掉 `win32.rs` 的 `WH_GETMESSAGE` hook。
 - Linux 的 SIGTERM 现在由 nsh 直接关窗口：nsh 让它也经过 `on_quit_request` 以后，写信窗口就能先存（见[后台运行 / 退出](background.md#退出)）。
 - nsh 的 Linux 通知在沙箱里走 portal、GNOME Shell 和 portal 的点击（`ActivateAction`）也回到应用以后，Linux 也换成

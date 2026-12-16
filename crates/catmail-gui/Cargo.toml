@@ -46,6 +46,7 @@ tempfile.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+gio.workspace = true
 glib-unix.workspace = true
 nsh-platform-linux.workspace = true
 
