@@ -25,6 +25,7 @@ On a Mac, use `Cmd` instead of `Ctrl`.
 | Sync now | `F5` or `Ctrl+Shift+N` |
 | Close the message | `Esc` |
 | Settings | `Ctrl+,` |
+| Larger, smaller or default text size (any window) | `Ctrl++` / `Ctrl+-` / `Ctrl+0` |
 
 ## Composer
 

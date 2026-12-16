@@ -29,7 +29,6 @@ Win32 和 WebView2。它起初是
 
 - [x] 迁至 nsh `run_app`（#413，替代早期的平台自建循环与单窗口 `AppView`）：隐藏根常驻，用 `open_window` 打开主窗口和写信窗口；共用一个引擎，各窗口用 `shell::local` 隔离状态，退出时先保存写信窗口再关闭引擎。⚠️ 已知缺口与变通（详见 [gui.md](../../docs/architecture/gui.md#已知问题与上游)）：
       - Linux 收到 SIGTERM 时 nsh 直接关窗，写信窗口来不及保存；无会话管理器询问时注销亦然
-      - 全局字号缩放的设置项已移除（当时 `set_font_scale` 仅支持嵌入的 `AppView`）；nsh 0.10.0 起应用也能调，设置项待加回
       - Windows 通过 `WH_GETMESSAGE` hook 补齐 Ctrl+Q（nsh 仅在菜单栏 Quit 项绑定且不开放应用自定义）
       - 操作底层工具包对象时从全局句柄获取（如 GTK `gio::Application`、AppKit `NSApp`、Win32 message-only 窗口），用于 GApplication action 与 Wayland 激活等
       - 部分平台原生行为待真机验证：macOS（菜单栏、Sparkle 安装并重启、注销询问、输入框失焦、nsh 通知）、Windows（Ctrl+Q / Ctrl+W、托盘、toast 及其点击、窗口图标）与 Linux 画面表现
@@ -37,7 +36,7 @@ Win32 和 WebView2。它起初是
 - [x] 引擎异步打开（`open_async`）：先显示窗口，打不开时显示原因
 - [x] 单实例（`catmail_frontend::system::instance`）：再次启动时唤起已有窗口；Wayland 下用启动方的 activation token 获得焦点
 - [x] 日志写进数据目录（`logging::write_file`）
-- [x] 读 `settings.json`，应用外观和主题（`set_tokens`、`set_color_scheme`）
+- [x] 读 `settings.json`，应用外观、主题和文字大小（`set_tokens`、`set_color_scheme`、`set_font_scale`）
 - [x] 图标：Heroicons SVG，`include_str!` 后用 nsh 的 `svg` 画，`currentColor` 跟随文字色（`icons.rs`）
 
 ## P2 侧栏（gui.md「侧栏」）
@@ -108,7 +107,7 @@ Win32 和 WebView2。它起初是
 
 ## P7 设置与主题（gui.md「主题与设置」）
 
-- [x] 设置对话框：General、Appearance、Accounts、Reading、Rules、Agents、About；Ctrl+,。改了就写回
+- [x] 设置对话框：General、Appearance、Accounts、Reading、Rules、Agents、About；Ctrl+,，Ctrl + / Ctrl − / Ctrl 0 改文字大小。改了就写回
       `settings.json`，所有窗口（包括写信窗口）随之更新。下拉选择是原生的 `popup_menu`，当前项打勾
 - [x] 主题：gpui-kit 主题 JSON 的颜色键映射到 shadcn 的 token，再加上应用自己的，经 `set_theme_overrides` 给每个视图；
       导入各种终端配色格式

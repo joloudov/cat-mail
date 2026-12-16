@@ -1,15 +1,17 @@
-//! Settings › Appearance section: light/dark mode, theme selection, and terminal theme import.
+//! Settings › Appearance section: light/dark mode, theme selection, terminal theme import,
+//! and text size.
 
 use std::rc::Rc;
 
 use catmail_frontend::mailbox::folders::FolderIcon;
-use catmail_frontend::settings::Appearance;
 use catmail_frontend::settings::theme::{
     ImportCandidate, Rgb, Rgba, Swatch, TerminalPalette, ThemeEntry, file_name, import_title,
     read_import,
 };
+use catmail_frontend::settings::{Appearance, TEXT_SIZES, text_size_label};
 use nsh_base::theme;
 use nsh_core::Color;
+use nsh_core::element::desktop::MenuItem;
 use nsh_core::element::open_path;
 use nsh_core::file_dialog::OpenDialog;
 use nsh_core::geometry::relative;
@@ -139,6 +141,33 @@ fn themes_pane(
                 )
                 .child(help(i18n::key("settings.appearance.import_help"))),
         )
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .child(section_title(i18n::key("settings.appearance.text_size")).flex_1())
+                .child(
+                    form::menu_field(
+                        i18n::key("settings.appearance.text_size"),
+                        move || i18n::text(&prefs(w, |s| text_size_label(s.text_size))),
+                        move || choose_text_size(w),
+                    )
+                    .w(px(160.0)),
+                ),
+        )
+}
+
+fn choose_text_size(w: Window) {
+    let current = untracked(|| prefs(w, |s| s.text_size));
+    let items = TEXT_SIZES
+        .iter()
+        .map(|&(size, key)| {
+            MenuItem::new(i18n::t(key))
+                .checked(size == current)
+                .on_select(move || shell::update_settings(|s| s.text_size = size))
+        })
+        .collect();
+    w.open_menu(items);
 }
 
 fn choose_theme(name: String, dark: bool) {

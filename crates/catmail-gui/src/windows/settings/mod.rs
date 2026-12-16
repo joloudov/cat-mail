@@ -4,7 +4,7 @@
 //!
 //! - General: language, open at login (`catmail_frontend::system::autostart`), background
 //!   residency, notifications, and backup/restore (`crate::windows::backup`).
-//! - `appearance`: light/dark mode, built-in themes, and terminal palette import.
+//! - `appearance`: light/dark mode, built-in themes, terminal palette import, and text size.
 //! - `accounts`: connected accounts, sending identities, and default sender selection.
 //! - `reading`: mark-read behavior and remote image cache management.
 //! - `rules`: agent-proposed rule drafts, active sorting rules, and blocked senders.
@@ -18,7 +18,7 @@ mod appearance;
 mod reading;
 mod rules;
 
-use catmail_frontend::settings::Settings;
+use catmail_frontend::settings::{DEFAULT_TEXT_SIZE, Settings};
 use catmail_frontend::system::autostart::{self, State};
 use futures_util::StreamExt as _;
 use nsh_base::{SwitchElement, theme};
@@ -58,9 +58,23 @@ fn prefs<R>(w: Window, f: impl FnOnce(&Settings) -> R) -> R {
     w.local::<Prefs>().with(|p| f(&p.0))
 }
 
-/// Binds the Settings shortcut (`Cmd+,` / `Ctrl+,`) on the mailbox window.
-pub fn bind_keys(w: Window) {
-    on_key("mod+,", move |_| open(w));
+/// Binds the text size shortcuts (`Ctrl` `+` / `−` / `0`) on any window and, on the
+/// mailbox window, the Settings shortcut (`Cmd+,` / `Ctrl+,`).
+pub fn bind_keys(w: Window, mailbox: bool) {
+    if mailbox {
+        on_key("mod+,", move |_| open(w));
+    }
+    for key in ["mod+=", "mod+plus", "mod+shift+="] {
+        on_key(key, |_| step_text_size(1));
+    }
+    on_key("mod+minus", |_| step_text_size(-1));
+    on_key("mod+0", |_| {
+        shell::update_settings(|s| s.text_size = DEFAULT_TEXT_SIZE);
+    });
+}
+
+fn step_text_size(step: isize) {
+    shell::update_settings(|s| s.text_size = s.stepped_text_size(step));
 }
 
 #[derive(Clone, Copy, Default, PartialEq)]
