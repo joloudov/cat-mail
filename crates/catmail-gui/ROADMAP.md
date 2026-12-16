@@ -29,7 +29,7 @@ Win32 和 WebView2。它起初是
 
 - [x] 迁至 nsh `run_app`（#413，替代早期的平台自建循环与单窗口 `AppView`）：隐藏根常驻，用 `open_window` 打开主窗口和写信窗口；共用一个引擎，各窗口用 `shell::local` 隔离状态，退出时先保存写信窗口再关闭引擎。⚠️ 已知缺口与变通（详见 [gui.md](../../docs/architecture/gui.md#已知问题与上游)）：
       - Linux 收到 SIGTERM 时 nsh 直接关窗，写信窗口来不及保存；无会话管理器询问时注销亦然
-      - 全局字号缩放不可用（`set_font_scale` 仅支持嵌入的 `AppView`，已移除该设置项）
+      - 全局字号缩放的设置项已移除（当时 `set_font_scale` 仅支持嵌入的 `AppView`）；nsh 0.10.0 起应用也能调，设置项待加回
       - Windows 通过 `WH_GETMESSAGE` hook 补齐 Ctrl+Q（nsh 仅在菜单栏 Quit 项绑定且不开放应用自定义）
       - 操作底层工具包对象时从全局句柄获取（如 GTK `gio::Application`、AppKit `NSApp`、Win32 message-only 窗口），用于 GApplication action 与 Wayland 激活等
       - 部分平台原生行为待真机验证：macOS（菜单栏、Sparkle 安装并重启、注销询问、输入框失焦、nsh 通知）、Windows（Ctrl+Q / Ctrl+W、托盘、toast 及其点击、窗口图标）与 Linux 画面表现
