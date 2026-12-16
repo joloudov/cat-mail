@@ -47,6 +47,29 @@ impl Appearance {
     }
 }
 
+/// Text sizes offered, with their translation keys. A size is what text set at
+/// [`DEFAULT_TEXT_SIZE`] pixels comes out at; [`Settings::font_scale`] makes it the scale
+/// every text is drawn at.
+pub const TEXT_SIZES: [(f32, &str); 5] = [
+    (14., "settings.appearance.text_size.smaller"),
+    (15., "settings.appearance.text_size.small"),
+    (16., "settings.appearance.text_size.default"),
+    (17., "settings.appearance.text_size.large"),
+    (18., "settings.appearance.text_size.larger"),
+];
+
+/// Returns the name of an offered text size, or "Custom" for any other size.
+pub fn text_size_label(size: f32) -> Text {
+    let key = TEXT_SIZES
+        .iter()
+        .find(|(offered, _)| *offered == size)
+        .map_or("settings.appearance.text_size.custom", |(_, key)| *key);
+    Text::key(key)
+}
+
+/// Text size of "Default", which follows the system's text size.
+pub const DEFAULT_TEXT_SIZE: f32 = 16.;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -55,6 +78,8 @@ pub struct Settings {
     /// Theme names registered in [`theme::Themes`].
     pub light_theme: String,
     pub dark_theme: String,
+    /// One of [`TEXT_SIZES`], unless the file was edited by hand.
+    pub text_size: f32,
     /// Marks a message read (and syncs via `pending_ops`) when opened.
     pub mark_read_on_open: bool,
     /// Keeps the app syncing and sending in the background after the last window closes.
@@ -91,11 +116,35 @@ impl Default for Settings {
             appearance: Appearance::System,
             light_theme: DEFAULT_LIGHT.into(),
             dark_theme: DEFAULT_DARK.into(),
+            text_size: DEFAULT_TEXT_SIZE,
             mark_read_on_open: true,
             keep_running: true,
             notify_new_mail: true,
             mcp: McpSettings::default(),
         }
+    }
+}
+
+impl Settings {
+    /// Returns the next text size up (`step` 1) or down (-1), within the offered sizes.
+    pub fn stepped_text_size(&self, step: isize) -> f32 {
+        let current = TEXT_SIZES
+            .iter()
+            .position(|(size, _)| *size >= self.text_size)
+            .unwrap_or(TEXT_SIZES.len() - 1);
+        let next = current
+            .saturating_add_signed(step)
+            .min(TEXT_SIZES.len() - 1);
+        TEXT_SIZES[next].0
+    }
+
+    /// Returns the scale text is drawn at in place of the system's text size, or `None`
+    /// at the default size, where the system's applies. A size outside the offered ones
+    /// (a hand-edited file) is held to their range.
+    pub fn font_scale(&self) -> Option<f32> {
+        let (smallest, largest) = (TEXT_SIZES[0].0, TEXT_SIZES[TEXT_SIZES.len() - 1].0);
+        let size = self.text_size.clamp(smallest, largest);
+        (size != DEFAULT_TEXT_SIZE).then(|| size / DEFAULT_TEXT_SIZE)
     }
 }
 
@@ -341,6 +390,7 @@ mod tests {
             language: Language::Fixed(crate::i18n::Locale::ZhHant),
             appearance: Appearance::Dark,
             dark_theme: "Nord".into(),
+            text_size: 18.,
             mark_read_on_open: false,
             mcp: McpSettings {
                 enabled: true,
@@ -463,5 +513,33 @@ mod tests {
         file.write_pending();
         std::fs::set_permissions(file.path(), mode(0o600)).unwrap();
         assert_eq!(file.load().dark_theme, "Nord");
+    }
+
+    #[test]
+    fn text_size_steps_stay_in_range() {
+        let at = |text_size| Settings {
+            text_size,
+            ..Settings::default()
+        };
+        assert_eq!(at(16.).stepped_text_size(1), 17.);
+        assert_eq!(at(16.).stepped_text_size(-1), 15.);
+        assert_eq!(at(18.).stepped_text_size(1), 18.);
+        assert_eq!(at(14.).stepped_text_size(-1), 14.);
+        // A size from a hand-edited file snaps to the offered ones.
+        assert_eq!(at(15.5).stepped_text_size(0), 16.);
+    }
+
+    #[test]
+    fn the_default_text_size_follows_the_system_and_the_others_scale_it() {
+        let at = |text_size| Settings {
+            text_size,
+            ..Settings::default()
+        };
+        assert_eq!(at(16.).font_scale(), None);
+        assert_eq!(at(18.).font_scale(), Some(1.125));
+        assert_eq!(at(14.).font_scale(), Some(0.875));
+        // A hand-edited size stays within the offered range.
+        assert_eq!(at(64.).font_scale(), Some(1.125));
+        assert_eq!(at(-3.).font_scale(), Some(0.875));
     }
 }

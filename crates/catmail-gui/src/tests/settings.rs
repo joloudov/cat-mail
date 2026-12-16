@@ -1,7 +1,7 @@
 //! Headless tests for Settings (appearance, language, accounts, About) and background residency.
 
 use catmail_frontend::i18n::{Language, Locale};
-use catmail_frontend::settings::Appearance;
+use catmail_frontend::settings::{Appearance, DEFAULT_TEXT_SIZE};
 use catmail_frontend::system::tray::Command;
 
 use super::{TestMail, WAIT, wait_until};
@@ -22,6 +22,31 @@ fn settings_change_the_appearance() {
     wait_until("the settings are light", || {
         shell::settings().appearance == Appearance::Light
     });
+}
+
+#[test]
+fn the_text_size_keys_step_it_and_put_it_back() {
+    let mail = TestMail::start();
+    let (mut desktop, _main) = mail.open();
+    let app = &mut desktop.app;
+    app.wait_for("3 unread").unwrap();
+    let height = |app: &mut nsh_testing::Headless| {
+        app.wait(std::time::Duration::from_millis(50)).unwrap();
+        let subject = app.screen().layout("text:Quarterly report").unwrap();
+        subject.unwrap().bounds.size.height.0
+    };
+    let default = height(app);
+    app.press_key("mod+=").unwrap();
+    wait_until("the settings have a larger text", || {
+        shell::settings().text_size > DEFAULT_TEXT_SIZE
+    });
+    // The setting reaches the views: the same line of text is laid out taller.
+    wait_until("the text is larger", || height(app) > default);
+    app.press_key("mod+0").unwrap();
+    wait_until("the settings have the default text size", || {
+        shell::settings().text_size == DEFAULT_TEXT_SIZE
+    });
+    wait_until("the text is as it was", || height(app) == default);
 }
 
 #[test]

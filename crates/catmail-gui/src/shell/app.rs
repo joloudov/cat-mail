@@ -24,7 +24,7 @@ use nsh_core::element::desktop::{
     OpenChange, WindowRef, cancel_quit_request, on_app_quit, on_quit_request, on_reopen,
     open_window, set_quit_mode, window,
 };
-use nsh_core::element::{Owner, Tokens};
+use nsh_core::element::{Owner, Tokens, set_font_scale};
 use nsh_core::prelude::*;
 
 use super::{
@@ -224,10 +224,11 @@ pub(super) fn Catmail() -> impl IntoElement {
     view()
 }
 
-/// Applies the current theme and color scheme to all windows.
+/// Applies the current theme, color scheme and text size to all windows.
 pub(super) fn restyle() {
     let settings = settings();
     set_color_scheme(appearance(&settings));
+    set_font_scale(settings.font_scale());
     let theme = theme_file(&settings)
         .and_then(|file| match nsh_base::Theme::from_json_lenient(&file) {
             Ok((theme, _)) => Some(theme),

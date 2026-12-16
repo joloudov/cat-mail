@@ -155,7 +155,7 @@ fn mailbox(w: Window) -> impl IntoElement {
     });
     form::keys_unless_asked(w, move || {
         compose::bind_keys(w);
-        settings::bind_keys(w);
+        settings::bind_keys(w, true);
         on_key("mod+shift+n", move |_| accounts::sync(w));
         on_key("F5", move |_| accounts::sync(w));
         on_key("mod+f", move |_| list::focus_search(w));

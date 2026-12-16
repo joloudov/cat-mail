@@ -525,13 +525,16 @@ From 是条目实际发出用的身份（`OutboxEntry::identity`），叫法和�
   `tokens`、`themes_dir`）。`catmail-frontend` 不再存一份全局变量，所以只有这一种取法。
 - 设置和主题是进程级的（`shell/`）：窗口的视图和窗口外的部分都读，设置对话框从主窗口改。改了就写回文件，
   所有窗口（包括写信窗口）随之更新：应用的根跟随设置，把主题设成 nsh 的 token（`set_tokens`）、外观
-  `set_color_scheme`。
+  `set_color_scheme`、文字大小 `set_font_scale`。
 - 设置放在 `catmail_frontend::settings::watched::Watched` 里：视图读当前值和开始跟随在同一把锁下，改设置、排队写文件、
   通知跟随者也在同一把锁下。两个窗口的线程同时改设置时，各视图按改的先后收到，最后停在最新的值上，文件写的
   也是最新的；读和跟随之间的修改不会漏掉。外壳里的 MCP 状态也用它。
-- **Ctrl+,** 打开设置。没有文字大小的设置：以前 `run_app` 不给应用调整字号（nsh 只在嵌入的 `AppView` 上有
-  `set_font_scale`），那时的设置不生效，已经去掉。nsh 0.10.0 起应用自己也能调（`element::set_font_scale`），
-  设置还没加回来。
+- **Ctrl+,** 打开设置。
+- **文字大小**：Appearance 里选一档，任何窗口里 Ctrl + / Ctrl − / Ctrl 0 逐档调整。设置里存的是档位
+  （`text_size`，14–18，16 是默认），`Settings::font_scale` 把它换成 nsh 的 `set_font_scale`（nsh 0.10.0 起
+  `run_app` 的应用也能调）：默认档传 `None`，跟随系统的文字大小；其余各档是档位 ÷ 16，代替系统的。只有文字跟着变，
+  间距、图标和固定的高度不变（nsh 给整个界面缩放的 `set_ui_scale` 只在嵌入的 `AppView` 上）；邮件正文在 web view 里，
+  保持邮件自己的字号。
 - **主题都从终端调色板推导**（`catmail_frontend::settings::theme`）：背景、前景和 16 个 ANSI 色推导出全部颜色；内置主题
   也写成调色板。导入按内容识别 Alacritty、kitty、Ghostty、WezTerm、Windows Terminal、iTerm2、foot、Xresources、
   base16 / base24 和主题 JSON，结果写进主题目录（可手工修改，启动时读取）。主题文件的格式沿用 gpui-kit 的主题

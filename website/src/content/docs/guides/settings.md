@@ -26,6 +26,10 @@ Every change takes effect at once, in every open window.
 
 Choose **System**, **Light** or **Dark**, and a theme for each. See [Themes](/guides/themes/).
 
+**Text size** makes the text of the app smaller or larger; **Default** follows your system's text
+size. `Ctrl++`, `Ctrl+-` and `Ctrl+0` change it from any window. Messages keep the sizes they were
+written with.
+
 ## Accounts
 
 - **Add account** opens the same sign-in as the first time you opened catmail.
