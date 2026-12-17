@@ -16,6 +16,7 @@ mod accounts;
 mod agents;
 mod appearance;
 mod reading;
+mod rule_order;
 mod rules;
 
 use catmail_frontend::settings::{DEFAULT_TEXT_SIZE, Settings};

@@ -184,9 +184,10 @@ pub fn busy_note(note: impl Label) -> View {
         )
 }
 
-/// Renders a narrow dropdown chevron next to an action button to open a menu of alternate
-/// actions via `open`.
-pub fn menu_button(name: impl Label, size: Size, open: impl Fn() + 'static) -> View {
+/// Renders a narrow button showing `which` that opens a menu via `open`: a dropdown
+/// chevron next to an action button for its alternate actions, the handle of a row that
+/// is dragged into place for what else is done to the row.
+pub fn menu_button(which: Icon, name: impl Label, size: Size, open: impl Fn() + 'static) -> View {
     let name = name.into_label();
     view()
         .w(px(size.box_size() / 2.0))
@@ -200,7 +201,7 @@ pub fn menu_button(name: impl Label, size: Size, open: impl Fn() + 'static) -> V
         .on_press(open)
         .tooltip(tooltip(name))
         .child(
-            icon(|| Icon::ChevronDown, size.icon_size() * 2.0 / 3.0)
+            icon(move || which, size.icon_size() * 2.0 / 3.0)
                 .text_color(move || theme().muted_foreground),
         )
 }

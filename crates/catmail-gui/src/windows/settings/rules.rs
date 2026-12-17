@@ -26,7 +26,7 @@ use crate::shell::theme::SelectableText as _;
 use crate::windows::rules::dialog::{self as rule, Request};
 use crate::windows::rules::{Blocked, Rules, attempt, review, unblock};
 
-use super::{bare_toggle, folding_part, help, part, section_title};
+use super::{bare_toggle, folding_part, help, part, rule_order, section_title};
 
 pub fn rules(w: Window) -> impl IntoElement {
     let listed = w.local::<Rules>();
@@ -168,7 +168,7 @@ fn rule_row(w: Window, rule: &Rule) -> AnyElement {
             i18n::text(&rules::rule_line(&rule, entry, last_hit))
         })
     };
-    view()
+    let row = view()
         .flex_row()
         .items_center()
         .gap(px(12.0))
@@ -202,15 +202,18 @@ fn rule_row(w: Window, rule: &Rule) -> AnyElement {
                 attempt(w, "error.change_rule", change);
             },
         ))
+        // The handle: dragged, it takes the row along; pressed, it opens the menu.
         .child(menu_button(
+            Icon::Bars2,
             i18n::key("settings.rules.more").arg("rule", &title),
             Size::Row,
             more,
-        ))
-        .into_element()
+        ));
+    rule_order::orderable(row, w, id, title).into_element()
 }
 
-/// Opens the rule context menu to reorder or delete `rule`.
+/// Opens the rule context menu to reorder or delete `rule`. The moves are also what a
+/// keyboard has for the order: dragging the row needs a pointer.
 fn more(w: Window, rule: &Rule) {
     let id = rule.id;
     let order = |up| {

@@ -172,6 +172,7 @@ fn toolbar(w: Window) -> impl IntoElement {
             move || compose::forward(w, false),
         ))
         .child(menu_button(
+            Icon::ChevronDown,
             i18n::key("command.more_ways_to_forward"),
             Size::Bar,
             move || compose::choose_forward(w),

@@ -30,6 +30,8 @@ pub enum Icon {
     ArrowUturnLeft,
     ArrowUturnLeftDouble,
     ArrowUturnRight,
+    /// The handle of a row that is dragged into place.
+    Bars2,
     Bold,
     Check,
     ChevronDown,
@@ -151,6 +153,7 @@ impl Icon {
             Icon::ArrowUturnLeft => hero!("arrow-uturn-left"),
             Icon::ArrowUturnLeftDouble => hero!("arrow-uturn-left-double"),
             Icon::ArrowUturnRight => hero!("arrow-uturn-right"),
+            Icon::Bars2 => hero!("bars-2"),
             Icon::Bold => hero!("bold"),
             Icon::Check => hero!("check"),
             Icon::ChevronDown => hero!("chevron-down"),

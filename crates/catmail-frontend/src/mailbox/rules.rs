@@ -489,6 +489,20 @@ pub fn moved(rules: &[Rule], rule: RuleId, up: bool) -> Option<usize> {
     }
 }
 
+/// Computes the 0-based index among its account's active rules that `rule` takes for
+/// `move_rule` when it is dropped on the rule `onto`: before it, or `after` it. `None`
+/// when the drop would leave it where it is, and when the two aren't active rules of one
+/// account.
+pub fn dropped(rules: &[Rule], rule: RuleId, onto: RuleId, after: bool) -> Option<usize> {
+    let account = rules.iter().find(|r| r.id == rule)?.account_id;
+    let own = || active(rules).filter(|r| r.account_id == account);
+    let from = own().position(|r| r.id == rule)?;
+    let gap = own().position(|r| r.id == onto)? + usize::from(after);
+    // The rules past the one that leaves each move up one place.
+    let to = if from < gap { gap - 1 } else { gap };
+    (to != from).then_some(to)
+}
+
 /// Review state for a proposed draft rule: its proposer and the rule it would replace.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Review {
@@ -915,6 +929,40 @@ mod tests {
         assert_eq!(moved(&rules, RuleId(9), true), None);
         let listed = (active(&rules).count(), drafts(&rules).count());
         assert_eq!((listed, waiting(&rules)), ((4, 1), 1));
+    }
+
+    #[test]
+    fn a_rule_dropped_on_another_takes_the_place_before_or_after_it() {
+        let spec = RuleSpec::default;
+        // Account 1 runs 1, 3, 5, 6 in that order.
+        let rules = [
+            rule(1, 1, spec()),
+            rule(2, 2, spec()),
+            rule(3, 1, spec()),
+            draft(4, "claude", spec(), None),
+            rule(5, 1, spec()),
+            rule(6, 1, spec()),
+        ];
+        let dropped = |rule, onto, after| dropped(&rules, RuleId(rule), RuleId(onto), after);
+        // Down the list: the rules between move up, so the index is one less than the gap.
+        assert_eq!(dropped(1, 5, false), Some(1));
+        assert_eq!(dropped(1, 5, true), Some(2));
+        assert_eq!(dropped(1, 6, true), Some(3));
+        // Up the list.
+        assert_eq!(dropped(6, 1, false), Some(0));
+        assert_eq!(dropped(6, 1, true), Some(1));
+        assert_eq!(dropped(5, 3, false), Some(1));
+        // The gaps beside the rule itself are where it already is.
+        assert_eq!(dropped(3, 3, false), None);
+        assert_eq!(dropped(3, 3, true), None);
+        assert_eq!(dropped(3, 1, true), None);
+        assert_eq!(dropped(3, 5, false), None);
+        // Another account's rule, a draft and a rule that is gone take nothing.
+        assert_eq!(dropped(1, 2, false), None);
+        assert_eq!(dropped(2, 1, false), None);
+        assert_eq!(dropped(1, 4, false), None);
+        assert_eq!(dropped(4, 1, false), None);
+        assert_eq!(dropped(1, 9, true), None);
     }
 
     #[test]
