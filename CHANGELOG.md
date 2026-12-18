@@ -4,6 +4,10 @@ Releasing publishes the content under `Unreleased` as the release notes (for Git
 
 ## Unreleased
 
+- The **Text size** setting is back in **Settings › Appearance**, along with `Ctrl++`, `Ctrl+-`, and `Ctrl+0` (`Cmd` on macOS) in any window. **Default** follows your system's text size, and message bodies keep their own sizes.
+- Move messages by dragging them from the message list onto a folder in the sidebar (or onto a label on Gmail). Dragging a checked message moves all checked messages together.
+- Reorder rules within an account by dragging them in **Settings › Rules**; **Move up** and **Move down** stay available in each rule's menu.
+
 ## 0.1.5 - 2026-12-10
 
 - Confirmation dialogs and notifications no longer appear behind Settings or other open dialogs.
