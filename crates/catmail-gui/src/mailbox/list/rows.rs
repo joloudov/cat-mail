@@ -17,7 +17,9 @@ use crate::icons::{Icon, icon};
 use crate::shell::i18n;
 
 use super::{AnchorRef, Anchored, edit_selected_draft};
-use crate::mailbox::listing::{Checked, LabelNames, Selected, ShownIn, open, toggle_checked};
+use crate::mailbox::listing::{
+    Checked, LabelNames, Selected, ShownIn, open, select_range_to, toggle_checked,
+};
 use crate::shell::Window;
 
 /// Shared window signals and hover state captured once for all virtual list cells.
@@ -244,6 +246,12 @@ fn row_box(rows: Rows, item: Memo<Option<Line>>) -> View {
         .on_mouse_leave(move |_: &MouseEvent| rows.leave(id()))
         .on_press(move |press: &PressEvent| {
             if let Some(id) = id() {
+                if press.modifiers.shift
+                    && let RowId::Message(message) = id
+                {
+                    select_range_to(w, message);
+                    return;
+                }
                 open(w, id);
                 if press.clicks == 2 {
                     edit_selected_draft(w);
@@ -572,9 +580,13 @@ fn avatar(rows: Rows, message: Memo<Option<MessageSummary>>) -> View {
             }
         })
         .label(|| i18n::t("list.select"))
-        .on_press(move || {
+        .on_press(move |press: &PressEvent| {
             if let Some(id) = id() {
-                toggle_checked(w, id);
+                if press.modifiers.shift {
+                    select_range_to(w, id);
+                } else {
+                    toggle_checked(w, id);
+                }
             }
         })
         .child(dynamic(move || {

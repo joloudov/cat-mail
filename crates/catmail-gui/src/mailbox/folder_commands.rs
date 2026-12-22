@@ -18,6 +18,32 @@ use crate::shell::i18n;
 use crate::shell::{self, Window};
 use crate::toast::report;
 
+/// Confirmation, menu, and error message keys for erasing every message of a role folder.
+#[derive(Clone, Copy)]
+struct EraseFolder {
+    role: FolderRole,
+    menu: &'static str,
+    title: &'static str,
+    description: &'static str,
+    error: &'static str,
+}
+
+const ERASE_TRASH: EraseFolder = EraseFolder {
+    role: FolderRole::Trash,
+    menu: "folder.menu.empty_trash",
+    title: "folder.empty_trash_title",
+    description: "folder.empty_trash_desc",
+    error: "error.empty_trash",
+};
+
+const ERASE_JUNK: EraseFolder = EraseFolder {
+    role: FolderRole::Junk,
+    menu: "folder.menu.erase_junk",
+    title: "folder.erase_junk_title",
+    description: "folder.erase_junk_desc",
+    error: "error.erase_junk",
+};
+
 /// Opens the context menu for `folder` (or the `account` heading when `None`) using [`AccountEntry::folder_menu_entries`]; does nothing if empty.
 pub fn folder_menu(w: Window, account: AccountId, folder: Option<FolderId>) {
     let items = with_account(w, account, |entry| {
@@ -40,16 +66,16 @@ pub fn folder_menu(w: Window, account: AccountId, folder: Option<FolderId>) {
                 MenuItem::new(i18n::t("folder.menu.mark_all_read"))
                     .on_select(move || mark_all_read(w, Place::Folder(folder))),
             );
-            if entry
-                .folders
-                .get(folder)
-                .is_some_and(|f| f.role == Some(FolderRole::Trash))
-            {
+            let erase = match entry.folders.get(folder).and_then(|f| f.role) {
+                Some(FolderRole::Trash) => Some(ERASE_TRASH),
+                Some(FolderRole::Junk) => Some(ERASE_JUNK),
+                _ => None,
+            };
+            if let Some(erase) = erase {
                 items.push(MenuItem::separator());
-                items.push(
-                    MenuItem::new(i18n::t("folder.menu.empty_trash"))
-                        .on_select(move || empty_trash(w, Place::Folder(folder))),
-                );
+                items.push(MenuItem::new(i18n::t(erase.menu)).on_select(move || {
+                    erase_messages(w, Place::Folder(folder), erase);
+                }));
             }
         } else {
             if !items.is_empty() {
@@ -99,13 +125,15 @@ pub fn unified_menu(w: Window, place: Place) {
         MenuItem::new(i18n::t("folder.menu.mark_all_read"))
             .on_select(move || mark_all_read(w, mark_place.clone())),
     ];
-    if is_trash_place(w, &place) {
-        let trash_place = place.clone();
-        items.push(MenuItem::separator());
-        items.push(
-            MenuItem::new(i18n::t("folder.menu.empty_trash"))
-                .on_select(move || empty_trash(w, trash_place.clone())),
-        );
+    for erase in [ERASE_TRASH, ERASE_JUNK] {
+        if is_role_place(w, &place, erase.role) {
+            let target = place.clone();
+            items.push(MenuItem::separator());
+            items.push(
+                MenuItem::new(i18n::t(erase.menu))
+                    .on_select(move || erase_messages(w, target.clone(), erase)),
+            );
+        }
     }
     let present = move || {
         w.local::<Accounts>().with_untracked(|a| {
@@ -159,8 +187,9 @@ fn mark_all_read(w: Window, place: Place) {
     });
 }
 
-/// Returns whether `place` names at least one Trash folder (unified or account folder).
-pub(crate) fn is_trash_place(w: Window, place: &Place) -> bool {
+/// Returns whether `place` names at least one folder with the special `role` (unified or
+/// account folder).
+fn is_role_place(w: Window, place: &Place, role: FolderRole) -> bool {
     let sidebar = w
         .local::<crate::windows::settings::Prefs>()
         .with(|p| p.0.sidebar.clone());
@@ -171,17 +200,28 @@ pub(crate) fn is_trash_place(w: Window, place: &Place) -> bool {
         place
             .folders(accounts, &sidebar)
             .iter()
-            .any(|folder| folder.role == Some(FolderRole::Trash))
+            .any(|folder| folder.role == Some(role))
     })
+}
+
+/// Returns whether `place` names at least one Trash folder (unified or account folder).
+pub(crate) fn is_trash_place(w: Window, place: &Place) -> bool {
+    is_role_place(w, place, FolderRole::Trash)
 }
 
 /// Permanently deletes every message in `place`'s Trash folder(s) after confirmation.
 pub(crate) fn empty_trash(w: Window, place: Place) {
+    erase_messages(w, place, ERASE_TRASH);
+}
+
+/// Permanently deletes every message in `place`'s folder(s) for `erase` after confirmation.
+fn erase_messages(w: Window, place: Place, erase: EraseFolder) {
     let folders = with_accounts(w, |accounts| {
         let sidebar = shell::settings().sidebar;
         place
             .folders(accounts, &sidebar)
             .iter()
+            .filter(|folder| folder.role == Some(erase.role))
             .map(|folder| folder.id)
             .collect::<Vec<_>>()
     });
@@ -191,9 +231,9 @@ pub(crate) fn empty_trash(w: Window, place: Place) {
     let answer = confirmed(
         w,
         Confirm {
-            title: i18n::key("folder.empty_trash_title"),
-            description: i18n::key("folder.empty_trash_desc"),
-            action: i18n::key("folder.menu.empty_trash"),
+            title: i18n::key(erase.title),
+            description: i18n::key(erase.description),
+            action: i18n::key(erase.menu),
         },
     );
     w.spawn(async move {
@@ -207,7 +247,7 @@ pub(crate) fn empty_trash(w: Window, place: Place) {
             match client.list_messages(folder, query.clone()).await {
                 Ok(messages) => ids.extend(messages.into_iter().map(|m| m.id)),
                 Err(e) => {
-                    report(w, i18n::key("error.empty_trash"), e);
+                    report(w, i18n::key(erase.error), e);
                     return;
                 }
             }
@@ -216,7 +256,7 @@ pub(crate) fn empty_trash(w: Window, place: Place) {
             return;
         }
         if let Err(e) = client.delete_messages(ids, DeleteMode::Permanent).await {
-            report(w, i18n::key("error.empty_trash"), e);
+            report(w, i18n::key(erase.error), e);
         }
     });
 }

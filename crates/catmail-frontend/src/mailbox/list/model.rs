@@ -106,6 +106,20 @@ impl Listing {
         self.messages().find(|m| m.id == id)
     }
 
+    /// Returns the visible message IDs from `from` through `to` inclusive, top to bottom.
+    /// Returns `None` when either message is not currently a visible line.
+    pub fn visible_messages_between(
+        &self,
+        from: MessageId,
+        to: MessageId,
+    ) -> Option<Vec<MessageId>> {
+        let visible: Vec<MessageId> = self.visible_messages().map(|m| m.id).collect();
+        let a = visible.iter().position(|&id| id == from)?;
+        let b = visible.iter().position(|&id| id == to)?;
+        let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+        Some(visible[lo..=hi].to_vec())
+    }
+
     /// Returns checked messages in list order (top to bottom).
     pub fn checked(&self, checked: &HashSet<MessageId>) -> Vec<MessageSummary> {
         if checked.is_empty() {
@@ -1264,6 +1278,27 @@ mod tests {
             ]
         );
     }
+    #[test]
+    fn a_visible_message_range_follows_display_order() {
+        let (mut list, fetch) = List::new();
+        list.load(&fetch, &[1, 2, 3]);
+        assert_eq!(
+            list.listing
+                .visible_messages_between(MessageId(1), MessageId(3)),
+            Some(vec![MessageId(1), MessageId(2), MessageId(3)])
+        );
+        assert_eq!(
+            list.listing
+                .visible_messages_between(MessageId(3), MessageId(2)),
+            Some(vec![MessageId(2), MessageId(3)])
+        );
+        assert_eq!(
+            list.listing
+                .visible_messages_between(MessageId(1), MessageId(9)),
+            None
+        );
+    }
+
     #[test]
     fn conversations_collapse_expand_and_switch_back_to_single_rows() {
         let dated = |id: i64, msgid: &str, references: &[&str], day: &str| {
