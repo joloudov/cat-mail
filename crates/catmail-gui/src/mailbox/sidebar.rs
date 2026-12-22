@@ -334,7 +334,7 @@ pub fn sidebar(w: Window) -> impl IntoElement {
                             move || {
                                 motion::fold(move || accounts_open.get())
                                     .child(accounts_header(w))
-                                    .content(view().child(each(
+                                    .content(view().pl(px(12.0)).child(each(
                                         move || accounts.get(),
                                         |group| group.key.clone(),
                                         move |g, _| group(w, g),

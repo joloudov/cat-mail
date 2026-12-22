@@ -257,16 +257,14 @@ fn unified_items(
         return Vec::new();
     }
     let mut items = Vec::new();
-    // All Inboxes itself is the Inbox, but a custom group is named after the group, so list
-    // the group's Inbox explicitly before its other folders.
-    if let Some(group) = group {
-        items.push(unified_item(
-            accounts,
-            sidebar,
-            Some(group),
-            UnifiedFolder::Role(FolderRole::Inbox),
-        ));
-    }
+    // List Inbox explicitly for All Inboxes and custom groups alike; the root row still
+    // selects the same combined inbox, and the folder gives it a scoped counter and menu.
+    items.push(unified_item(
+        accounts,
+        sidebar,
+        group,
+        UnifiedFolder::Role(FolderRole::Inbox),
+    ));
     // Drafts and Outbox are combined local places here.
     let drafts: usize = scoped.iter().map(|entry| entry.drafts).sum();
     items.push(local_item(
@@ -841,6 +839,7 @@ mod tests {
             )),
             [
                 "  [folder.all_inboxes] -",
+                "    [folder.role.inbox] 7",
                 "    [folder.role.drafts]",
                 "    Work -",
                 "      Clients",
@@ -854,14 +853,19 @@ mod tests {
         assert_eq!(folded[0].items[0].open, Some(true));
         assert_eq!(
             folded[0].items[0].children[0].place,
+            Some(Place::Unified(UnifiedFolder::Role(FolderRole::Inbox)))
+        );
+        assert_eq!(folded[0].items[0].children[0].count, 7);
+        assert_eq!(
+            folded[0].items[0].children[1].place,
             Some(Place::UnifiedDrafts(None))
         );
         assert_eq!(
-            folded[0].items[0].children[1].place,
+            folded[0].items[0].children[2].place,
             Some(Place::Unified(UnifiedFolder::Path("Work".into())))
         );
         assert_eq!(
-            folded[0].items[0].children[1].children[0].place,
+            folded[0].items[0].children[2].children[0].place,
             Some(Place::Unified(UnifiedFolder::Path(format!(
                 "Work{UNIFIED_PATH_SEP}Clients"
             ))))
@@ -881,7 +885,7 @@ mod tests {
                 &accounts,
                 &folds,
                 &SidebarSettings::default()
-            ))[6..],
+            ))[7..],
             [
                 "  [folder.role.inbox] 5",
                 "  [folder.role.drafts]",
@@ -931,6 +935,7 @@ mod tests {
             shape(&groups),
             [
                 "  [folder.all_inboxes] -",
+                "    [folder.role.inbox] 2",
                 "    [folder.role.drafts]",
                 "    [folder.role.sent]",
                 "    [folder.role.trash] 9",
@@ -943,20 +948,25 @@ mod tests {
             ]
         );
         let unified = &groups[0].items[0].children;
-        assert_eq!(unified[0].key, "unified-drafts");
-        assert_eq!(unified[0].place, Some(Place::UnifiedDrafts(None)));
-        assert_eq!(unified[1].key, "unified-role-sent");
+        assert_eq!(unified[0].key, "unified-role-inbox");
         assert_eq!(
-            unified[1].place,
+            unified[0].place,
+            Some(Place::Unified(UnifiedFolder::Role(FolderRole::Inbox)))
+        );
+        assert_eq!(unified[1].key, "unified-drafts");
+        assert_eq!(unified[1].place, Some(Place::UnifiedDrafts(None)));
+        assert_eq!(unified[2].key, "unified-role-sent");
+        assert_eq!(
+            unified[2].place,
             Some(Place::Unified(UnifiedFolder::Role(FolderRole::Sent)))
         );
-        assert_eq!(unified[3].key, "unified-path-Projects");
+        assert_eq!(unified[4].key, "unified-path-Projects");
         assert_eq!(
-            unified[3].children[0].key,
+            unified[4].children[0].key,
             "unified-path-Projects\u{1f}2026"
         );
-        assert_eq!(unified[4].key, "unified-level-Lists");
-        assert_eq!((unified[4].place.clone(), unified[4].folder), (None, None));
+        assert_eq!(unified[5].key, "unified-level-Lists");
+        assert_eq!((unified[5].place.clone(), unified[5].folder), (None, None));
         let sent = Place::Unified(UnifiedFolder::Role(FolderRole::Sent));
         assert_eq!(
             sent.folders(&accounts, &SidebarSettings::default())
@@ -973,7 +983,7 @@ mod tests {
                 &accounts,
                 &folds,
                 &SidebarSettings::default()
-            ))[4..7],
+            ))[5..8],
             ["    Projects 4 +", "    Lists +", "user1@example.com +"]
         );
     }

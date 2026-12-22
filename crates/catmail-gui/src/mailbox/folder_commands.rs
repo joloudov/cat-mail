@@ -3,7 +3,11 @@
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use catmail_core::{AccountId, FlagFilter, Flags, FolderId, ListFilter, ListQuery};
+use catmail_core::{
+    AccountId, DeleteMode, FlagFilter, Flags, FolderId, FolderRole, ListFilter, ListQuery,
+    UnifiedFolder,
+};
+use catmail_frontend::confirm::Confirm;
 use catmail_frontend::mailbox::{AccountEntry, FolderMenuEntry, Place};
 use nsh_core::element::desktop::MenuItem;
 
@@ -37,6 +41,17 @@ pub fn folder_menu(w: Window, account: AccountId, folder: Option<FolderId>) {
                 MenuItem::new(i18n::t("folder.menu.mark_all_read"))
                     .on_select(move || mark_all_read(w, Place::Folder(folder))),
             );
+            if entry
+                .folders
+                .get(folder)
+                .is_some_and(|f| f.role == Some(FolderRole::Trash))
+            {
+                items.push(MenuItem::separator());
+                items.push(
+                    MenuItem::new(i18n::t("folder.menu.empty_trash"))
+                        .on_select(move || empty_trash(w, Place::Folder(folder))),
+                );
+            }
         } else {
             if !items.is_empty() {
                 items.push(MenuItem::separator());
@@ -80,10 +95,19 @@ fn add_to_group_menu(w: Window, account: AccountId) -> MenuItem {
 /// Opens the context menu for a unified folder (under All Inboxes or a custom group).
 pub fn unified_menu(w: Window, place: Place) {
     let present_place = place.clone();
-    let items = vec![
+    let mark_place = place.clone();
+    let mut items = vec![
         MenuItem::new(i18n::t("folder.menu.mark_all_read"))
-            .on_select(move || mark_all_read(w, place.clone())),
+            .on_select(move || mark_all_read(w, mark_place.clone())),
     ];
+    if is_trash_place(&place) {
+        let trash_place = place.clone();
+        items.push(MenuItem::separator());
+        items.push(
+            MenuItem::new(i18n::t("folder.menu.empty_trash"))
+                .on_select(move || empty_trash(w, trash_place.clone())),
+        );
+    }
     let present = move || {
         w.local::<Accounts>().with_untracked(|a| {
             let Some(accounts) = a.0.as_deref() else {
@@ -132,6 +156,64 @@ fn mark_all_read(w: Window, place: Place) {
         let ids: Vec<_> = ids.into_iter().collect();
         if let Err(e) = client.set_flags(ids, Flags::SEEN, Flags::empty()).await {
             report(w, i18n::key("error.mark_all_read"), e);
+        }
+    });
+}
+
+/// Returns whether `place` is a unified Trash folder.
+fn is_trash_place(place: &Place) -> bool {
+    matches!(
+        place,
+        Place::Unified(UnifiedFolder::Role(FolderRole::Trash))
+            | Place::GroupUnified {
+                folder: UnifiedFolder::Role(FolderRole::Trash),
+                ..
+            }
+    )
+}
+
+/// Permanently deletes every message in `place`'s Trash folder(s) after confirmation.
+fn empty_trash(w: Window, place: Place) {
+    let folders = with_accounts(w, |accounts| {
+        let sidebar = shell::settings().sidebar;
+        place
+            .folders(accounts, &sidebar)
+            .iter()
+            .map(|folder| folder.id)
+            .collect::<Vec<_>>()
+    });
+    if folders.is_empty() {
+        return;
+    }
+    let answer = confirmed(
+        w,
+        Confirm {
+            title: i18n::key("folder.empty_trash_title"),
+            description: i18n::key("folder.empty_trash_desc"),
+            action: i18n::key("folder.menu.empty_trash"),
+        },
+    );
+    w.spawn(async move {
+        if !answer.await {
+            return;
+        }
+        let client = client();
+        let query = ListQuery::new(u32::MAX);
+        let mut ids = Vec::new();
+        for folder in folders {
+            match client.list_messages(folder, query.clone()).await {
+                Ok(messages) => ids.extend(messages.into_iter().map(|m| m.id)),
+                Err(e) => {
+                    report(w, i18n::key("error.empty_trash"), e);
+                    return;
+                }
+            }
+        }
+        if ids.is_empty() {
+            return;
+        }
+        if let Err(e) = client.delete_messages(ids, DeleteMode::Permanent).await {
+            report(w, i18n::key("error.empty_trash"), e);
         }
     });
 }

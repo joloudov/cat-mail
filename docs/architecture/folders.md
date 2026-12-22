@@ -65,7 +65,7 @@
 
 - **GUI**：右键点击侧栏弹出原生右键菜单（`sidebar.rs` 的 `popup_menu`），菜单打开时才根据当前文件夹列表生成选项（`AccountEntry::folder_menu_entries`）：
   - **新建位置**：New folder（Gmail 上为 New label）总是建在右键点击的位置下——点在账户地址上则建在最上层，点在文件夹上则建在它里面；若 `can_create_in` 不允许，则不显示这一项。菜单里不另设“新建子文件夹”，以免同一菜单出现两个新建入口造成歧义。
-  - **重命名与删除**：`can_change_folder` 允许修改的文件夹才显示 Rename 和 Delete。普通服务器文件夹（包括 INBOX、已发送等角色文件夹和统一文件夹）还显示 Mark All as Read：把该地点匹配的本机未读邮件一次性标为已读（排队回放服务器），不移动邮件；本机草稿、Outbox 和账户/分组标题没有这一项。
+  - **重命名与删除**：`can_change_folder` 允许修改的文件夹才显示 Rename 和 Delete。普通服务器文件夹（包括 INBOX、已发送等角色文件夹和统一文件夹）还显示 Mark All as Read：把该地点匹配的本机未读邮件一次性标为已读（排队回放服务器），不移动邮件；本机草稿、Outbox 和账户/分组标题没有这一项。Trash（账户的 Trash 角色文件夹和统一/分组 Trash）另有 **Empty Trash**：确认后对 Trash 中的全部邮件调用 `delete_messages(..., DeleteMode::Permanent)` 永久删除（排队回放服务器），不删除文件夹本身。
   - **账户与分组**：账户标题的菜单在读账户文件夹外还有 Add to group（按分组勾选，点击切换成员）；分组标题和侧栏空白处的菜单新建分组，分组标题还能改名、删除。分组和 All Inboxes 的拖动排序见 [GUI / 侧栏](gui.md#侧栏)。
   - **交互与确认**：按 F2 可直接重命名侧栏选中的文件夹。命名对话框（`form.rs` 中共用的单输入框对话框，与发件身份改名相同）在引擎完成操作前保持打开，失败时直接在对话框内提示原因；删除前先弹出确认对话框（`form::confirmed`），写明邮件的去向。
 - **CLI**：提供 `catmail folder add <名字> [--parent <文件夹>]`、`folder rename <文件夹> <新名字>` 与 `folder rm <文件夹>`；`--json` 输出 `{"folder": …}`（删除命令输出删除前的文件夹信息）。详见 [CLI](cli.md)。

@@ -229,8 +229,13 @@ fn a_group_shows_only_its_accounts_and_scopes_unified_folders() {
         "Work listed another account's mail"
     );
 
-    // The group lists its own Inbox folder, scoped to its accounts.
-    app.press("id:sidebar-scroll >> text:Inbox").unwrap();
+    // All Inboxes lists a merged Inbox folder; the group's Inbox is scoped to its accounts.
+    app.press("id:sidebar-scroll >> text:Inbox >> nth=0")
+        .unwrap();
+    app.wait_for_within("Lunch on Friday", WAIT).unwrap();
+    app.wait_for_within("Bob inbox", WAIT).unwrap();
+    app.press("id:sidebar-scroll >> text:Inbox >> nth=1")
+        .unwrap();
     app.wait_for_within("Bob inbox", WAIT).unwrap();
     assert!(
         !app.screen().shows("Lunch on Friday"),
@@ -274,17 +279,19 @@ fn unread_counts_show_only_for_selected_or_hovered_folders() {
     // All Inboxes is selected (not a folder), so no folder counter is visible.
     assert!(app.screen().layout("id:item-count").unwrap().is_none());
     app.press("text:alice@example.com >> nth=0").unwrap();
-    app.wait_for_within("id:sidebar-scroll >> text:Inbox", WAIT)
+    app.wait_for_within("id:sidebar-scroll >> text:Inbox >> nth=1", WAIT)
         .unwrap();
     assert!(app.screen().layout("id:item-count").unwrap().is_none());
-    app.hover("id:sidebar-scroll >> text:Inbox").unwrap();
+    app.hover("id:sidebar-scroll >> text:Inbox >> nth=1")
+        .unwrap();
     app.wait_for_within("id:item-count", WAIT).unwrap();
     assert!(app.screen().shows("3"));
     app.hover("id:sidebar-scroll >> text:All Inboxes").unwrap();
     wait_until("the hovered counter hides", || {
         app.screen().layout("id:item-count").unwrap().is_none()
     });
-    app.press("id:sidebar-scroll >> text:Inbox").unwrap();
+    app.press("id:sidebar-scroll >> text:Inbox >> nth=1")
+        .unwrap();
     app.wait_for_within("id:item-count", WAIT).unwrap();
     assert!(app.screen().shows("3"));
     app.hover("id:sidebar-scroll >> text:All Inboxes").unwrap();

@@ -218,15 +218,16 @@ src/
 里互不影响。打开窗口时默认选中 All Inboxes（或单账户的 Inbox），原来的位置不在了时也回到这里；选中时同步每个
 涉及的收件箱。在这里移动 Gmail 的邮件，看作是在它账户的 INBOX 里看的，移到别的标签会去掉 INBOX。
 
-**All Inboxes 和分组默认展开**，下面先列按组内账户合并的 **Drafts** 和（该组有待发条目时的）**Outbox**
+**All Inboxes 和分组默认展开**，下面先列按组内账户合并的 **Inbox** 统一文件夹（带组内收件箱未读计数；根行本身
+仍选中合并收件箱），再列 **Drafts** 和（该组有待发条目时的）**Outbox**
 （`Place::UnifiedDrafts` / `Place::UnifiedOutbox`，草稿数是各账户可见草稿（本机草稿加服务器上非本机副本的草稿）之和，发件箱条目数/警告也按组汇总；
 `Source::Drafts(Vec<AccountId>)` / `Source::Outbox(Vec<AccountId>)` 从这些账户取数据并按时间/条目 id 合并排序），
 再列各账户合并后的**统一文件夹**（`Place::Unified` / `Place::GroupUnified`）；账户分组仍默认折叠。统一文件夹的
 身份由 `catmail-types` 的 `UnifiedFolder` 决定：有角色的文件夹按角色合并（`Role`），其余文件夹和 Gmail 标签按
 去掉服务器分隔符差别后的层级路径合并（`Path`，段之间用 `UNIFIED_PATH_SEP`），所以用 `/` 和用 `.` 分层的同名
-文件夹会合在一起。All Inboxes 的根分组本身代表 Inbox；自定义分组也默认打开组内 Inbox，并在组下显式列出
-**Inbox** 统一文件夹（排在最前），其后再列 Drafts、Outbox 和其余角色（Sent、Archive、All Mail、Important、
-Flagged、Junk、Trash），再是路径树（服务器省略的父层补占位行）。`Place::folders` 按分组
+文件夹会合在一起。All Inboxes 和自定义分组都在组下显式列出 **Inbox** 统一文件夹（排在最前；All Inboxes 的根
+行仍代表全部收件箱，自定义分组根行默认打开组内 Inbox），其后再列 Drafts、Outbox 和其余角色（Sent、Archive、
+All Mail、Important、Flagged、Junk、Trash），再是路径树（服务器省略的父层补占位行）。`Place::folders` 按分组
 账户过滤匹配文件夹，标题、
 计数、选中时同步、移动时的 `shown_in` 和刷新都用它；分组里的 `MailClient::list_unified` 带上账户列表，只从组内
 账户合并分页。统一文件夹不归某个账户，所以不能作为拖动目标、不能改服务器文件夹，但右键菜单有 "Mark All as
@@ -253,6 +254,7 @@ Read"（对账户里的普通文件夹也一样）：取该地点匹配的所有
   计数取服务器上该文件夹的未读数（Sent、Junk、Trash 的未读也照实显示），而列表副标题等汇总仍按 `folders::unread`
   排除 Sent、Junk、Trash。Drafts 和发件箱在选中/悬停时显示各自的条目数。
 - **折叠**：只有一个账户时默认展开，多个时默认折叠，选中某处时展开它的账户；有子文件夹的行可以收起。
+  Accounts 小节展开时，其中的账户标题和账户文件夹整体向右缩进 12 pt，和上方的 Accounts 标题区分层级。
   账户标题和文件夹行尾都是同一个折叠按钮（`buttons::fold_button`，同一列），它向读屏报出展开与否。点账户标题整行就折叠（它没有别的
   事可做），但标题不是键盘焦点的一站（`focusable(false)`），Tab 只停在折叠按钮上；文件夹行单击是选中，双击才同时折叠，单击折叠只能点按钮。
   收起和展开有动画：账户的地点、文件夹的子文件夹放在 nsh-base 的 `Collapsible`（`reveal`）里，裁剪区域的高度
@@ -260,7 +262,8 @@ Read"（对账户里的普通文件夹也一样）：取该地点匹配的所有
   折叠的账户和文件夹也带着它们的地点和子文件夹（`Heading::open`、`Item::open` 说是否显示），视图收拢完才移除。
   减弱动态效果时立即收起、展开。
 - **右键菜单**新建、重命名、删除文件夹和标签，F2 重命名选中的（见[文件夹与标签的管理](folders.md#界面)）；
-  文件夹行和统一文件夹还有 "Mark All as Read"。账户标题有 "New folder" 和 "Add to group" 子菜单；分组标题和
+  文件夹行和统一文件夹还有 "Mark All as Read"，Trash 文件夹（账户的 Trash 角色及统一/分组 Trash）还有
+  "Empty Trash"（确认后永久删除其中全部邮件，不删文件夹）。账户标题有 "New folder" 和 "Add to group" 子菜单；分组标题和
   侧栏空白处有 "New group"，分组标题另有改名和删除。菜单是原生的 `popup_menu`，删除确认是应用的确认对话框（`form::confirmed`）。Accounts 小节标题右侧也有同样的折叠箭头（`sidebar.accounts_open`，隐藏/显示所有账户标题及其文件夹，状态写入设置）。
 - 顶部是 Compose（Ctrl+N），底部是 Settings 和一行连接问题（登录被拒、超出下载限额、连不上、发不出去；
   发不出去时列出每个发不出的地址），截断时悬停显示全文；Flatpak 或 Windows 版有更新时，这一行最后是更新的按钮

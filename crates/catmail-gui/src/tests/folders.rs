@@ -1,8 +1,9 @@
 //! Headless tests for creating, renaming, deleting, and folding folders in the sidebar.
 
+use catmail_core::{FolderRole, ListQuery};
 use catmail_testkit::{FakeMailbox, ServerState};
 
-use super::{QUESTION, TestMail, WAIT, answer, wait_until};
+use super::{QUESTION, TestMail, WAIT, answer, asked, wait_until};
 use crate::shell;
 
 #[test]
@@ -63,9 +64,10 @@ fn accounts_section_folds_with_its_header_arrow_and_remembers_it() {
             .x
             .0
     };
+    let header_left = left(app, "id:sidebar-scroll >> text:Accounts");
     assert_eq!(
-        left(app, "id:sidebar-scroll >> text:Accounts"),
-        left(app, "id:sidebar-scroll >> text:alice@example.com")
+        left(app, "id:sidebar-scroll >> text:alice@example.com") - header_left,
+        12.0
     );
 
     app.press("label:Collapse Accounts").unwrap();
@@ -118,6 +120,8 @@ fn unified_folders_under_all_inboxes_show_and_fold() {
     // All Inboxes starts expanded with unified folders; account sections stay collapsed.
     app.wait_for_within("Projects", WAIT).unwrap();
     app.wait_for_within("Trash", WAIT).unwrap();
+    app.wait_for_within("id:sidebar-scroll >> text:Inbox", WAIT)
+        .unwrap();
     app.wait_for_within("label:Expand alice@example.com", WAIT)
         .unwrap();
     app.wait_for_within("label:Expand bob@example.com", WAIT)
@@ -218,4 +222,73 @@ fn the_sidebar_has_no_empty_note() {
     let mail = TestMail::start();
     let (desktop, _main) = mail.open();
     assert_eq!(desktop.app.screen().count("id:sidebar-note"), Ok(0));
+}
+
+#[test]
+fn empty_trash_permanently_deletes_the_trash_messages() {
+    let mail = TestMail::start();
+    let account = mail.account.expect("an account");
+    mail.imap
+        .state()
+        .mailbox_mut("Trash")
+        .append_simple("Old trash one");
+    mail.imap
+        .state()
+        .mailbox_mut("Trash")
+        .append_simple("Old trash two");
+    pollster::block_on(mail.client.sync_account(account)).unwrap();
+    let trash = pollster::block_on(mail.client.list_folders(account))
+        .unwrap()
+        .into_iter()
+        .find(|folder| folder.role == Some(FolderRole::Trash))
+        .expect("the Trash folder");
+
+    let (mut desktop, _main) = mail.open();
+    let app = &mut desktop.app;
+    app.wait_for("3 unread").unwrap();
+    app.right_click("id:sidebar-scroll >> text:Trash").unwrap();
+    app.choose_menu_item("Empty Trash").unwrap();
+    let question = asked(app);
+    assert!(question.contains("Empty Trash"), "{question}");
+    answer(app, "Empty Trash");
+    wait_until("the server Trash is empty", || {
+        mail.on_server("Trash").is_empty()
+    });
+    wait_until("local Trash is empty", || {
+        pollster::block_on(mail.client.list_messages(trash.id, ListQuery::new(100)))
+            .unwrap()
+            .is_empty()
+    });
+    assert!(mail.has_folder("Trash"));
+}
+
+#[test]
+fn empty_trash_on_unified_trash_clears_every_accounts_trash() {
+    let mail = TestMail::start();
+    let alice = mail.account.expect("an account");
+    mail.imap
+        .state()
+        .mailbox_mut("Trash")
+        .append_simple("Alice trash");
+    pollster::block_on(mail.client.sync_account(alice)).unwrap();
+
+    let mut bob = ServerState::new("bob", "pw");
+    bob.inbox().append_simple("Bob inbox");
+    let mut bob_trash = FakeMailbox::new("Trash").with_attribute("\\Trash");
+    bob_trash.append_simple("Bob trash");
+    bob.mailboxes.push(bob_trash);
+    let (bob_server, _bob_account) = mail.add_account(bob);
+
+    let (mut desktop, _main) = mail.open();
+    let app = &mut desktop.app;
+    app.wait_for("4 unread").unwrap();
+    app.right_click("id:sidebar-scroll >> text:Trash").unwrap();
+    app.choose_menu_item("Empty Trash").unwrap();
+    let question = asked(app);
+    assert!(question.contains("Empty Trash"), "{question}");
+    answer(app, "Empty Trash");
+    wait_until("both server Trashes are empty", || {
+        mail.on_server("Trash").is_empty()
+            && bob_server.state().mailbox_mut("Trash").messages.is_empty()
+    });
 }
