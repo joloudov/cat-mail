@@ -124,6 +124,14 @@ impl Item {
             Place::Folder(id) => format!("folder-{id}"),
             Place::Drafts(account) => format!("drafts-{account}"),
             Place::Outbox(account) => format!("outbox-{account}"),
+            Place::UnifiedDrafts(group) => match group {
+                Some(group) => format!("group-{group}-unified-drafts"),
+                None => "unified-drafts".to_owned(),
+            },
+            Place::UnifiedOutbox(group) => match group {
+                Some(group) => format!("group-{group}-unified-outbox"),
+                None => "unified-outbox".to_owned(),
+            },
         };
         Self {
             place: Some(place),
@@ -233,8 +241,8 @@ struct UnifiedLevel {
 }
 
 /// Builds the unified folder items listed under All Inboxes (`group = None`) or under a
-/// custom account group: role folders first in role order, then custom folders and labels
-/// nested by their normalized paths.
+/// custom account group: combined local Drafts and Outbox first, then role folders in role
+/// order, then custom folders and labels nested by their normalized paths.
 fn unified_items(
     accounts: &[AccountEntry],
     folds: &Folds,
@@ -245,6 +253,30 @@ fn unified_items(
         .iter()
         .filter(|entry| group.is_none_or(|id| sidebar.includes(id, entry.account.id)))
         .collect();
+    if scoped.is_empty() {
+        return Vec::new();
+    }
+    let mut items = Vec::new();
+    // Inbox is the root item itself; Drafts and Outbox are combined local places here.
+    let drafts: usize = scoped.iter().map(|entry| entry.drafts).sum();
+    items.push(local_item(
+        Place::UnifiedDrafts(group),
+        accounts,
+        sidebar,
+        drafts,
+        false,
+    ));
+    let outbox = scoped.iter().map(|entry| entry.outbox.len()).sum::<usize>();
+    if outbox > 0 {
+        let attention = scoped.iter().any(|entry| entry.outbox_needs_user());
+        items.push(local_item(
+            Place::UnifiedOutbox(group),
+            accounts,
+            sidebar,
+            outbox,
+            attention,
+        ));
+    }
     let mut roles = Vec::new();
     let mut paths = Vec::new();
     let mut seen_roles = HashSet::new();
@@ -255,7 +287,7 @@ fn unified_items(
                 continue;
             };
             match UnifiedFolder::of(folder) {
-                // Inbox is the root item itself; Drafts stays per-account local.
+                // Inbox is the root item itself; Drafts is combined above.
                 UnifiedFolder::Role(FolderRole::Inbox | FolderRole::Drafts) => {}
                 UnifiedFolder::Role(role) => {
                     if seen_roles.insert(role) {
@@ -271,13 +303,30 @@ fn unified_items(
         }
     }
     roles.sort_by_key(|role| folders::role_order(*role));
-    let roles = roles
-        .into_iter()
-        .map(|role| unified_item(accounts, sidebar, group, UnifiedFolder::Role(role)));
+    items.extend(
+        roles
+            .into_iter()
+            .map(|role| unified_item(accounts, sidebar, group, UnifiedFolder::Role(role))),
+    );
     let levels = unified_levels(&paths);
-    roles
-        .chain(unified_level_items(accounts, levels, folds, sidebar, group))
-        .collect()
+    items.extend(unified_level_items(accounts, levels, folds, sidebar, group));
+    items
+}
+
+/// Builds a combined local place item (Drafts or Outbox) shown under All Inboxes or a group.
+fn local_item(
+    place: Place,
+    accounts: &[AccountEntry],
+    sidebar: &SidebarSettings,
+    count: usize,
+    attention: bool,
+) -> Item {
+    let label = place.label(accounts, sidebar).unwrap_or_default();
+    let icon = place.icon(accounts, sidebar);
+    Item {
+        attention,
+        ..Item::place(place, label, icon, count)
+    }
 }
 
 /// Inserts normalized folder paths into a hierarchy of unified levels, preserving order.
@@ -782,6 +831,7 @@ mod tests {
             )),
             [
                 "  [folder.all_inboxes] -",
+                "    [folder.role.drafts]",
                 "    Work -",
                 "      Clients",
                 "user1@example.com +",
@@ -794,10 +844,14 @@ mod tests {
         assert_eq!(folded[0].items[0].open, Some(true));
         assert_eq!(
             folded[0].items[0].children[0].place,
+            Some(Place::UnifiedDrafts(None))
+        );
+        assert_eq!(
+            folded[0].items[0].children[1].place,
             Some(Place::Unified(UnifiedFolder::Path("Work".into())))
         );
         assert_eq!(
-            folded[0].items[0].children[0].children[0].place,
+            folded[0].items[0].children[1].children[0].place,
             Some(Place::Unified(UnifiedFolder::Path(format!(
                 "Work{UNIFIED_PATH_SEP}Clients"
             ))))
@@ -817,7 +871,7 @@ mod tests {
                 &accounts,
                 &folds,
                 &SidebarSettings::default()
-            ))[5..],
+            ))[6..],
             [
                 "  [folder.role.inbox] 5",
                 "  [folder.role.drafts]",
@@ -867,6 +921,7 @@ mod tests {
             shape(&groups),
             [
                 "  [folder.all_inboxes] -",
+                "    [folder.role.drafts]",
                 "    [folder.role.sent]",
                 "    [folder.role.trash] 9",
                 "    Projects 4 -",
@@ -878,18 +933,20 @@ mod tests {
             ]
         );
         let unified = &groups[0].items[0].children;
-        assert_eq!(unified[0].key, "unified-role-sent");
+        assert_eq!(unified[0].key, "unified-drafts");
+        assert_eq!(unified[0].place, Some(Place::UnifiedDrafts(None)));
+        assert_eq!(unified[1].key, "unified-role-sent");
         assert_eq!(
-            unified[0].place,
+            unified[1].place,
             Some(Place::Unified(UnifiedFolder::Role(FolderRole::Sent)))
         );
-        assert_eq!(unified[2].key, "unified-path-Projects");
+        assert_eq!(unified[3].key, "unified-path-Projects");
         assert_eq!(
-            unified[2].children[0].key,
+            unified[3].children[0].key,
             "unified-path-Projects\u{1f}2026"
         );
-        assert_eq!(unified[3].key, "unified-level-Lists");
-        assert_eq!((unified[3].place.clone(), unified[3].folder), (None, None));
+        assert_eq!(unified[4].key, "unified-level-Lists");
+        assert_eq!((unified[4].place.clone(), unified[4].folder), (None, None));
         let sent = Place::Unified(UnifiedFolder::Role(FolderRole::Sent));
         assert_eq!(
             sent.folders(&accounts, &SidebarSettings::default())
@@ -906,7 +963,7 @@ mod tests {
                 &accounts,
                 &folds,
                 &SidebarSettings::default()
-            ))[3..6],
+            ))[4..7],
             ["    Projects 4 +", "    Lists +", "user1@example.com +"]
         );
     }
@@ -1133,13 +1190,15 @@ mod tests {
 
     #[test]
     fn custom_groups_scope_unified_folders_and_follow_settings_order() {
-        let first = account(
+        let mut first = account(
             1,
             vec![
                 unread(folder(11, 1, "INBOX"), 2),
                 unread(folder(12, 1, "Projects"), 3),
             ],
         );
+        first.drafts = 2;
+        first.outbox = vec![outbox_entry(1, 1, OutboxStatus::Failed)];
         let second = account(
             2,
             vec![
@@ -1174,7 +1233,19 @@ mod tests {
                 .iter()
                 .map(|i| i.label.sketch())
                 .collect::<Vec<_>>(),
-            ["Projects"]
+            ["[folder.role.drafts]", "[folder.outbox]", "Projects"]
+        );
+        let drafts = &root.children[0];
+        assert_eq!(drafts.place, Some(Place::UnifiedDrafts(Some(work))));
+        assert_eq!(
+            (drafts.key.as_str(), drafts.count),
+            ("group-1-unified-drafts", 2)
+        );
+        let outbox = &root.children[1];
+        assert_eq!(outbox.place, Some(Place::UnifiedOutbox(Some(work))));
+        assert_eq!(
+            (outbox.key.as_str(), outbox.count, outbox.attention),
+            ("group-1-unified-outbox", 1, true)
         );
         let project = root
             .children
@@ -1219,7 +1290,7 @@ mod tests {
         let collapsed = sidebar_groups(&accounts, &folds, &sidebar);
         let root = &collapsed[1].items[0];
         assert_eq!(root.open, Some(false));
-        assert_eq!(root.children.len(), 1);
+        assert_eq!(root.children.len(), 3);
         // Reordering moves custom groups around All Inboxes.
         let moved = sidebar
             .dropped(RootSection::Group(work), RootSection::AllInboxes, false)

@@ -201,8 +201,11 @@ pub fn select(w: Window, place: Option<Place>) {
         // Re-clicking the already selected place during a search clears the search and restores that place.
         if matches!(listing::source(w), Some(Source::Search(_))) {
             let sidebar = shell::settings().sidebar;
+            let source = with_accounts(w, |accounts| {
+                place.as_ref().map(|place| place.source(accounts, &sidebar))
+            });
             listing::clear_search(w);
-            listing::show(w, place.map(|place| place.source(&sidebar)));
+            listing::show(w, source);
         }
         return;
     }
@@ -445,16 +448,14 @@ fn accounts_header(w: Window) -> View {
         .px(px(8.0))
         .flex_row()
         .items_center()
-        .gap(px(4.0))
+        .gap(px(8.0))
         .rounded(px(6.0))
         .hover(|s| s.bg(menu_item_background(|| false, true)))
         .on_press(toggle)
         .focusable(false)
-        .child(view().w(px(20.0)).flex_shrink_0())
         .child(
             text(|| i18n::t("sidebar.accounts"))
                 .flex_1()
-                .text_center()
                 .text_xs()
                 .text_color(move || theme().sidebar_foreground.opacity(0.7)),
         )

@@ -16,8 +16,7 @@ use super::{Days, PAGE, Row, RowId, fetch};
 use crate::coalesce::Coalesce;
 use crate::format::Calendar;
 use crate::i18n::Text;
-use crate::mailbox::{Place, Source};
-use crate::settings::sidebar::SidebarSettings;
+use crate::mailbox::Source;
 
 /// Current list state: filtered rows grouped by day and flattened into layout lines.
 /// Lines index into `rows` and `days` so appending a page only appends lines.
@@ -368,8 +367,7 @@ impl ListModel {
         &self,
         typed: Typed,
         text: &str,
-        place: Option<Place>,
-        sidebar: &SidebarSettings,
+        restored: Option<Source>,
         listing: &Listing,
     ) -> Option<Option<Source>> {
         if typed.0 != self.typed {
@@ -377,7 +375,7 @@ impl ListModel {
         }
         let text = text.trim();
         let source = if text.is_empty() {
-            place.map(|place| place.source(sidebar))
+            restored
         } else {
             Some(Source::Search(text.to_owned()))
         };
@@ -751,7 +749,7 @@ mod tests {
     fn the_outbox_keeps_every_row_past_a_page() {
         let mut model = ListModel::default();
         let (mut listing, fetch) = model.show(
-            Some(Source::Outbox(catmail_core::AccountId(1))),
+            Some(Source::Outbox(vec![catmail_core::AccountId(1)])),
             FlagFilter::All,
         );
         let fetch = fetch.unwrap();
@@ -957,62 +955,29 @@ mod tests {
     fn a_pause_in_typing_searches_or_goes_back_to_the_place() {
         let mut model = ListModel::default();
         let (listing, _) = model.show(Some(FOLDER), FlagFilter::All);
-        let place = Some(Place::Folder(FolderId(1)));
+        let restored = Some(FOLDER);
         let search = |text: &str| Some(Some(Source::Search(text.into())));
         let first = model.typed();
         let second = model.typed();
         // Superseded debounce tokens are ignored once newer typing happens.
+        assert_eq!(model.paused(first, "lun", restored.clone(), &listing), None);
         assert_eq!(
-            model.paused(
-                first,
-                "lun",
-                place.clone(),
-                &SidebarSettings::default(),
-                &listing
-            ),
-            None
-        );
-        assert_eq!(
-            model.paused(
-                second,
-                " lunch ",
-                place.clone(),
-                &SidebarSettings::default(),
-                &listing
-            ),
+            model.paused(second, " lunch ", restored.clone(), &listing),
             search("lunch")
         );
-        // Blank search text restores `place`, returning `None` if already showing `place`.
-        assert_eq!(
-            model.paused(
-                second,
-                "  ",
-                place.clone(),
-                &SidebarSettings::default(),
-                &listing
-            ),
-            None
-        );
+        // Blank search text restores the place, returning `None` if already showing it.
+        assert_eq!(model.paused(second, "  ", restored.clone(), &listing), None);
         let (results, _) = model.show(Some(Source::Search("lunch".into())), FlagFilter::All);
         let typed = model.typed();
         assert_eq!(
-            model.paused(
-                typed,
-                "lunch",
-                place.clone(),
-                &SidebarSettings::default(),
-                &results
-            ),
+            model.paused(typed, "lunch", restored.clone(), &results),
             None
         );
         assert_eq!(
-            model.paused(typed, "", place, &SidebarSettings::default(), &results),
+            model.paused(typed, "", restored, &results),
             Some(Some(FOLDER))
         );
-        assert_eq!(
-            model.paused(typed, "", None, &SidebarSettings::default(), &results),
-            Some(None)
-        );
+        assert_eq!(model.paused(typed, "", None, &results), Some(None));
     }
 
     #[test]

@@ -53,6 +53,20 @@ fn accounts_section_folds_with_its_header_arrow_and_remembers_it() {
     app.wait_for("3 unread").unwrap();
     app.wait_for_within("label:Collapse Accounts", WAIT)
         .unwrap();
+    let left = |app: &nsh_testing::Headless, selector: &str| {
+        app.screen()
+            .layout(selector)
+            .unwrap()
+            .unwrap()
+            .bounds
+            .origin
+            .x
+            .0
+    };
+    assert_eq!(
+        left(app, "id:sidebar-scroll >> text:Accounts"),
+        left(app, "id:sidebar-scroll >> text:alice@example.com")
+    );
 
     app.press("label:Collapse Accounts").unwrap();
     app.wait_for_within("label:Expand Accounts", WAIT).unwrap();
@@ -108,7 +122,8 @@ fn unified_folders_under_all_inboxes_show_and_fold() {
         .unwrap();
     app.wait_for_within("label:Expand bob@example.com", WAIT)
         .unwrap();
-    assert!(!app.screen().shows("Drafts"));
+    app.wait_for_within("id:sidebar-scroll >> text:Drafts", WAIT)
+        .unwrap();
 
     // The unified folder lists matching folders of both accounts.
     app.press("Projects").unwrap();

@@ -411,8 +411,11 @@ pub fn settle(w: Window, typed: Typed, text: &str) {
     let sidebar = w
         .local::<crate::windows::settings::Prefs>()
         .with_untracked(|p| p.0.sidebar.clone());
+    let restored = with_accounts(w, |accounts| {
+        place.map(|place| place.source(accounts, &sidebar))
+    });
     if let Some(source) = reads(w, |model, listing| {
-        model.paused(typed, text, place, &sidebar, listing)
+        model.paused(typed, text, restored, listing)
     }) {
         show(w, source);
     }

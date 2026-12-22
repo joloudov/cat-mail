@@ -514,7 +514,7 @@ mod tests {
             // Folder belongs to a different account.
             (Source::Folder(FolderId(12)), gmail, None),
             (Source::Search("lunch".into()), one, None),
-            (Source::Drafts(one.account.id), one, None),
+            (Source::Drafts(vec![one.account.id]), one, None),
         ];
         for (source, entry, expected) in cases {
             let shown_in = source.shown_in(entry);

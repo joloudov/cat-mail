@@ -120,15 +120,31 @@ pub(crate) async fn fetch(
             search.found_on_server = found_on_server.to_vec();
             page(client.search(search).await?)
         }
-        Source::Drafts(account) => {
-            let drafts = client.list_drafts(*account).await?;
-            let rows = drafts.into_iter().map(|d| Row::Draft(Rc::new(d))).collect();
+        Source::Drafts(accounts) => {
+            let mut drafts = Vec::new();
+            for account in accounts {
+                drafts.extend(client.list_drafts(*account).await?);
+            }
+            // Newest first across all accounts, matching one account's order.
+            drafts.sort_by(|a, b| {
+                b.updated_at
+                    .cmp(&a.updated_at)
+                    .then_with(|| b.id.cmp(&a.id))
+            });
+            let rows = drafts
+                .into_iter()
+                .map(|draft| Row::Draft(Rc::new(draft)))
+                .collect();
             (rows, false)
         }
-        Source::Outbox(account) => {
-            let entries = client.list_outbox(Some(*account)).await?;
-            // Display newest first to match message lists.
-            (entries.into_iter().rev().map(Row::Outbox).collect(), false)
+        Source::Outbox(accounts) => {
+            let mut entries = Vec::new();
+            for account in accounts {
+                entries.extend(client.list_outbox(Some(*account)).await?);
+            }
+            // Outbox ids grow with creation time; display newest first like message dates.
+            entries.sort_by_key(|entry| std::cmp::Reverse(entry.id));
+            (entries.into_iter().map(Row::Outbox).collect(), false)
         }
     })
 }

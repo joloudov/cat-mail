@@ -1,5 +1,6 @@
 //! Headless tests for user-defined account groups, their ordering, counters, and actions.
 
+use catmail_core::{DraftBody, DraftContent};
 use catmail_testkit::{FakeMailbox, ServerState};
 use nsh_core::geometry::{Point, Points};
 use nsh_testing::{DragOptions, Headless};
@@ -190,6 +191,24 @@ fn a_group_shows_only_its_accounts_and_scopes_unified_folders() {
     bob_projects.append_simple("Bob project");
     bob.mailboxes.push(bob_projects);
     let (_bob_server, bob_account) = mail.add_account(bob);
+    let draft = |subject: &str| DraftContent {
+        subject: subject.into(),
+        to: Vec::new(),
+        cc: Vec::new(),
+        bcc: Vec::new(),
+        body: DraftBody::plain("body"),
+        quote: None,
+    };
+    pollster::block_on(
+        mail.client
+            .create_draft(account, None, draft("Alice draft"), Vec::new()),
+    )
+    .unwrap();
+    pollster::block_on(
+        mail.client
+            .create_draft(bob_account, None, draft("Bob draft"), Vec::new()),
+    )
+    .unwrap();
 
     let (mut desktop, _main) = mail.open();
     let app = &mut desktop.app;
@@ -220,6 +239,19 @@ fn a_group_shows_only_its_accounts_and_scopes_unified_folders() {
         !app.screen().shows("Alice project"),
         "Work's Projects listed another account's mail"
     );
+
+    // Drafts is a combined folder under both All Inboxes and Work, scoped the same way.
+    app.press("id:sidebar-scroll >> text:Drafts >> nth=1")
+        .unwrap();
+    app.wait_for_within("Bob draft", WAIT).unwrap();
+    assert!(
+        !app.screen().shows("Alice draft"),
+        "Work's Drafts listed another account's drafts"
+    );
+    app.press("id:sidebar-scroll >> text:Drafts >> nth=0")
+        .unwrap();
+    app.wait_for_within("Alice draft", WAIT).unwrap();
+    app.wait_for_within("Bob draft", WAIT).unwrap();
 }
 
 #[test]

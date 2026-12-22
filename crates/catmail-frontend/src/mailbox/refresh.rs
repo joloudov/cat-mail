@@ -64,10 +64,12 @@ impl Refresh {
             // Only refresh the draft count (via `Mailbox::count_drafts`) because typing
             // saves drafts frequently.
             Event::DraftsChanged { account } => Self {
-                list: shown == Some(&Source::Drafts(account)),
+                list: matches!(shown, Some(Source::Drafts(accounts)) if accounts.contains(&account)),
                 ..Self::default()
             },
-            Event::OutboxChanged { account } => sidebar(shown == Some(&Source::Outbox(account))),
+            Event::OutboxChanged { account } => sidebar(
+                matches!(shown, Some(Source::Outbox(accounts)) if accounts.contains(&account)),
+            ),
             // Reload rules regardless of cause (user edit, folder/account deletion, or hits).
             Event::RulesChanged { .. } => Self {
                 rules: true,
@@ -195,7 +197,7 @@ mod tests {
             (Some(Event::FoldersChanged { account }), Some(search.clone()), BOTH),
             (Some(messages.clone()), Some(Source::Folder(folder)), BOTH),
             (Some(messages.clone()), Some(Source::Folder(elsewhere)), SIDEBAR),
-            (Some(messages.clone()), Some(Source::Drafts(account)), SIDEBAR),
+            (Some(messages.clone()), Some(Source::Drafts(vec![account])), SIDEBAR),
             (Some(messages.clone()), None, SIDEBAR),
             // Search results include every account.
             (Some(Event::MessagesChanged { account: other, folder: elsewhere }), Some(search.clone()), BOTH),
@@ -220,11 +222,11 @@ mod tests {
             (Some(Event::MessagesChanged { account: other, folder: elsewhere }), Some(group_unified.clone()), SIDEBAR),
             (Some(Event::FoldersChanged { account }), Some(group_unified.clone()), BOTH),
             // Draft count is fetched independently of the full sidebar reload.
-            (Some(Event::DraftsChanged { account }), Some(Source::Drafts(account)), LIST),
-            (Some(Event::DraftsChanged { account }), Some(Source::Drafts(other)), NOTHING),
+            (Some(Event::DraftsChanged { account }), Some(Source::Drafts(vec![account])), LIST),
+            (Some(Event::DraftsChanged { account }), Some(Source::Drafts(vec![other])), NOTHING),
             (Some(Event::DraftsChanged { account }), Some(search.clone()), NOTHING),
-            (Some(Event::OutboxChanged { account }), Some(Source::Outbox(account)), BOTH),
-            (Some(Event::OutboxChanged { account }), Some(Source::Outbox(other)), SIDEBAR),
+            (Some(Event::OutboxChanged { account }), Some(Source::Outbox(vec![account])), BOTH),
+            (Some(Event::OutboxChanged { account }), Some(Source::Outbox(vec![other])), SIDEBAR),
             (Some(Event::AccountStatusChanged { account }), Some(Source::Folder(folder)), NOTHING),
             (Some(Event::PendingOpsChanged { account }), Some(search.clone()), NOTHING),
             (Some(Event::ChangesRefused { account }), Some(search.clone()), NOTHING),

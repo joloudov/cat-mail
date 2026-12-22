@@ -127,8 +127,10 @@ fn mailbox(w: Window) -> impl IntoElement {
     spawn(watch_events(w));
     let source = computed(move || {
         let place = w.local::<SelectedPlace>().with(|s| s.0.clone());
-        w.local::<settings::Prefs>()
-            .with(|p| place.map(|place| place.source(&p.0.sidebar)))
+        w.local::<settings::Prefs>().with(|p| {
+            w.local::<Accounts>()
+                .with(|a| place.map(|place| place.source(a.list(), &p.0.sidebar)))
+        })
     });
     effect(move || {
         let source = source.get();

@@ -217,19 +217,23 @@ src/
 里互不影响。打开窗口时默认选中 All Inboxes（或单账户的 Inbox），原来的位置不在了时也回到这里；选中时同步每个
 涉及的收件箱。在这里移动 Gmail 的邮件，看作是在它账户的 INBOX 里看的，移到别的标签会去掉 INBOX。
 
-**All Inboxes 和分组默认展开**，下面列出各账户合并后的**统一文件夹**（`Place::Unified` / `Place::GroupUnified`）；
-账户分组仍默认折叠。统一文件夹的身份由 `catmail-types` 的 `UnifiedFolder` 决定：有角色的文件夹按角色合并
-（`Role`），其余文件夹和 Gmail 标签按去掉服务器分隔符差别后的层级路径合并（`Path`，段之间用
-`UNIFIED_PATH_SEP`），所以用 `/` 和用 `.` 分层的同名文件夹会合在一起。Inbox 就是根分组本身（All Inboxes 或分组
-标题），Drafts 仍是各账户的本机草稿，都不再单列；其余角色（Sent、Archive、All Mail、Important、Flagged、Junk、
-Trash）排在前面，再是路径树（服务器省略的父层补占位行）。`Place::folders` 按分组账户过滤匹配文件夹，标题、
+**All Inboxes 和分组默认展开**，下面先列按组内账户合并的 **Drafts** 和（该组有待发条目时的）**Outbox**
+（`Place::UnifiedDrafts` / `Place::UnifiedOutbox`，草稿数是各账户本地草稿数之和，发件箱条目数/警告也按组汇总；
+`Source::Drafts(Vec<AccountId>)` / `Source::Outbox(Vec<AccountId>)` 从这些账户取数据并按时间/条目 id 合并排序），
+再列各账户合并后的**统一文件夹**（`Place::Unified` / `Place::GroupUnified`）；账户分组仍默认折叠。统一文件夹的
+身份由 `catmail-types` 的 `UnifiedFolder` 决定：有角色的文件夹按角色合并（`Role`），其余文件夹和 Gmail 标签按
+去掉服务器分隔符差别后的层级路径合并（`Path`，段之间用 `UNIFIED_PATH_SEP`），所以用 `/` 和用 `.` 分层的同名
+文件夹会合在一起。Inbox 就是根分组本身（All Inboxes 或分组标题）；其余角色（Sent、Archive、All Mail、Important、
+Flagged、Junk、Trash）排在 Drafts/Outbox 后面，再是路径树（服务器省略的父层补占位行）。`Place::folders` 按分组
+账户过滤匹配文件夹，标题、
 计数、选中时同步、移动时的 `shown_in` 和刷新都用它；分组里的 `MailClient::list_unified` 带上账户列表，只从组内
 账户合并分页。统一文件夹不归某个账户，所以不能作为拖动目标、不能改服务器文件夹，但右键菜单有 "Mark All as
 Read"（对账户里的普通文件夹也一样）：取该地点匹配的所有本机未读邮件（`list_messages` 按 Unread 过滤），一次
-`set_flags(..., SEEN, ..)` 排队标为已读，不移动邮件；组标题、账户标题和本机草稿/发件箱没有这一项。统一文件夹
+`set_flags(..., SEEN, ..)` 排队标为已读，不移动邮件；组标题、账户标题和 Drafts/Outbox 没有这一项。统一文件夹
 的存在由当前账户文件夹动态决定：新建或删除后侧栏重算，选中的统一文件夹不存在了（例如从分组里移走唯一包含它的
-账户）就回到默认起始处。All Inboxes 行、分组标题和统一文件夹行像普通子文件夹一样可收起，键分别是 `inboxes`、
-`group-<id>` 和（分组内的）`group-<id>-unified-<身份>` / `unified-<身份>`，默认都展开。
+账户）就回到默认起始处。All Inboxes 行、分组标题和它们下面的所有文件夹行像普通子文件夹一样可收起，键分别是 `inboxes`、
+`group-<id>` 和统一文件夹的 `unified-<身份>` / `group-<id>-unified-<身份>`（合并 Drafts/Outbox 为
+`unified-drafts` / `unified-outbox` 和 `group-<id>-unified-drafts` / `group-<id>-unified-outbox`），默认都展开。
 
 每个账户先列有角色的文件夹，顺序固定（Inbox、Drafts、Outbox、Sent、Archive、All Mail、Important、Flagged、Junk、Trash），
 名字用角色名（`FolderRole::label`）而不是服务器上的名字；不论嵌套在哪（Dovecot 的 `INBOX.Sent`）都提到这一层，
