@@ -93,10 +93,12 @@ pub fn filter(w: Window, filter: FlagFilter) {
 }
 
 /// Installs `listing` in window signals, resets selection and scroll position, and runs the initial `fetch`.
-fn shown(w: Window, listing: Listing, fetch: Option<Fetch>) {
+fn shown(w: Window, mut listing: Listing, fetch: Option<Fetch>) {
     if let Some(search) = state(w, |s| s.model.server_search(&listing)) {
         search_server(w, search);
     }
+    let calendar = clock::calendar(w);
+    listing.set_grouped(crate::shell::settings().group_conversations, &calendar);
     w.local::<Listing>().set(listing);
     set_shown_in(w);
     w.local::<Selected>().set(Selected(None));
@@ -243,6 +245,11 @@ pub fn reveal(w: Window, id: MessageId) {
 pub fn open(w: Window, row: RowId) {
     // Clear any pending notification reveal once the user explicitly opens a row.
     state(w, |s| s.model.opened());
+    if w.local::<Listing>().with_untracked(Listing::is_grouped) {
+        w.local::<Listing>().update(|l| {
+            l.reveal_row(row);
+        });
+    }
     w.local::<Selected>().set(Selected(Some(row)));
     let RowId::Message(id) = row else {
         return;

@@ -89,6 +89,22 @@ fn is_refused(token: &Token<'_>) -> bool {
     }
 }
 
+/// Returns `true` for CSS length units based on the viewport or container height.
+///
+/// The reader web view sizes itself to the reported content height, so a message style
+/// such as `min-height: 100vh` makes its height depend on that height (`h` grows with
+/// `100vh`), feeding back into the web view without bound. Dropping declarations that use
+/// these units keeps the page layout bounded and lets the outer reader pane scroll it.
+fn depends_on_viewport_height(token: &Token<'_>) -> bool {
+    let Token::Dimension { unit, .. } = token else {
+        return false;
+    };
+    matches!(
+        unit.to_ascii_lowercase().as_str(),
+        "vh" | "svh" | "lvh" | "dvh" | "vb" | "vmin" | "vmax" | "cqh" | "cqb" | "cqmin" | "cqmax"
+    )
+}
+
 /// Sanitizes an inline `style` attribute as a declaration list, dropping disallowed
 /// properties and optionally recoloring for dark mode.
 pub(super) fn sanitize_style(style: &str, recolor: Option<DarkPalette>) -> Style {
@@ -429,6 +445,9 @@ impl Declarations {
                     ..Css::default()
                 };
                 copy_rest(p, &mut value, Context::Value).map_err(|()| ParseError::custom(()))?;
+                if value.relative_height {
+                    return Err(ParseError::custom(()));
+                }
                 self.variables |= value.variables;
                 let mut value = value.text.trim();
                 if value.is_empty() {
@@ -474,6 +493,9 @@ struct Css {
     own_dark: bool,
     /// True if recoloring saw a `var()` call.
     variables: bool,
+    /// True if a value used a viewport-height-relative unit, causing the declaration to be
+    /// dropped (see [`depends_on_viewport_height`]).
+    relative_height: bool,
 }
 
 impl Css {
@@ -501,6 +523,9 @@ fn copy<'i>(
 ) -> Result<(), ()> {
     if is_refused(token) {
         return Err(());
+    }
+    if context == Context::Value && depends_on_viewport_height(token) {
+        out.relative_height = true;
     }
     let close = match token {
         Token::Function(name) => {
@@ -593,6 +618,42 @@ mod tests {
             "@media screen and (max-width:600px){.a{width:100%;}}@supports (display:grid){.b{display:grid;}}"
         );
         assert_eq!(css("<!-- .a{color:red} -->"), ".a{color:red;}");
+    }
+
+    #[test]
+    fn drops_values_that_grow_with_the_viewport_height() {
+        // `min-height: 100vh` makes the page height depend on the web view height, which
+        // the reader sizes from the reported page height (a feedback loop).
+        for value in [
+            "min-height:100vh",
+            "height: 50dvh",
+            "max-height: calc(100vh - 20px)",
+            "height:10svh",
+            "height:10lvh",
+            "height:10vb",
+            "height:10vmin",
+            "height:10vmax",
+            "height:10cqh",
+            "height:10cqb",
+            "height:10cqmin",
+            "height:10cqmax",
+            "--page-height: 100vh",
+        ] {
+            assert_eq!(
+                sanitize_style(&format!("{value};color:red"), None).css,
+                "color:red;",
+                "{value}"
+            );
+        }
+        // Width-based units do not feed the height back and stay.
+        assert_eq!(
+            sanitize_style("width:100vw;height:100px;min-height:2em;color:red", None).css,
+            "width:100vw;height:100px;min-height:2em;color:red;"
+        );
+        assert_eq!(
+            css(".a{min-height:100vh;width:100vw}.b{padding:1em}"),
+            ".a{width:100vw;}.b{padding:1em;}"
+        );
     }
 
     #[test]

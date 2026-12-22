@@ -164,6 +164,31 @@ fn mailbox(w: Window) -> impl IntoElement {
         untracked(|| sidebar::select(w, next));
     });
     effect(move || reader::follow_selection(w));
+    // Keep the list's conversation grouping in sync with Settings › Reading.
+    let grouped = computed(move || {
+        w.local::<settings::Prefs>()
+            .with(|p| p.0.group_conversations)
+    });
+    effect(move || {
+        let grouped = grouped.get();
+        untracked(|| {
+            if w.local::<Listing>().with_untracked(|l| l.is_grouped()) != grouped {
+                let calendar = crate::clock::calendar(w);
+                w.local::<Listing>()
+                    .update(|l| l.set_grouped(grouped, &calendar));
+                let selected = w.local::<Selected>().with_untracked(|s| s.0);
+                if let Some(selected) = selected
+                    && w.local::<Listing>()
+                        .with_untracked(|l| l.line_of(selected).is_none())
+                    && let Some(head) = w
+                        .local::<Listing>()
+                        .with_untracked(|l| l.thread_head(selected))
+                {
+                    w.local::<Selected>().set(Selected(Some(head)));
+                }
+            }
+        });
+    });
     // Remember the selected place so the next main window reopens here.
     effect(move || shell::left_at(w.local::<SelectedPlace>().with(|s| s.0.clone())));
     // Handle tray and notification requests queued before or arriving after the mailbox opens.

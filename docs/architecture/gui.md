@@ -246,7 +246,7 @@ Read"（对账户里的普通文件夹也一样）：取该地点匹配的所有
   （见[位置与标签 / 界面](labels.md#界面)）。
 - **Drafts 合并本机草稿和服务器上的其他草稿**：本机草稿（`drafts` 表）是可编辑的草稿行；服务器 Drafts
   文件夹里不是本机草稿副本的邮件（例如其他客户端写的草稿，`MailClient::list_server_drafts`）以普通邮件行
-  显示，供查看或处理。`Drafts::server_copy_message_ids` 按服务器位置排除本机草稿的副本，避免重复；侧栏的
+  显示，收件人一行显示“To …”收件人而不是发件人（本机草稿行本来就这样），供查看或处理。`Drafts::server_copy_message_ids` 按服务器位置排除本机草稿的副本，避免重复；侧栏的
   Drafts 计数（`Drafts::visible_count`，经 `overview` 和 `count_drafts`）也把两者合在一起，统一/组 Drafts
   按组内账户合并后按时间排序。
 - **Outbox 只在有待发邮件时出现**，有被拒绝或未确认的条目时带警告图标。
@@ -315,6 +315,14 @@ Read"（对账户里的普通文件夹也一样）：取该地点匹配的所有
   换来源时回到 All。Unread、Flagged 走只有这些行的索引，不必每次重读都走完整个文件夹（见
   [存储](storage.md#列表顺序与分页)）。
 - **未读只靠字重**；**Gmail 的用户标签**是主题后面的小标签，最多两个、其余计数，不显示正在看的那个。
+- **会话分组**：Settings › Reading 里的 "Message view" 和列表顶部的图标切换单封邮件与会话分组
+  （`Settings::group_conversations`，默认单封，写进 `settings.json`）。分组时 Gmail 行按 `gm_thrid` 合并，
+  其他账户在已加载的行里按同一账户的 `Message-ID` / `In-Reply-To` / `References` 做并查集合并；会话按最新一封
+  的位置排在列表里，只显示这一封主行，后面跟数量和展开/收起按钮（`thread-toggle`），展开后较旧的邮件缩进列在
+  主行下面、不另插日期标题。隐藏的邮件仍在 `Listing::rows` 里（刷新、筛选和翻页照旧），勾选全部只作用于当前
+  可见行；从通知打开隐藏的旧邮件会先展开它的会话；折叠时选中的是隐藏的旧邮件则改为选中主行。`MessageSummary`
+  从存储带出 `gm_thrid`、`message_id`、`in_reply_to`、`references`（序列化输出里跳过），只在列表前端分组，
+  不改数据库。
 - **搜索**：停顿 200 ms 才搜索；本地结果先显示，1 秒后再问服务器（`search_server`），它找到本地没有的再读一遍
   （见[问服务器](storage.md#问服务器)）。Ctrl+F 聚焦搜索框，选侧栏时清空搜索。搜索框获得焦点时提前登录
   （`connect_for_search`）。有输入时搜索框右端有清除按钮（实心的 x-circle，同 AppKit 的搜索框）：清空、不等停顿
@@ -431,7 +439,11 @@ web view、图片的应答、远程图片的下载在 `web/`，写信窗口的�
   `0` / `none`（不少营销邮件写 `html, body { height: 100% !important }`，会让根元素一直等于 web view 的当前
   高度、长不高），`position` 固定为 `static`（防止绝对定位的 body 脱离文档流）。这些高度、定位和 overflow 都
   写在 `<html>`、`<body>` 的 `style` 属性里：`style` 属性里的 `!important` 比任何样式表里的都优先，邮件盖不
-  掉。邮件里的元素用 `100vh` 定高时 vh 就是 web view 的高度，还会撑住，暂不处理。
+  掉。邮件里的元素若用 `vh` 等相对视口高度的单位定高，vh 就是 web view 的高度，又会把 web view 撑高，形成正反馈：
+  页面越撑越高，web view 内存暴涨，选中变慢，最后 WebKit 因内存超限杀掉渲染进程，正文消失（见存储里未删的
+  `min-height:100vh` 引用邮件）。`catmail-html` 的 CSS 清洗因此丢弃使用 `vh` / `svh` / `lvh` / `dvh` / `vb` /
+  `vmin` / `vmax` / `cqh` / `cqb` / `cqmin` / `cqmax` 的声明（`vw` 等宽度单位不影响高度，保留）；旧版本已存下的
+  正文在 `serve_images` 每次重新清洗时也会去掉这些声明。
 - **链接**：只把 `http` / `https` / `mailto` 交给系统打开（`is_openable_link`），不在页面里导航。
 - **不离开页面**：web view 设置 `allow_navigation([])`，nsh 在请求发出前就会拒绝所有 `http` / `https` 顶层导航（三平台一致），远程页面载不进来；但 nsh 不管拖入的 `file:` 等其他 scheme，且给 Rust 应用的默认策略会放行它们，因此其余逃逸路径由应用自己拦截：
   - **链接与拖放拦截**：点击链接由注入脚本 `BRIDGE` 交给系统打开；不显示链接右键菜单（否则 WebKit 的“打开链接”会在 web view 里加载无 CSP 保护的远程页面，“下载链接文件”会把文件存盘），空白处与文本复制菜单保留；拦截页面上的 `dragover` / `drop`，防止拖入的链接在内部打开（从页面向外拖链接保留）。
@@ -566,7 +578,7 @@ From 是条目实际发出用的身份（`OutboxEntry::identity`），叫法和�
 
 ## 主题与设置
 
-- **设置**（界面语言、关窗后常驻、新邮件通知、外观、浅色 / 深色各自的主题、打开即已读、列表预览行数、远程图片缓存、MCP 服务）是这个
+- **设置**（界面语言、关窗后常驻、新邮件通知、外观、浅色 / 深色各自的主题、打开即已读、列表预览行数、单封/会话分组、远程图片缓存、MCP 服务）是这个
   前端的偏好，存在配置目录的 `settings.json`（`CATMAIL_CONFIG_DIR` 可换），不进引擎的数据库。读写在
   `catmail_frontend::settings`：写入经临时文件替换（rename 前 fsync），在后台按顺序进行，晚到的写不会把旧设置写回去。
   读的时候逐个值解析，解析不了的值（手改的、更新的版本写的）取默认，其余保留；这样的文件在被覆盖前先复制成

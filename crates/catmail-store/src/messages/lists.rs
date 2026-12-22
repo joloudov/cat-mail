@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 
 use catmail_types::{
     AccountId, FlagFilter, Flags, FolderId, FolderKind, FolderRole, ListFilter, ListQuery, Message,
-    MessageBody, MessageCursor, MessageId, MessageSummary, SearchQuery,
+    MessageBody, MessageCursor, MessageId, MessageSummary, SearchQuery, ThreadHeaders,
 };
 use rusqlite::{OptionalExtension, Row, named_params};
 
@@ -18,6 +18,7 @@ use crate::columns::{id_list, json, parse_opt_text, parse_text, to_json};
 const SUMMARY_COLUMNS: &str = "m.id, m.account_id, m.folder_id, m.subject, m.from_json, m.to_json,
     m.cc_json, m.date,
     m.snippet, m.flags, m.has_attachments,
+    m.gm_thrid, m.message_id_hdr, m.in_reply_to_hdr, m.references_hdr,
     (SELECT group_concat(folder_id) FROM message_labels WHERE message_id = m.id) AS labels";
 
 /// Matches `messages m` in `:inboxes` (JSON array), including Gmail `All Mail` rows
@@ -499,6 +500,22 @@ impl Messages<'_> {
 }
 
 fn summary_from_row(row: &Row<'_>) -> rusqlite::Result<MessageSummary> {
+    let gm_thrid = row.get::<_, Option<i64>>("gm_thrid")?.map(|v| v as u64);
+    let message_id: Option<String> = row.get("message_id_hdr")?;
+    let in_reply_to = id_list(row, "in_reply_to_hdr")?;
+    let references = id_list(row, "references_hdr")?;
+    let thread = (gm_thrid.is_some()
+        || message_id.is_some()
+        || !in_reply_to.is_empty()
+        || !references.is_empty())
+    .then(|| {
+        Box::new(ThreadHeaders {
+            gm_thrid,
+            message_id,
+            in_reply_to,
+            references,
+        })
+    });
     Ok(MessageSummary {
         id: MessageId(row.get("id")?),
         account_id: AccountId(row.get("account_id")?),
@@ -520,6 +537,7 @@ fn summary_from_row(row: &Row<'_>) -> rusqlite::Result<MessageSummary> {
                     .collect()
             })
             .unwrap_or_default(),
+        thread,
     })
 }
 

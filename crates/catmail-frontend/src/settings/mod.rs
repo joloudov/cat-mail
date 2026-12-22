@@ -93,6 +93,8 @@ pub struct Settings {
     pub mark_read_on_open: bool,
     /// Number of message snippet lines shown in list rows (1–3).
     pub preview_lines: u8,
+    /// Groups messages into conversations in the list instead of showing single messages.
+    pub group_conversations: bool,
     /// Keeps the app syncing and sending in the background after the last window closes.
     pub keep_running: bool,
     /// Shows a system notification for new INBOX mail while the main window is unfocused.
@@ -136,6 +138,7 @@ impl Default for Settings {
             text_size: DEFAULT_TEXT_SIZE,
             mark_read_on_open: true,
             preview_lines: DEFAULT_PREVIEW_LINES,
+            group_conversations: false,
             keep_running: true,
             notify_new_mail: true,
             mcp: McpSettings::default(),
@@ -420,6 +423,7 @@ mod tests {
             text_size: 18.,
             mark_read_on_open: false,
             preview_lines: 3,
+            group_conversations: true,
             mcp: McpSettings {
                 enabled: true,
                 port: 9000,
@@ -470,6 +474,7 @@ mod tests {
         assert_eq!(loaded.appearance, Appearance::Light);
         assert!(loaded.mark_read_on_open);
         assert_eq!(loaded.preview_lines, DEFAULT_PREVIEW_LINES);
+        assert!(!loaded.group_conversations);
         assert!(loaded.keep_running);
         assert_eq!(loaded.mcp, McpSettings::default());
         assert_eq!(loaded.panes, layout::PaneWidths::default());
