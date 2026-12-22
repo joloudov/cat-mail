@@ -317,9 +317,9 @@ Read"（对账户里的普通文件夹也一样）：取该地点匹配的所有
   行放进 `also` 一起列出，读过的邮件不会在 Unread 里从指针下消失、打开的那封也不会关掉，直到换视图或换来源。
   换来源时回到 All。Unread、Flagged 走只有这些行的索引，不必每次重读都走完整个文件夹（见
   [存储](storage.md#列表顺序与分页)）。
-- **未读只靠字重和左侧竖条**：未读邮件行左边有 3 pt 宽、行高 75% 的竖条（`id:unread-mark`，色值 Cloud Dancer
-  `#F0EEE9`，`shell::theme::unread_mark`，深浅外观同色）；已读邮件没有。**Gmail 的用户标签**是主题后面的小标签，
-  最多两个、其余计数，不显示正在看的那个。
+- **未读只靠字重和左侧竖条**：未读邮件行左边有 3 pt 宽、行高 50%、顶部对齐的竖条（`id:unread-mark`），颜色用
+  主题主色 `theme().primary`，和侧栏选中分组/文件夹的图标与文字同一种蓝；已读邮件没有。**Gmail 的用户标签**是
+  主题后面的小标签，最多两个、其余计数，不显示正在看的那个。
 - **会话分组**：Settings › Reading 里的 "Message view" 和列表顶部的图标切换单封邮件与会话分组
   （`Settings::group_conversations`，默认单封，写进 `settings.json`）。分组时 Gmail 行按 `gm_thrid` 合并，
   其他账户在已加载的行里按同一账户的 `Message-ID` / `In-Reply-To` / `References` 做并查集合并；会话按最新一封

@@ -379,18 +379,17 @@ fn message_row(rows: Rows, item: Memo<Option<Line>>) -> impl IntoElement {
         )
 }
 
-/// The Cloud Dancer stripe marking an unread message row: 75% of the row height, at the
-/// left edge.
+/// The accent-blue stripe marking an unread message row: half the row height, aligned to
+/// the top and left edges.
 fn unread_mark() -> impl IntoElement {
-    let edge = || DefiniteLength::Fraction(Percentage(0.125));
     view()
         .absolute()
         .left(px(0.0))
-        .top(edge)
-        .bottom(edge)
+        .top(px(0.0))
+        .h(DefiniteLength::Fraction(Percentage(0.5)))
         .w(px(3.0))
         .rounded(px(1.5))
-        .bg(crate::shell::theme::unread_mark)
+        .bg(move || theme().primary)
         .test_id("unread-mark")
 }
 
