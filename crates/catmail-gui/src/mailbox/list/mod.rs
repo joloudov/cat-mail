@@ -262,8 +262,8 @@ fn header(w: Window) -> impl IntoElement {
                 .items_center()
                 .gap(px(4.0))
                 .child(sync_button(w))
-                .child(search_field(w, search))
-                .child(message_view_button(w)),
+                .child(message_view_button(w))
+                .child(search_field(w, search)),
         )
         .child(
             // Reserve fixed bar height so swapping the note for bulk-command buttons does not shift rows, aligned with the sync icon and day headers.
