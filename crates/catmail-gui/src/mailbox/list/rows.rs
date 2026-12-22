@@ -4,9 +4,10 @@ use catmail_core::{Flags, MessageId, MessageSummary};
 use catmail_frontend::format;
 use catmail_frontend::mailbox::list::{self, Line, Listing, ROW_LABELS, Row, RowId, Severity};
 use nsh_base::theme;
+use nsh_core::ResizeMode;
 use nsh_core::prelude::*;
 
-use crate::clock::clock;
+use crate::clock::{self, clock};
 use crate::icons::{Icon, icon};
 use crate::shell::i18n;
 
@@ -210,23 +211,41 @@ fn message_row(rows: Rows, item: Memo<Option<Line>>) -> impl IntoElement {
             FontWeight::NORMAL
         }
     };
-    let who = move || {
-        text(field(message, |m| format::sender(&m.from).to_owned()))
-            .number_of_lines(1)
-            .text_sm()
-    };
-    let subject = move || {
-        text(field(message, |m| format::subject(m.subject.as_deref())))
-            .number_of_lines(1)
-            .text_sm()
+    let who = move || text(field(message, |m| format::sender(&m.from).to_owned())).text_sm();
+    let subject = move || text(field(message, |m| format::subject(m.subject.as_deref()))).text_sm();
+    let date = move || {
+        text(move || {
+            message.with(|m| {
+                m.as_ref()
+                    .and_then(|m| clock::calendar(w).list_date(m.date))
+                    .map(|date| i18n::text(&date))
+                    .unwrap_or_default()
+            })
+        })
+        .test_id("row-date")
+        .text_xs()
+        .flex_shrink_0()
+        .text_color(move || theme().muted_foreground)
     };
     let time = move || {
         text(field(message, move |m| {
             format::time(m.date, &clock(w)).unwrap_or_default()
         }))
+        .test_id("row-time")
         .text_xs()
         .flex_shrink_0()
         .text_color(move || theme().muted_foreground)
+    };
+    let preview_lines = move || {
+        w.local::<crate::windows::settings::Prefs>()
+            .with(|prefs| u32::from(prefs.0.preview_line_count()))
+    };
+    let snippet = move || {
+        text(field(message, |m| m.snippet.clone().unwrap_or_default()))
+            .test_id("snippet")
+            .number_of_lines(preview_lines())
+            .text_sm()
+            .text_color(move || theme().muted_foreground)
     };
     let avatar = move || avatar(rows, message);
     let marks = move || marks(rows, message);
@@ -238,7 +257,8 @@ fn message_row(rows: Rows, item: Memo<Option<Line>>) -> impl IntoElement {
                     .unwrap_or_default()
             }))
         })
-        // Two-line layout keeping the avatar aligned with the first line.
+        // Name, subject, and wrapped message preview lines, with the two-line date/time
+        // column aligned to the right and the avatar aligned with the first line.
         .child(
             view()
                 .flex_row()
@@ -253,16 +273,10 @@ fn message_row(rows: Rows, item: Memo<Option<Line>>) -> impl IntoElement {
                         .min_w(px(0.0))
                         .gap(px(2.0))
                         .child(
-                            view()
-                                .flex_row()
-                                .gap(px(8.0))
-                                .child(
-                                    who()
-                                        .flex_1()
-                                        .font_weight(weight())
-                                        .text_color(move || theme().foreground),
-                                )
-                                .child(time()),
+                            who()
+                                .number_of_lines(1)
+                                .font_weight(weight())
+                                .text_color(move || theme().foreground),
                         )
                         .child(
                             view()
@@ -272,13 +286,23 @@ fn message_row(rows: Rows, item: Memo<Option<Line>>) -> impl IntoElement {
                                 .child(
                                     // Differentiate subject from sender via muted color while keeping bold weight for unread status.
                                     subject()
-                                        .number_of_lines(2)
+                                        .number_of_lines(1)
                                         .flex_1()
                                         .font_weight(weight())
                                         .text_color(move || theme().muted_foreground),
                                 )
                                 .child(marks()),
-                        ),
+                        )
+                        .child(snippet()),
+                )
+                .child(
+                    view()
+                        .flex_shrink_0()
+                        .items_end()
+                        .gap(px(2.0))
+                        .pt(px(1.0))
+                        .child(date())
+                        .child(time()),
                 ),
         )
 }
@@ -338,7 +362,8 @@ pub fn avatar_color(seed: &str) -> AdaptiveColor {
     crate::shell::theme::avatar(seed)
 }
 
-/// Builds the clickable avatar badge that displays the sender initial or a checkmark and toggles selection without opening the row.
+/// Builds the clickable avatar circle that shows the sender's favicon, their initial, or a
+/// checkmark, and toggles selection without opening the row.
 fn avatar(rows: Rows, message: Memo<Option<MessageSummary>>) -> View {
     let w = rows.w;
     let id = move || message.with(|m| m.as_ref().map(|m| m.id));
@@ -354,16 +379,23 @@ fn avatar(rows: Rows, message: Memo<Option<MessageSummary>>) -> View {
                 .unwrap_or_default()
         })
     };
+    let favicon = move || {
+        let domain = message.with(|m| m.as_ref().and_then(list::sender_domain));
+        domain.and_then(|domain| super::favicon(w, &domain))
+    };
     view()
         .w(px(24.0))
         .h(px(24.0))
         .flex_shrink_0()
         .rounded(px(12.0))
+        .overflow_hidden()
         .items_center()
         .justify_center()
         .bg(move || {
             if checked() {
                 theme().primary
+            } else if favicon().is_some() {
+                theme().muted
             } else {
                 avatar_color(&seed())
             }
@@ -379,6 +411,14 @@ fn avatar(rows: Rows, message: Memo<Option<MessageSummary>>) -> View {
                 icon(|| Icon::Check, 14.0)
                     .text_color(move || theme().primary_foreground)
                     .into_element()
+            } else if let Some(src) = favicon() {
+                image(src)
+                    .test_id("row-favicon")
+                    .w(px(24.0))
+                    .h(px(24.0))
+                    .rounded(px(12.0))
+                    .object_fit(ResizeMode::Cover)
+                    .into_element()
             } else {
                 text(move || {
                     message.with(|m| {
@@ -387,6 +427,7 @@ fn avatar(rows: Rows, message: Memo<Option<MessageSummary>>) -> View {
                             .unwrap_or_default()
                     })
                 })
+                .test_id("row-initial")
                 .text_xs()
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(move || theme().foreground)

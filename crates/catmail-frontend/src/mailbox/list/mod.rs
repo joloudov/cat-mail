@@ -356,6 +356,22 @@ pub fn initial(name: &str) -> String {
     name.chars().take(1).collect::<String>().to_uppercase()
 }
 
+/// Returns the lowercased sender domain used to look up a favicon, when the first From
+/// address has a plain hostname (no whitespace, paths, or non-ASCII characters).
+pub fn sender_domain(message: &MessageSummary) -> Option<String> {
+    let (_, domain) = message.from.first()?.email.trim().rsplit_once('@')?;
+    let domain = domain.trim().trim_end_matches('.');
+    let domain = domain
+        .strip_prefix("www.")
+        .unwrap_or(domain)
+        .to_ascii_lowercase();
+    let valid = domain.contains('.')
+        && domain
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.');
+    valid.then_some(domain)
+}
+
 #[cfg(test)]
 mod tests {
     use catmail_core::Address;
@@ -447,5 +463,28 @@ mod tests {
         assert!(avatar_hue("someone@example.com") < 6);
         assert_eq!(initial("émile"), "É");
         assert_eq!(initial(""), "");
+    }
+
+    #[test]
+    fn sender_domain_is_the_plain_lowercase_host() {
+        let with_from = |email: &str| MessageSummary {
+            from: vec![Address {
+                name: Some("Sender".into()),
+                email: email.into(),
+            }],
+            ..fixtures::message(1, 1, 1)
+        };
+        assert_eq!(
+            sender_domain(&with_from("bob@Example.COM")),
+            Some("example.com".into())
+        );
+        assert_eq!(
+            sender_domain(&with_from("bob@www.example.com")),
+            Some("example.com".into())
+        );
+        assert_eq!(sender_domain(&with_from("bob@localhost")), None);
+        assert_eq!(sender_domain(&with_from("bob@example.com/path")), None);
+        assert_eq!(sender_domain(&with_from("bob@пре.example")), None);
+        assert_eq!(sender_domain(&fixtures::message(1, 1, 1)), None);
     }
 }
