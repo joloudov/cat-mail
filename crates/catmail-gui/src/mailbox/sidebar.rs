@@ -771,7 +771,7 @@ fn place_row(w: Window, item: ReadSignal<Item>) -> View {
         || icon(|| Icon::ExclamationTriangle, 12.0).text_color(crate::shell::theme::warning),
     ))
     .child(when(
-        move || item.with(|i| i.count > 0) && (selected() || hovered()),
+        move || item.with(|i| i.count > 0 && (i.always_count || selected() || hovered())),
         move || {
             text(move || item.with(|i| i.count).to_string())
                 .test_id("item-count")

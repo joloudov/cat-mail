@@ -89,6 +89,8 @@ pub struct Item {
     pub folder: Option<FolderId>,
     /// Unread, draft, or outbox count (0 hides the badge).
     pub count: usize,
+    /// True for Inbox folders, whose count stays visible even when not selected or hovered.
+    pub always_count: bool,
     /// True when the outbox contains entries requiring user attention.
     pub attention: bool,
     /// Expansion state of child folders, or `None` when there are no subfolders.
@@ -107,6 +109,7 @@ impl Item {
             account: None,
             folder: None,
             count: 0,
+            always_count: false,
             attention: false,
             open: None,
             children: Rc::default(),
@@ -421,6 +424,7 @@ fn unified_item(
     group: Option<GroupId>,
     folder: UnifiedFolder,
 ) -> Item {
+    let always_count = folder == UnifiedFolder::Role(FolderRole::Inbox);
     let place = match group {
         Some(group) => Place::GroupUnified { group, folder },
         None => Place::Unified(folder),
@@ -432,7 +436,10 @@ fn unified_item(
         .sum();
     let label = place.label(accounts, sidebar).unwrap_or_default();
     let icon = place.icon(accounts, sidebar);
-    Item::place(place, label, icon, count)
+    Item {
+        always_count,
+        ..Item::place(place, label, icon, count)
+    }
 }
 
 /// Builds an account's place items and Gmail label items.
@@ -502,6 +509,7 @@ fn folder_item(
     };
     item.account = Some(account);
     item.folder = node.folder.as_ref().map(|f| f.id);
+    item.always_count = node.role() == Some(FolderRole::Inbox);
     if !node.children.is_empty() {
         item.open = Some(!folds.folders.contains(&item.key));
         item.children = (node.children.iter())
@@ -798,6 +806,13 @@ mod tests {
             ]
         );
         // Clearing the outbox hides the Outbox item; collapsing Projects hides its child.
+        let groups = sidebar_groups(
+            &[entry.clone()],
+            &Folds::default(),
+            &SidebarSettings::default(),
+        );
+        assert!(groups[0].items[0].always_count);
+        assert!(!groups[0].items[1].always_count);
         entry.outbox.clear();
         let mut folds = Folds::default();
         folds.toggle_folder("folder-13");
@@ -856,6 +871,8 @@ mod tests {
             Some(Place::Unified(UnifiedFolder::Role(FolderRole::Inbox)))
         );
         assert_eq!(folded[0].items[0].children[0].count, 7);
+        assert!(folded[0].items[0].children[0].always_count);
+        assert!(!folded[0].items[0].children[1].always_count);
         assert_eq!(
             folded[0].items[0].children[1].place,
             Some(Place::UnifiedDrafts(None))
@@ -1269,8 +1286,8 @@ mod tests {
             })
         );
         assert_eq!(
-            (inbox.key.as_str(), inbox.count),
-            ("group-1-unified-role-inbox", 2)
+            (inbox.key.as_str(), inbox.count, inbox.always_count),
+            ("group-1-unified-role-inbox", 2, true)
         );
         let drafts = &root.children[1];
         assert_eq!(drafts.place, Some(Place::UnifiedDrafts(Some(work))));

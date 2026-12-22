@@ -76,6 +76,25 @@ fn message_rows_show_a_sender_favicon_and_fall_back_to_initials() {
 }
 
 #[test]
+fn unread_rows_have_a_tall_cloud_dancer_stripe_on_the_left() {
+    let mail = TestMail::start();
+    let (mut desktop, _main) = mail.open();
+    let app = &mut desktop.app;
+    app.wait_for_within("id:list >> id:unread-mark", WAIT)
+        .unwrap();
+    let row = bounds(app, "id:list >> id:row-box >> nth=0");
+    let mark = bounds(app, "id:list >> id:unread-mark >> nth=0");
+    let ratio = mark.size.height.0 / row.size.height.0;
+    assert!(
+        (0.70..=0.80).contains(&ratio),
+        "stripe is {:.0}% of the row: {mark:?} in {row:?}",
+        ratio * 100.0
+    );
+    assert_eq!(mark.origin.x.0, row.origin.x.0);
+    assert!(mark.size.width.0 >= 2.0 && mark.size.width.0 <= 4.0);
+}
+
+#[test]
 fn message_rows_keep_initials_when_the_favicon_is_missing() {
     let web = servers_runtime();
     let images = web.block_on(FakeHttp::start(|_| {

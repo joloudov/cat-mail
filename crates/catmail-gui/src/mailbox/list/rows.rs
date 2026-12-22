@@ -208,6 +208,7 @@ fn row_box(rows: Rows, item: Memo<Option<Line>>) -> View {
         }))
         .rounded(px(8.0))
         .my(px(ROW_MARGIN_Y))
+        .test_id("row-box")
         .bg(move || {
             if selected() {
                 crate::shell::theme::list_active()
@@ -306,7 +307,7 @@ fn message_row(rows: Rows, item: Memo<Option<Line>>) -> impl IntoElement {
     };
     let avatar = move || avatar(rows, message);
     let marks = move || marks(rows, message);
-    crate::mailbox::drag::source(row_box(rows, item), w, id)
+    crate::mailbox::drag::source(row_box(rows, item).relative(), w, id)
         .label(move || {
             SharedString::from(message.with(|m| {
                 m.as_ref()
@@ -314,6 +315,7 @@ fn message_row(rows: Rows, item: Memo<Option<Line>>) -> impl IntoElement {
                     .unwrap_or_default()
             }))
         })
+        .child(when(unread, unread_mark))
         // Name, subject, and wrapped message preview lines, with the two-line date/time
         // column aligned to the right and the avatar aligned with the first line.
         .child(
@@ -375,6 +377,21 @@ fn message_row(rows: Rows, item: Memo<Option<Line>>) -> impl IntoElement {
                         .child(time()),
                 ),
         )
+}
+
+/// The Cloud Dancer stripe marking an unread message row: 75% of the row height, at the
+/// left edge.
+fn unread_mark() -> impl IntoElement {
+    let edge = || DefiniteLength::Fraction(Percentage(0.125));
+    view()
+        .absolute()
+        .left(px(0.0))
+        .top(edge)
+        .bottom(edge)
+        .w(px(3.0))
+        .rounded(px(1.5))
+        .bg(crate::shell::theme::unread_mark)
+        .test_id("unread-mark")
 }
 
 /// Renders the small expand/collapse control with the conversation's message count on

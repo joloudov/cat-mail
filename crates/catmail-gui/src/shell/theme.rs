@@ -154,6 +154,17 @@ pub fn list_hover() -> AdaptiveColor {
     token("list-hover", || theme().accent)
 }
 
+/// Pantone Cloud Dancer (#F0EEE9), the stripe marking unread message rows.
+pub fn unread_mark() -> AdaptiveColor {
+    let color: Hsla = Color::parse("#F0EEE9")
+        .expect("Cloud Dancer is a valid color")
+        .into();
+    AdaptiveColor {
+        light: color,
+        dark: color,
+    }
+}
+
 /// Color for links in messages.
 pub fn link() -> AdaptiveColor {
     token("link", || theme().primary)
@@ -205,6 +216,14 @@ pub fn avatar(seed: &str) -> AdaptiveColor {
 mod tests {
     use super::*;
     use catmail_frontend::settings::theme::{DEFAULT_DARK, DEFAULT_LIGHT, Themes};
+
+    #[test]
+    fn the_unread_stripe_is_cloud_dancer_in_both_appearances() {
+        let mark = super::unread_mark();
+        let cloud_dancer: Hsla = Color::parse("#F0EEE9").unwrap().into();
+        assert_eq!(mark.light, cloud_dancer);
+        assert_eq!(mark.dark, cloud_dancer);
+    }
 
     #[test]
     fn selectable_texts_show_the_themes_selection() {

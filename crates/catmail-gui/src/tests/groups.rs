@@ -5,7 +5,7 @@ use catmail_testkit::{FakeMailbox, ServerState};
 use nsh_core::geometry::{Point, Points};
 use nsh_testing::{DragOptions, Headless};
 
-use super::{QUESTION, TestMail, WAIT, answer, wait_until};
+use super::{QUESTION, TestMail, WAIT, answer, open_message, wait_until};
 use crate::shell;
 
 fn create_group(app: &mut Headless, on: &str, name: &str) {
@@ -77,9 +77,7 @@ fn groups_are_created_filled_renamed_deleted_and_remember_collapse() {
     });
     app.wait_for_within("label:Collapse Work", WAIT).unwrap();
     app.press("id:sidebar-scroll >> text:Work").unwrap();
-    wait_until("a group root shows no unread counter", || {
-        app.screen().layout("id:item-count").unwrap().is_none()
-    });
+    app.wait_for_within("id:item-count >> nth=0", WAIT).unwrap();
 
     // Collapsing a group is saved and restored when the main window is reopened.
     app.press("label:Collapse Work").unwrap();
@@ -268,38 +266,37 @@ fn a_group_shows_only_its_accounts_and_scopes_unified_folders() {
 }
 
 #[test]
-fn unread_counts_show_only_for_selected_or_hovered_folders() {
+fn inbox_count_always_shows_and_drops_as_messages_are_read() {
     let mail = TestMail::start();
-    let mut bob = ServerState::new("bob", "pw");
-    bob.inbox().append_simple("Bob inbox");
-    let (_bob_server, _bob_account) = mail.add_account(bob);
     let (mut desktop, _main) = mail.open();
     let app = &mut desktop.app;
-    app.wait_for("4 unread").unwrap();
-    // All Inboxes is selected (not a folder), so no folder counter is visible.
-    assert!(app.screen().layout("id:item-count").unwrap().is_none());
-    app.press("text:alice@example.com >> nth=0").unwrap();
-    app.wait_for_within("id:sidebar-scroll >> text:Inbox >> nth=1", WAIT)
-        .unwrap();
-    assert!(app.screen().layout("id:item-count").unwrap().is_none());
-    app.hover("id:sidebar-scroll >> text:Inbox >> nth=1")
-        .unwrap();
-    app.wait_for_within("id:item-count", WAIT).unwrap();
-    assert!(app.screen().shows("3"));
-    app.hover("id:sidebar-scroll >> text:All Inboxes").unwrap();
-    wait_until("the hovered counter hides", || {
-        app.screen().layout("id:item-count").unwrap().is_none()
-    });
-    app.press("id:sidebar-scroll >> text:Inbox >> nth=1")
-        .unwrap();
-    app.wait_for_within("id:item-count", WAIT).unwrap();
-    assert!(app.screen().shows("3"));
-    app.hover("id:sidebar-scroll >> text:All Inboxes").unwrap();
     app.wait_for("3 unread").unwrap();
-    assert!(
-        app.screen().layout("id:item-count").unwrap().is_some(),
-        "the selected folder's counter is hidden"
-    );
+    // The Inbox counter is visible without selecting or hovering it.
+    wait_until("the Inbox counter shows 3", || {
+        app.screen()
+            .count("id:sidebar-scroll >> id:item-count")
+            .unwrap()
+            == 1
+            && app.screen().shows("3")
+    });
+    for (subject, remaining) in [
+        ("Lunch on Friday", 2),
+        ("Quarterly report", 1),
+        ("Weekend plans", 0),
+    ] {
+        open_message(app, subject);
+        wait_until("the engine unread count follows", || {
+            pollster::block_on(mail.client.count_unread_in_inboxes()).unwrap() as i32 == remaining
+        });
+        if remaining > 0 {
+            let value = remaining.to_string();
+            app.wait_for_within(&format!("id:sidebar-scroll >> text:{value}"), WAIT)
+                .unwrap();
+        } else {
+            app.wait_for_gone("id:sidebar-scroll >> id:item-count", WAIT)
+                .unwrap();
+        }
+    }
 }
 
 #[test]
