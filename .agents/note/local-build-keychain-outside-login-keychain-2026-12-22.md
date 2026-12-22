@@ -11,6 +11,7 @@
 
 - 本地构建改用独立 keychain 文件 `$HOME/Library/Application Support/Catmail-Local-Build/accounts.keychain-db`，不在 `~/Library/Keychains` 里。macOS 对这种文件不生成 `partition_id`/integrity ACL，条目的 ACL 只按当前本地证书根 + identifier `net.yangkx.catmail` 校验，同一证书签名的后续本地构建不需要再授权。
 - 钥匙串密码是随机 32 字节，存在同目录的 `accounts-keychain-password`（`0600`）；目录本身 `0700`。本地构建明确禁用钥匙串交互，读不到或 ACL 不匹配时报错而不是再弹密码窗。
+- keychain 默认会在闲置/睡眠后自动上锁，所以每次读写前都用保存的密码重新解锁（并设置不自动上锁的 `KeychainSettings`）；否则应用运行一段时间后，新连接/添加账户会报 `credential store error: The user name or passphrase you entered is not correct.`。解锁用互斥量串行化；测试会在使用中途外部锁上 keychain，确认读写还能自动解锁。
 - `build-dmg.sh` 仅在选中 `Catmail Local Signing` 时导出编译期变量 `CATMAIL_LOCAL_KEYCHAIN=1`；Developer ID 发布构建不设它，继续使用 login keychain。本地构建的 CLI 也签成 app 的 identifier `net.yangkx.catmail`，这样 CLI 与 GUI 共用本地 keychain；发布 CLI 仍用 `.cli` identifier。
 - 删掉 `KeyringSecrets` 里失败的 `KeychainMigration` 逻辑及 `keychain-local-signing-done` 标记；不再在读取时删除重建 login keychain 条目。
 - 现有密码迁移：从旧构建（分区列表里仍包含当时 CDHash 的已安装 app）通过设置页导出带密码的加密完整备份；新构建恢复该备份时由 `LocalKeychainSecrets` 把密码写进本地 keychain。旧 login keychain 条目留在原处不再被新构建使用。
