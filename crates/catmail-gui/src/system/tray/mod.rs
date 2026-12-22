@@ -8,7 +8,7 @@
 
 use std::cell::RefCell;
 
-use catmail_core::{Event, RecvError};
+use catmail_core::RecvError;
 use catmail_frontend::coalesce::Coalesce;
 use catmail_frontend::mailbox::refresh::Refresh;
 use catmail_frontend::system::tray::{Command, MENU, PANEL};
@@ -48,19 +48,12 @@ pub fn start() {
                 Err(RecvError::Lagged(_)) => None,
                 Err(RecvError::Closed) => break,
             };
-            if recount_after(event.as_ref()) {
+            // Reuse sidebar refresh rules because the tray displays the same unread count.
+            if Refresh::after(event.as_ref(), None, &[]).sidebar {
                 count(unread);
             }
         }
     });
-}
-
-/// Returns whether `event` can change the unread inbox count shown in the tray and on the
-/// app icon.
-fn recount_after(event: Option<&Event>) -> bool {
-    // NewMail is paired with MessagesChanged, but count on either in case a batch only
-    // delivers one of them or events are coalesced differently.
-    matches!(event, None | Some(Event::NewMail { .. })) || Refresh::after(event, None, &[]).sidebar
 }
 
 /// Recomputes the unread inbox count into `unread`, coalescing overlapping refreshes.
@@ -82,7 +75,7 @@ fn count(unread: Signal<Option<u32>>) {
     });
 }
 
-/// Updates the tray icon, tooltip, menu, and macOS Dock badge for `unread` messages.
+/// Updates the tray icon, tooltip, menu, and app icon badge for `unread` messages.
 fn show(unread: u32) {
     let look = PANEL.look(shell::APP_NAME, unread);
     let menu = MENU.iter().map(|entry| match *entry {
@@ -104,32 +97,4 @@ fn show(unread: u32) {
     set_tray(icon);
     // Also badge the app icon itself (Dock on macOS, taskbar on Windows, launcher on Linux).
     set_badge(unread);
-}
-
-#[cfg(test)]
-mod tests {
-    use catmail_core::{AccountId, FolderId, MessageId};
-
-    use super::*;
-
-    #[test]
-    fn recounts_when_new_mail_or_unread_counts_change() {
-        let account = AccountId(1);
-        assert!(recount_after(Some(&Event::NewMail {
-            account,
-            messages: vec![MessageId(1)],
-        })));
-        assert!(recount_after(Some(&Event::MessagesChanged {
-            account,
-            folder: FolderId(1),
-        })));
-        assert!(recount_after(Some(&Event::FoldersChanged { account })));
-        assert!(recount_after(Some(&Event::AccountRemoved { account })));
-        assert!(recount_after(None));
-        assert!(!recount_after(Some(&Event::AccountStatusChanged {
-            account
-        })));
-        assert!(!recount_after(Some(&Event::PendingOpsChanged { account })));
-        assert!(!recount_after(Some(&Event::BlockedChanged)));
-    }
 }
