@@ -185,7 +185,7 @@ fn show_loaded(w: Window, loaded: Loaded) {
     let replaced = matches!(loaded.rows, Some(Rows::Replace(..)));
     if let Some(rows) = loaded.rows {
         if glides(w, &rows) {
-            motion::glide_rows(w);
+            motion::glide_rows();
         }
         let calendar = untracked(move || clock::calendar(w));
         w.local::<Listing>()
@@ -204,7 +204,7 @@ fn show_loaded(w: Window, loaded: Loaded) {
     }
 }
 
-/// Returns `true` when `rows` replaces a non-empty listing so incremental changes animate (`motion::still_rows` suppresses this during pane transitions).
+/// Returns `true` when `rows` replaces a non-empty listing so incremental changes animate.
 fn glides(w: Window, rows: &Rows) -> bool {
     matches!(rows, Rows::Replace(..)) && !w.local::<Listing>().with_untracked(Listing::is_empty)
 }

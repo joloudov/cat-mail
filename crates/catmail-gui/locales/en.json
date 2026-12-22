@@ -243,6 +243,7 @@
   "field.date": "Date",
   "field.queued": "Queued",
 
+  "reader.no_message_selected": "No Message Selected",
   "reader.to_short": "To %{names}",
   "reader.cc_short": "Cc %{names}",
   "reader.to_and_cc": "To %{to} · Cc %{cc}",

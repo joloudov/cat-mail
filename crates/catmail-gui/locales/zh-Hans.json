@@ -243,6 +243,7 @@
   "field.date": "日期",
   "field.queued": "加入队列",
 
+  "reader.no_message_selected": "未选择邮件",
   "reader.to_short": "收件人 %{names}",
   "reader.cc_short": "抄送 %{names}",
   "reader.to_and_cc": "收件人 %{to} · 抄送 %{cc}",

@@ -243,6 +243,7 @@
   "field.date": "日時",
   "field.queued": "送信待ち",
 
+  "reader.no_message_selected": "メッセージが選択されていません",
   "reader.to_short": "宛先 %{names}",
   "reader.cc_short": "Cc %{names}",
   "reader.to_and_cc": "宛先 %{to} · Cc %{cc}",

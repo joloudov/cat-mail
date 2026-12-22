@@ -7,6 +7,7 @@
 
 mod backup;
 mod folders;
+mod layout;
 mod reading;
 mod rules;
 mod settings;

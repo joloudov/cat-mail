@@ -6,13 +6,11 @@ use catmail_frontend::mailbox::list::{self, Line, Listing, ROW_LABELS, Row, RowI
 use nsh_base::theme;
 use nsh_core::prelude::*;
 
-use crate::buttons::Size;
 use crate::clock::clock;
 use crate::icons::{Icon, icon};
-use crate::mailbox::commands;
 use crate::shell::i18n;
 
-use super::{AnchorRef, Anchored, edit_selected_draft, list_open};
+use super::{AnchorRef, Anchored, edit_selected_draft};
 use crate::mailbox::listing::{Checked, LabelNames, Selected, ShownIn, open, toggle_checked};
 use crate::shell::Window;
 
@@ -61,7 +59,7 @@ impl Rows {
         self.anchored.with(|a| a.0)
     }
 
-    /// Returns the [`ElementRef`] used by `follow_selection` to measure the anchored row.
+    /// Returns the [`ElementRef`] used by `reveal_selection` to check whether the anchored row is mounted.
     fn anchor(self) -> Option<ElementRef> {
         self.anchor.with_untracked(|r| r.0)
     }
@@ -141,10 +139,10 @@ pub fn item(rows: Rows, at: Position) -> impl IntoElement {
     })
 }
 
-/// Vertical margin (in points) around each row box inside its cell, accounted for by `follow_selection`.
+/// Vertical margin (in points) around each row box inside its cell.
 pub(super) const ROW_MARGIN_Y: f32 = 2.0;
 
-/// Builds the interactive row container handling selection/hover backgrounds, anchoring, and click/double-click.
+/// Builds the interactive row container handling selection/hover backgrounds, and click/double-click.
 fn row_box(rows: Rows, item: Memo<Option<Line>>) -> View {
     let w = rows.w;
     // Extract only the lightweight `RowId` so hover changes do not clone full row summaries.
@@ -165,7 +163,7 @@ fn row_box(rows: Rows, item: Memo<Option<Line>>) -> View {
     let anchored = move || is(rows.anchored());
     // Add vertical margin so adjacent selected and hovered row highlights stay visually separated.
     view()
-        // Attach the zero-size anchor overlay measured by `follow_selection` when this row is anchored.
+        // Attach the zero-size marker `reveal_selection` checks for when this row is selected.
         .child(when(anchored, move || {
             let marker = view().absolute().inset_0();
             match rows.anchor() {
@@ -198,8 +196,6 @@ fn row_box(rows: Rows, item: Memo<Option<Line>>) -> View {
 
 fn message_row(rows: Rows, item: Memo<Option<Line>>) -> impl IntoElement {
     let w = rows.w;
-    // Memoize `list_open` so changing selection does not rebuild row layouts.
-    let list_open = computed(move || list_open(w));
     let message = computed(move || match item.get() {
         Some(Line::Row(Row::Message(m))) => Some(m),
         _ => None,
@@ -213,10 +209,6 @@ fn message_row(rows: Rows, item: Memo<Option<Line>>) -> impl IntoElement {
         } else {
             FontWeight::NORMAL
         }
-    };
-    let hovered = move || {
-        let id = id();
-        id.is_some() && rows.hovered() == id.map(RowId::Message)
     };
     let who = move || {
         text(field(message, |m| format::sender(&m.from).to_owned()))
@@ -246,95 +238,49 @@ fn message_row(rows: Rows, item: Memo<Option<Line>>) -> impl IntoElement {
                     .unwrap_or_default()
             }))
         })
-        .child(dynamic(move || {
-            if list_open.get() {
-                // Narrow two-line layout when the detail pane is open, keeping the avatar aligned to the first line.
-                view()
-                    .flex_row()
-                    .items_start()
-                    .gap(px(8.0))
-                    .px(px(8.0))
-                    .py(px(8.0))
-                    .child(avatar().mt(px(2.0)))
-                    .child(
-                        view()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .gap(px(2.0))
-                            .child(
-                                view()
-                                    .flex_row()
-                                    .gap(px(8.0))
-                                    .child(
-                                        who()
-                                            .flex_1()
-                                            .font_weight(weight())
-                                            .text_color(move || theme().foreground),
-                                    )
-                                    .child(time()),
-                            )
-                            .child(
-                                view()
-                                    .flex_row()
-                                    .items_start()
-                                    .gap(px(6.0))
-                                    .child(
-                                        // Differentiate subject from sender via muted color while keeping bold weight for unread status.
-                                        subject()
-                                            .number_of_lines(2)
-                                            .flex_1()
-                                            .font_weight(weight())
-                                            .text_color(move || theme().muted_foreground),
-                                    )
-                                    .child(marks()),
-                            ),
-                    )
-                    .into_element()
-            } else {
-                // Wide single-line layout with fixed-width sender column so subjects align vertically.
-                view()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(12.0))
-                    .px(px(8.0))
-                    .py(px(10.0))
-                    .child(avatar())
-                    .child(
-                        who()
-                            .w(px(192.0))
-                            .flex_shrink_0()
-                            .font_weight(weight())
-                            .text_color(move || theme().foreground),
-                    )
-                    .child(
-                        // Shrink subject to its text width so hover action buttons appear immediately after it.
-                        subject()
-                            .flex_shrink(1.0)
-                            .min_w(px(0.0))
-                            .font_weight(weight())
-                            .text_color(move || theme().foreground),
-                    )
-                    // Show inline action buttons on hover when the detail pane is closed.
-                    .child(when(hovered, move || {
-                        commands::buttons(
-                            w,
-                            move || message.with(|m| m.iter().cloned().collect()),
-                            Size::Row,
+        // Two-line layout keeping the avatar aligned with the first line.
+        .child(
+            view()
+                .flex_row()
+                .items_start()
+                .gap(px(8.0))
+                .px(px(8.0))
+                .py(px(8.0))
+                .child(avatar().mt(px(2.0)))
+                .child(
+                    view()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .gap(px(2.0))
+                        .child(
+                            view()
+                                .flex_row()
+                                .gap(px(8.0))
+                                .child(
+                                    who()
+                                        .flex_1()
+                                        .font_weight(weight())
+                                        .text_color(move || theme().foreground),
+                                )
+                                .child(time()),
                         )
-                    }))
-                    .child(view().flex_1())
-                    .child(when(hovered, move || {
-                        text(field(message, list::recipients))
-                            .number_of_lines(1)
-                            .max_w(px(256.0))
-                            .text_xs()
-                            .text_color(move || theme().muted_foreground)
-                    }))
-                    .child(marks())
-                    .child(time())
-                    .into_element()
-            }
-        }))
+                        .child(
+                            view()
+                                .flex_row()
+                                .items_start()
+                                .gap(px(6.0))
+                                .child(
+                                    // Differentiate subject from sender via muted color while keeping bold weight for unread status.
+                                    subject()
+                                        .number_of_lines(2)
+                                        .flex_1()
+                                        .font_weight(weight())
+                                        .text_color(move || theme().muted_foreground),
+                                )
+                                .child(marks()),
+                        ),
+                ),
+        )
 }
 
 /// Returns all user label display names for `message` (used by the reading pane).
@@ -451,8 +397,6 @@ fn avatar(rows: Rows, message: Memo<Option<MessageSummary>>) -> View {
 
 fn draft_row(rows: Rows, item: Memo<Option<Line>>) -> impl IntoElement {
     let w = rows.w;
-    // Memoize `list_open` so changing selection does not rebuild row layouts.
-    let list_open = computed(move || list_open(w));
     let draft = computed(move || match item.get() {
         Some(Line::Row(Row::Draft(d))) => Some(d),
         _ => None,
@@ -481,51 +425,29 @@ fn draft_row(rows: Rows, item: Memo<Option<Line>>) -> impl IntoElement {
             || icon(|| Icon::PaperClip, 12.0).text_color(move || theme().muted_foreground),
         )
     };
-    row_box(rows, item).child(dynamic(move || {
-        if list_open.get() {
-            view()
-                .px(px(8.0))
-                .py(px(8.0))
-                .gap(px(2.0))
-                .child(
-                    view()
-                        .flex_row()
-                        .gap(px(8.0))
-                        .child(who().flex_1().text_color(move || theme().foreground))
-                        .child(time()),
-                )
-                .child(
-                    view()
-                        .flex_row()
-                        .gap(px(6.0))
-                        .child(
-                            subject()
-                                .number_of_lines(2)
-                                .flex_1()
-                                .text_color(move || theme().muted_foreground),
-                        )
-                        .child(clip()),
-                )
-                .into_element()
-        } else {
+    row_box(rows, item)
+        .px(px(8.0))
+        .py(px(8.0))
+        .gap(px(2.0))
+        .child(
             view()
                 .flex_row()
-                .items_center()
-                .gap(px(12.0))
-                .px(px(8.0))
-                .py(px(10.0))
+                .gap(px(8.0))
+                .child(who().flex_1().text_color(move || theme().foreground))
+                .child(time()),
+        )
+        .child(
+            view()
+                .flex_row()
+                .gap(px(6.0))
                 .child(
-                    who()
-                        .w(px(192.0))
-                        .flex_shrink_0()
-                        .text_color(move || theme().foreground),
+                    subject()
+                        .number_of_lines(2)
+                        .flex_1()
+                        .text_color(move || theme().muted_foreground),
                 )
-                .child(subject().flex_1().text_color(move || theme().foreground))
-                .child(clip())
-                .child(time())
-                .into_element()
-        }
-    }))
+                .child(clip()),
+        )
 }
 
 fn outbox_row(rows: Rows, item: Memo<Option<Line>>) -> impl IntoElement {

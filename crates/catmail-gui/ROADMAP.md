@@ -23,7 +23,10 @@ Win32 和 WebView2。它起初是
 - [x] 文件夹、邮件列表（虚拟列表、滚到底取下一页）、读信区
 - [x] 正文在 WebView 中渲染：CSP 断网，图片通过自定义 scheme 应答，页面 JS 禁用（Windows 靠 CSP），注入脚本回报高度和链接，并禁用页面导航
 - [x] 暗色重新着色（`serve_images` 建页时同一遍里改色）
-- [x] 三栏可以横向拖动（侧栏 192–384 px，读信时列表 256–640 px）。⚠️ 因 nsh 的 `h_resizable` 快速拖动时会丢失结束事件导致分隔线错位，改为自己记录宽度并配合 `resize_handle`
+- [x] 三栏可以横向拖动（侧栏 192–384 px，列表 256–640 px），宽度写回 `settings.json` 并在重开窗口时恢复。⚠️ 因
+      nsh 的 `h_resizable` 快速拖动时会丢失结束事件导致分隔线错位，改为自己记录宽度并配合 `resize_handle`
+- [x] 永久三栏：列表固定宽度、始终两行，读信区一直挂载并显示 "No Message Selected"，草稿和发件箱面板盖在上面；
+      窗口大小、位置与模式也写回 `settings.json` 并在下次打开时恢复
 
 ## P1 应用骨架
 
@@ -56,20 +59,19 @@ Win32 和 WebView2。它起初是
 - [x] 按天分组。⚠️ nsh 列表的 sticky header 只能在建表时给一次，分组随数据变，所以标题是列表里的普通行，不吸顶
 - [x] 时间按系统的时区和 12 / 24 小时设置（nsh 的 `locale_settings()`），列表、读信区头部、发件箱都跟着设置变；
       换了时区或过了午夜，日期标题重新分组
-- [x] 两种行形：读信区关着时一行排开，打开后两行；切换时把选中的那封滚到中间。nsh 列表按行量高度，两行时主题
-      按实际行数占高
-- [x] 头像、未读只用字重、Gmail 用户标签；悬停的行显示 To / Cc 和操作按钮
+- [x] 始终两行：发件人和时间在上，主题在下；打开、关闭或取消选中邮件都不改变列表宽度和行高
+- [x] 头像、未读只用字重、Gmail 用户标签；悬停的行高亮，列表记一个悬停行
 - [x] 勾选多封（点头像或 X）、视图过滤菜单（All / Read / Unread / Flagged / Unflagged，原生 `popup_menu`）、勾选时的批量工具栏
 - [x] 搜索：200 ms 防抖；先显示本地结果，1 s 后再问服务器
 - [x] 搜索框获得焦点时提前登录（`connect_for_search`，见 docs/architecture/storage.md「问服务器」）
 - [x] 刷新：节流、合并请求、结果没变不替换、按行的身份保持选中；选中的邮件消失时清空读信区
-- [x] 草稿、发件箱两个来源；Escape 关上读信区
+- [x] 草稿、发件箱两个来源；Escape 清空选择回到空读信区
 - [x] 行的增删动画：重读前 `animate_layout`，留下的行滑动、新来的淡入；日期标题按日期作身份
-- [x] 右栏打开、关上的动画：右栏固定在打开时的位置压在列表下，列表的边滑动露出、盖回
+- [x] 未挂载的选中行（如通知跳转）滚到视口中央；已显示的选中行留在原处
 
 ## P4 读信与操作（gui.md「读与改」「读信」）
 
-- [x] 工具栏、勾选工具栏、悬停的行用同一套按钮（`commands::group`）；快捷键 E、Delete / Backspace、L、
+- [x] 工具栏、勾选工具栏用同一套按钮（`commands::group`）；快捷键 E、Delete / Backspace、L、
       Ctrl+Shift+M / U / L，作用于勾选的邮件，没有勾选时是选中的那封
 - [x] Reply、Reply all、Forward（Ctrl+R、Ctrl+Shift+R、Ctrl+Shift+F）
 - [x] 打开即已读；归档、删除、移动、去掉标签后打开下一封（`Removal`）；永久删除先确认（`form::confirmed`）
@@ -139,7 +141,7 @@ Win32 和 WebView2。它起初是
 - [x] 退出时引擎关闭超时上限为 2 秒（`shell::app::ENGINE_CLOSING`）：超时记录日志后直接退出，避免卡住的写入阻塞退出或注销
 - [x] Linux 通知正文转义（#331）：根据 GLib 实际选路决定是否转义 `&`、`<`（见 [background.md](../../docs/architecture/background.md#系统通知)），已在 Flatpak 真机实测并用 `dbus-run-session` 覆盖全部 5 条路径
 - [x] 常驻内存与 WebKit 进程回收：关窗 2 秒后触发 `malloc_trim`；启用 WebView `incognito`（nsh 0.6.1）后，WebKit 渲染进程与网络进程在关窗约 50–60 ms 内退出（实测常驻主进程约 216 MB PSS，重开窗口约 242 ms；详见 [background.md](../../docs/architecture/background.md#进程模型gui-进程常驻)）
-- [x] 读信区与 WebView 随主窗口复用：开窗即建渲染进程，换信不重建。⚠️ 未选邮件时置于列表下层而非隐藏，避免重绘时闪黑帧（首封内容约 2 帧出现）
+- [x] 读信区与 WebView 随主窗口复用：开窗即建渲染进程，换信不重建。未选邮件时读信区显示 "No Message Selected"（工具栏隐藏、WebView 仍挂载空白页），避免重绘时闪黑帧（首封内容约 2 帧出现）
 - [x] 超宽邮件横向滚动条固定在读信区底部（#355）。⚠️ 因 nsh 滚动区仅支持单向滚动，由网页隐藏原生横向滚动条并回传滚动位置，读信区自绘 `web::Sideways`
 - [x] 快捷键：Sync（Ctrl+Shift+N、F5）、Ctrl+F 聚焦搜索框、写信窗口的 Escape 关闭和 Ctrl+Shift+A 加附件
 - [x] 对话框开着时列表的键（E、X、L、Delete、Enter、Escape、F2 等）不作用于后面的邮件。⚠️ nsh 的键不按模态框

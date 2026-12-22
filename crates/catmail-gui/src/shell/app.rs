@@ -15,11 +15,14 @@ use std::time::Duration;
 use catmail_core::{DraftId, EditMark, MailClientBuilder};
 use catmail_frontend::composer::{ComposeFrom, OpenComposers, Opening, window_title};
 use catmail_frontend::settings::SettingsFile;
+use catmail_frontend::settings::layout::{
+    self, WindowMode as SavedWindowMode, WindowPlacement as SavedWindowPlacement,
+};
 use catmail_frontend::system::instance::{Request, Requests};
 use catmail_frontend::system::resident::{AtLaunch, Quit, QuitReason, Step, at_launch};
 use futures_channel::{mpsc, oneshot};
 use futures_util::StreamExt as _;
-use nsh_core::desktop::{QuitMode, WindowAttributes};
+use nsh_core::desktop::{QuitMode, WindowAttributes, WindowMode, WindowPlacement};
 use nsh_core::element::desktop::{
     OpenChange, WindowRef, cancel_quit_request, on_app_quit, on_quit_request, on_reopen,
     open_window, set_quit_mode, window,
@@ -352,11 +355,14 @@ fn main_window() -> Option<WindowRef> {
             return;
         }
         tracing::info!("main window closed");
+        if let Some(window) = MAIN.with_borrow(Clone::clone) {
+            save_placement(&window);
+        }
         set_main(None);
         lock(&super::ASKS).closed();
         window_removed();
     };
-    open_window(
+    let main = open_window(
         window()
             .id(MAIN_WINDOW)
             .title(APP_NAME)
@@ -369,8 +375,80 @@ fn main_window() -> Option<WindowRef> {
                     |w| (parts().main_window)(w),
                 )
             }),
-    )
-    .inspect(|_| opened_for_test(MAIN_WINDOW, APP_NAME))
+    );
+    if let Some(main) = &main {
+        if let Some(saved) = super::settings().window_placement
+            && let Some(placement) = saved_to_placement(saved)
+        {
+            main.set_placement(placement);
+        }
+        watch_placement(main.clone());
+        opened_for_test(MAIN_WINDOW, APP_NAME);
+    }
+    main
+}
+
+/// Saves the main window's placement whenever the user moves, resizes, or changes its mode.
+fn watch_placement(window: WindowRef) {
+    under_root(move || {
+        let for_bounds = window.clone();
+        window.on_bounds_change(move |_| save_placement(&for_bounds));
+        let for_mode = window;
+        let to_save = for_mode.clone();
+        for_mode.on_mode_change(move |_, _| save_placement(&to_save));
+    });
+}
+
+/// Persists the window's current mode and normal bounds when they differ from settings.
+fn save_placement(window: &WindowRef) {
+    let Some(state) = window.state() else {
+        return;
+    };
+    let placement = placement_from_state(state.placement);
+    if super::settings().window_placement != Some(placement) {
+        super::update_settings(|settings| settings.window_placement = Some(placement));
+    }
+}
+
+/// Converts a shell placement into the frontend settings representation.
+fn placement_from_state(placement: WindowPlacement) -> SavedWindowPlacement {
+    let bounds = placement.bounds;
+    SavedWindowPlacement {
+        mode: match placement.mode {
+            WindowMode::Normal => SavedWindowMode::Normal,
+            WindowMode::Maximized => SavedWindowMode::Maximized,
+            WindowMode::FullScreen => SavedWindowMode::FullScreen,
+        },
+        bounds: layout::WindowBounds {
+            origin: layout::WindowPoint {
+                x: bounds.origin.x.0,
+                y: bounds.origin.y.0,
+            },
+            size: layout::WindowSize {
+                width: bounds.size.width.0,
+                height: bounds.size.height.0,
+            },
+        },
+    }
+}
+
+/// Converts saved placement into a shell placement, ignoring invalid bounds from a hand-edited file.
+fn saved_to_placement(saved: SavedWindowPlacement) -> Option<WindowPlacement> {
+    if !saved.is_valid() {
+        return None;
+    }
+    let bounds = saved.bounds;
+    Some(WindowPlacement::new(
+        match saved.mode {
+            SavedWindowMode::Normal => WindowMode::Normal,
+            SavedWindowMode::Maximized => WindowMode::Maximized,
+            SavedWindowMode::FullScreen => WindowMode::FullScreen,
+        },
+        Bounds::new(
+            point(px(bounds.origin.x), px(bounds.origin.y)),
+            size(px(bounds.size.width), px(bounds.size.height)),
+        ),
+    ))
 }
 
 /// Wraps a window's view with a per-window [`super::Window`] state and test ID.

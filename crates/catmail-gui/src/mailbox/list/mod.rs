@@ -2,9 +2,7 @@
 //!
 //! - Data fetching, paging, and selection state live in `listing.rs` (backed by
 //!   `catmail_frontend::mailbox::list`).
-//! - Row rendering, single-line vs. two-line layout, and checkboxes live in `rows.rs`.
-//! - [`follow_selection`] coordinates pane transitions and scroll anchoring when opening or
-//!   closing the detail pane.
+//! - Row rendering, two-line layout, and checkboxes live in `rows.rs`.
 
 mod rows;
 
@@ -31,23 +29,14 @@ use crate::mailbox::listing::{
     filter, keyed, load_more, settle, toggle_checked, typed,
 };
 use crate::mailbox::rules;
-use crate::motion;
 use crate::shell::Window;
 use crate::shell::chrome;
 use crate::shell::i18n;
 
-use rows::{ROW_MARGIN_Y, Rows, item};
+use rows::{Rows, item};
 pub use rows::{avatar_color, user_label_names};
 
-/// Whether the list uses its narrow two-line column layout beside the detail pane. Updates before [`PaneOpen`] when opening, and after [`PaneOpen`] when closing ([`follow_selection`]).
-#[derive(Clone, Copy, Default, PartialEq)]
-struct ListOpen(bool);
-
-/// Whether the detail pane is slid into view ([`follow_selection`]).
-#[derive(Clone, Copy, Default, PartialEq)]
-struct PaneOpen(bool);
-
-/// Row most recently opened or closed, marked with [`AnchorRef`] so [`follow_selection`] can measure its position.
+/// Row most recently selected, marked with [`AnchorRef`] so [`reveal_selection`] can check whether it is mounted.
 #[derive(Clone, Copy, Default, PartialEq)]
 pub(super) struct Anchored(pub(super) Option<RowId>);
 
@@ -63,17 +52,7 @@ pub fn focus_search(w: Window) {
     }
 }
 
-/// Returns `true` when the list is in narrow two-line mode beside the detail pane ([`ListOpen`]).
-pub fn list_open(w: Window) -> bool {
-    w.local::<ListOpen>().get().0
-}
-
-/// Returns `true` when the detail pane is open ([`PaneOpen`]).
-pub fn pane_open(w: Window) -> bool {
-    w.local::<PaneOpen>().get().0
-}
-
-/// Leading toolbar back button that clears selection and closes the detail pane.
+/// Leading toolbar back button that clears selection and closes an overlay pane.
 pub fn back_button(w: Window) -> View {
     icon_button(
         || Icon::ArrowLeft,
@@ -139,7 +118,7 @@ pub fn list_column(w: Window) -> impl IntoElement {
         bind_command_keys(w);
     });
     follow_the_calendar(w);
-    follow_selection(w, list_ref);
+    reveal_selection(w, list_ref);
     view().flex_1().min_w(px(0.0)).child(header(w)).child(
         list(move || w.local::<Listing>().with(Listing::len), {
             let rows = Rows::new(w);
@@ -177,104 +156,35 @@ pub fn list_column(w: Window) -> impl IntoElement {
     )
 }
 
-/// Minimum clearance (in points) from the viewport bottom before [`follow_selection`] anchors a row by its bottom edge instead of its top.
-const ROOM_TO_GROW: f32 = 40.0;
-
-/// Coordinates list layout and detail-pane transitions while anchoring the opened or closed
-/// row's screen position across the row-height change.
-///
-/// When opening, the list switches to its narrow layout and scrolls the anchored row back
-/// into place in a single layout commit (with row animations suppressed via `motion.rs`), then
-/// opens [`PaneOpen`] on the next frame so the detail pane slides into the cleared space.
-/// When closing, [`PaneOpen`] slides out first and the list widens only after the transition
-/// finishes so widening rows do not slide underneath the closing pane.
-///
-/// Row animations stay disabled during the list resize because nsh only offsets layout
-/// animations for its own internal scrolls, not explicit `scroll_to_index` calls: animating
-/// rows alongside `scroll_to_index` causes the anchored row to jump or drift (especially on
-/// macOS where native animated scrolling runs on a separate curve).
-///
-/// Before resizing, [`AnchorRef`] measures the row's current viewport position: rows keep
-/// their top edge, except rows within [`ROOM_TO_GROW`] of the bottom, which anchor their
-/// bottom edge so two-line expansion grows upward. Partially clipped rows scroll into view,
-/// and unmounted rows (far down the list) center in the viewport.
-fn follow_selection(w: Window, list: ElementRef) {
+/// Scrolls a newly selected row into view when it is too far down to be mounted (such as a
+/// notification target), leaving visible rows exactly where they are.
+fn reveal_selection(w: Window, list: ElementRef) {
     let anchor = element_ref();
     w.local::<AnchorRef>().set(AnchorRef(Some(anchor)));
     let last_selected = stored(None::<RowId>);
-    // Generation counter so a newer open/close toggle supersedes an in-flight transition.
-    let toggles = stored(0_u64);
     effect(move || {
         let selected = w.local::<Selected>().with(|s| s.0);
-        let before = last_selected.replace(selected);
-        let open = selected.is_some();
-        if open == before.is_some() {
+        if last_selected.replace(selected) == selected {
             return;
         }
-        // Pick the newly opened row, or the previously selected row when closing.
-        let Some(row) = selected.or(before) else {
+        let Some(row) = selected else {
             return;
         };
-        let toggle = toggles.get().wrapping_add(1);
-        toggles.replace(toggle);
-        let current = move || toggles.get() == toggle;
-        // Suppress row animations until the layout commit that resizes the list finishes.
-        motion::still_rows(w, true);
+        let Some(ix) = w.local::<Listing>().with_untracked(|l| l.line_of(row)) else {
+            return;
+        };
         w.local::<Anchored>().set(Anchored(Some(row)));
-        // Spawn on the window rather than effect scope so rapid re-selections (double-click,
-        // double Escape) do not cancel the task mid-transition; `current()` handles reverse toggles.
         w.spawn(async move {
-            if open {
-                // Wait one frame so the newly attached `AnchorRef` marker renders and lays out.
-                next_frame().await;
-            } else {
-                // Slide the detail pane out first while the list keeps its narrow column width.
-                w.local::<PaneOpen>().set(PaneOpen(false));
-                motion::glide_over().await;
-            }
-            // Issue both measurements together so both read from the same layout pass.
-            let (at, of) = (anchor.measure(), list.measure());
-            let (at, of) = (at.await, of.await);
-            if !current() {
-                return;
-            }
-            let ix = w.local::<Listing>().with_untracked(|l| l.line_of(row));
-            w.local::<ListOpen>().set(ListOpen(open));
-            let place = ix.and_then(|ix| {
-                let (position, offset) = match (at, of) {
-                    (Some(at), Some(of)) => {
-                        // Measure the outer cell bounds including vertical row margins (`rows::row_box`).
-                        let top = at.page.y.0 - ROW_MARGIN_Y - of.page.y.0;
-                        let bottom = top + at.frame.size.height.0 + 2.0 * ROW_MARGIN_Y;
-                        let viewport = of.frame.size.height.0;
-                        // Keep the top edge fixed unless near the bottom, where anchoring the bottom
-                        // edge lets a two-line row (+34 pt) grow upward in view.
-                        if bottom + ROOM_TO_GROW <= viewport {
-                            (0.0, top.max(0.0))
-                        } else {
-                            (1.0, (bottom - viewport).min(0.0))
-                        }
-                    }
-                    // If the row is unmounted (e.g., opened from a notification), center it when opening;
-                    // when closing, leave scroll position untouched.
-                    _ if open => (0.5, 0.0),
-                    _ => return None,
-                };
-                Some((ix as u32, position, offset))
-            });
-            if let Some((ix, position, offset)) = place {
-                list.scroll_to_index(ix, Percentage(position), px(offset), false);
-            }
-            // Re-enable row animations after the list-resize commit completes.
             next_frame().await;
-            if !current() {
+            if anchor.measure().await.is_some() {
                 return;
             }
-            motion::still_rows(w, false);
-            if open {
-                // Slide the detail pane in beside the now-narrow list.
-                w.local::<PaneOpen>().set(PaneOpen(true));
+            if w.local::<Listing>().with_untracked(|l| l.line_of(row)) != Some(ix)
+                || w.local::<Selected>().with_untracked(|s| s.0) != Some(row)
+            {
+                return;
             }
+            list.scroll_to_index(ix as u32, Percentage(0.5), px(0.0), false);
         });
     });
 }

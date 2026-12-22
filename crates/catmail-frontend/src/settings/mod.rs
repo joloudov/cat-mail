@@ -12,6 +12,7 @@
 
 pub mod accounts;
 pub mod backup;
+pub mod layout;
 pub mod mcp;
 pub mod theme;
 pub mod watched;
@@ -24,6 +25,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::i18n::{Language, Text};
+use layout::{PaneWidths, WindowPlacement};
 use theme::{DEFAULT_DARK, DEFAULT_LIGHT};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -88,6 +90,10 @@ pub struct Settings {
     pub notify_new_mail: bool,
     /// Embedded MCP server configuration.
     pub mcp: McpSettings,
+    /// User-adjusted pane widths.
+    pub panes: PaneWidths,
+    /// Last main-window mode and bounds.
+    pub window_placement: Option<WindowPlacement>,
 }
 
 /// Settings for the app-hosted MCP server ([`mcp`]); `catmail serve` uses CLI flags
@@ -121,6 +127,8 @@ impl Default for Settings {
             keep_running: true,
             notify_new_mail: true,
             mcp: McpSettings::default(),
+            panes: PaneWidths::default(),
+            window_placement: None,
         }
     }
 }
@@ -396,6 +404,20 @@ mod tests {
                 enabled: true,
                 port: 9000,
             },
+            panes: layout::PaneWidths {
+                sidebar: 300.,
+                list: 500.,
+            },
+            window_placement: Some(layout::WindowPlacement {
+                mode: layout::WindowMode::Maximized,
+                bounds: layout::WindowBounds {
+                    origin: layout::WindowPoint { x: 40., y: 50. },
+                    size: layout::WindowSize {
+                        width: 1200.,
+                        height: 820.,
+                    },
+                },
+            }),
             ..Settings::default()
         };
         file.save(&settings).unwrap();
@@ -418,6 +440,8 @@ mod tests {
         assert!(loaded.mark_read_on_open);
         assert!(loaded.keep_running);
         assert_eq!(loaded.mcp, McpSettings::default());
+        assert_eq!(loaded.panes, layout::PaneWidths::default());
+        assert_eq!(loaded.window_placement, None);
         std::fs::write(file.path(), r#"{"mcp":{"enabled":true}}"#).unwrap();
         let loaded = file.load().mcp;
         assert!(loaded.enabled);
@@ -434,6 +458,8 @@ mod tests {
             "keep_running": null,
             "notify_new_mail": false,
             "mcp": {"enabled": true, "port": 70000},
+            "panes": {"sidebar": 280, "list": "wide"},
+            "window_placement": {"mode": "maximized"},
             "added_later": 1
         }"#;
         std::fs::write(file.path(), text).unwrap();
@@ -448,6 +474,10 @@ mod tests {
                 mcp: McpSettings {
                     enabled: true,
                     ..McpSettings::default()
+                },
+                panes: layout::PaneWidths {
+                    sidebar: 280.,
+                    ..layout::PaneWidths::default()
                 },
                 ..Settings::default()
             }

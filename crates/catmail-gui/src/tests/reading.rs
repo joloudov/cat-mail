@@ -36,19 +36,83 @@ fn opens_a_message_from_the_list_and_marks_it_read() {
 }
 
 #[test]
-fn escape_pressed_twice_still_lays_the_list_out_alone() {
+fn opening_and_clearing_a_message_leaves_the_reader_empty_prompt() {
     let mail = TestMail::start();
     let (mut desktop, _main) = mail.open();
     let app = &mut desktop.app;
     app.wait_for("3 unread").unwrap();
-    let alone = app.screen().layout("text:Quarterly report").unwrap();
+    app.wait_for_within("id:reader-empty >> text:No Message Selected", WAIT)
+        .unwrap();
+    let list_width = app
+        .screen()
+        .layout("id:list-pane")
+        .unwrap()
+        .unwrap()
+        .bounds
+        .size
+        .width
+        .0;
+    let sidebar_width = app
+        .screen()
+        .layout("id:sidebar-pane")
+        .unwrap()
+        .unwrap()
+        .bounds
+        .size
+        .width
+        .0;
 
     open_message(app, "Lunch on Friday");
-    assert_ne!(app.screen().layout("text:Quarterly report").unwrap(), alone);
-    // Pressing Escape twice while the pane slides out still restores the wide single-line list.
+    app.wait_for_gone("No Message Selected", WAIT).unwrap();
+    assert_eq!(
+        app.screen()
+            .layout("id:list-pane")
+            .unwrap()
+            .unwrap()
+            .bounds
+            .size
+            .width
+            .0,
+        list_width
+    );
+    assert_eq!(
+        app.screen()
+            .layout("id:sidebar-pane")
+            .unwrap()
+            .unwrap()
+            .bounds
+            .size
+            .width
+            .0,
+        sidebar_width
+    );
+
+    // Escape twice clears selection and returns to the empty prompt without changing either column.
     app.press_keys(&["escape", "escape"]).unwrap();
-    app.wait(std::time::Duration::from_secs(1)).unwrap();
-    assert_eq!(app.screen().layout("text:Quarterly report").unwrap(), alone);
+    app.wait_for_within("id:reader-empty >> text:No Message Selected", WAIT)
+        .unwrap();
+    assert_eq!(
+        app.screen()
+            .layout("id:list-pane")
+            .unwrap()
+            .unwrap()
+            .bounds
+            .size
+            .width
+            .0,
+        list_width
+    );
+    assert_eq!(
+        app.screen()
+            .layout("id:sidebar-pane")
+            .unwrap()
+            .unwrap()
+            .bounds
+            .size
+            .width
+            .0,
+        sidebar_width
+    );
 }
 
 #[test]
