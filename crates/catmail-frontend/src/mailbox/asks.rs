@@ -8,7 +8,7 @@ use futures_channel::mpsc;
 use super::{Destination, Place};
 
 /// Action requested of the main window's mailbox by the tray or a notification.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Ask {
     /// Navigate to this destination once folders finish loading.
     GoTo(Destination),
@@ -49,7 +49,7 @@ impl Asks {
         let sent = self
             .mailbox
             .as_ref()
-            .is_some_and(|mailbox| mailbox.unbounded_send(ask).is_ok());
+            .is_some_and(|mailbox| mailbox.unbounded_send(ask.clone()).is_ok());
         if !sent {
             self.mailbox = None;
             self.waiting.push(ask);
@@ -65,7 +65,7 @@ impl Asks {
         self.mailbox = Some(mailbox);
         let mut waiting = std::mem::take(&mut self.waiting);
         if !waiting.iter().any(|ask| matches!(ask, Ask::GoTo(_)))
-            && let Some(place) = self.left_at
+            && let Some(place) = self.left_at.clone()
         {
             waiting.insert(0, Ask::GoTo(Destination::Place(place)));
         }

@@ -118,7 +118,7 @@ pub fn rename_selected(w: Window) {
     if asking_name(w) {
         return;
     }
-    if let Some(Place::Folder(id)) = w.local::<SelectedPlace>().with_untracked(|p| p.0) {
+    if let Some(Place::Folder(id)) = w.local::<SelectedPlace>().with_untracked(|p| p.0.clone()) {
         rename_folder(w, id);
     }
 }

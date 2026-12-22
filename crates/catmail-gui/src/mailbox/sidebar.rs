@@ -62,7 +62,7 @@ pub fn load(w: Window) {
         let again = reads.borrow_mut().finish_read();
         match loaded {
             Ok(overviews) => {
-                let place = w.local::<SelectedPlace>().with_untracked(|p| p.0);
+                let place = w.local::<SelectedPlace>().with_untracked(|p| p.0.clone());
                 let loaded = w.local::<Accounts>().with_untracked(|shown| {
                     let status = |id| client().account_status(id);
                     let shown = shown.0.as_deref();
@@ -170,7 +170,7 @@ fn update_account(w: Window, account: AccountId, change: impl FnOnce(&mut Accoun
 /// Selects `place`, expands its owning account, and triggers an on-demand sync for stale non-INBOX folders.
 pub fn select(w: Window, place: Option<Place>) {
     let selected = w.local::<SelectedPlace>();
-    if selected.with_untracked(|p| p.0) == place && place.is_some() {
+    if selected.with_untracked(|p| p.0.clone()) == place && place.is_some() {
         // Re-clicking the already selected place during a search clears the search and restores that place.
         if matches!(listing::source(w), Some(Source::Search(_))) {
             listing::clear_search(w);
@@ -180,7 +180,7 @@ pub fn select(w: Window, place: Option<Place>) {
     }
     let account = w
         .local::<Accounts>()
-        .with_untracked(|a| Some(place?.account_in(a.0.as_deref()?)?.account.id));
+        .with_untracked(|a| Some(place.as_ref()?.account_in(a.0.as_deref()?)?.account.id));
     if let Some(account) = account {
         w.local::<Folds>()
             .update(|f| f.set_account_open(account, true));
@@ -201,7 +201,7 @@ pub fn select(w: Window, place: Option<Place>) {
 
 /// Returns the folder IDs belonging to the currently selected place (empty for Drafts and Outbox; untracked).
 pub fn shown_folders(w: Window) -> Vec<FolderId> {
-    let place = w.local::<SelectedPlace>().with_untracked(|p| p.0);
+    let place = w.local::<SelectedPlace>().with_untracked(|p| p.0.clone());
     let Some(place) = place else {
         return Vec::new();
     };
@@ -467,10 +467,10 @@ fn menu_entry(w: Window, item: ReadSignal<Item>) -> AnyElement {
 }
 
 fn place_row(w: Window, item: ReadSignal<Item>) -> View {
-    let place = move || item.with(|i| i.place);
+    let place = move || item.with(|i| i.place.clone());
     let selected = move || {
         let place = place();
-        place.is_some() && w.local::<SelectedPlace>().with(|p| p.0) == place
+        place.is_some() && w.local::<SelectedPlace>().with(|p| p.0.clone()) == place
     };
     let open = move || item.with(|i| i.open == Some(true));
     let folder = move || item.with_untracked(|i| i.folder);

@@ -30,7 +30,7 @@ pub fn open(w: Window, from: ComposeFrom) {
 
 /// Starts a new message using the currently selected place's account, or the first account.
 pub fn new_message(w: Window) {
-    let place = w.local::<SelectedPlace>().with_untracked(|p| p.0);
+    let place = w.local::<SelectedPlace>().with_untracked(|p| p.0.clone());
     let account = with_accounts(w, |accounts| new_message_account(place, accounts));
     if let Some(account) = account {
         open(w, ComposeFrom::New(account));
