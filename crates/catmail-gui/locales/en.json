@@ -366,6 +366,7 @@
   "settings.general.open_at_login": "Open at login",
   "settings.general.keep_running": "Keep running after the window is closed",
   "settings.general.notify_new_mail": "Notify about new mail",
+  "settings.general.play_sounds": "Play sounds",
   "settings.general.backup": "Backup",
   "settings.general.backup_help": "A backup file holds what no mail server has: the accounts, the addresses they send as, rules, blocked senders, drafts, the outbox and these settings. Downloaded mail and passwords go along only if you include them, the passwords encrypted with a passphrase.",
   "settings.general.back_up": "Back up",

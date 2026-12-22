@@ -6,8 +6,8 @@
 use std::collections::HashSet;
 
 use catmail_core::{
-    AccountId, DeleteMode, DeleteOutcome, Flags, FolderId, MailClient, MessageId, MessageSummary,
-    OpKind, OpStatus, PendingOp,
+    AccountId, DeleteMode, DeleteOutcome, Flags, FolderId, FolderRole, MailClient, MessageId,
+    MessageSummary, OpKind, OpStatus, PendingOp,
 };
 
 use crate::confirm::Confirm;
@@ -135,6 +135,13 @@ pub enum Op {
     Block,
 }
 
+/// Sound cue a completed change calls for, if any.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChangeEffect {
+    Archived,
+    Deleted,
+}
+
 /// Pending engine operation on a batch of messages, paired with its failure message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Change {
@@ -175,6 +182,25 @@ impl Change {
             self.op,
             Op::Archive | Op::Move { .. } | Op::Delete(_) | Op::Block
         )
+    }
+
+    /// Returns the sound effect this change calls for once it succeeds. Moving into an
+    /// account's Archive or Trash folder counts as archiving or deleting.
+    pub fn effect(&self, accounts: &[AccountEntry]) -> Option<ChangeEffect> {
+        match &self.op {
+            Op::Archive => Some(ChangeEffect::Archived),
+            Op::Delete(_) => Some(ChangeEffect::Deleted),
+            Op::Move { to, .. } => accounts
+                .iter()
+                .find_map(|entry| entry.folders.get(*to))
+                .and_then(|folder| folder.role)
+                .and_then(|role| match role {
+                    FolderRole::Archive => Some(ChangeEffect::Archived),
+                    FolderRole::Trash => Some(ChangeEffect::Deleted),
+                    _ => None,
+                }),
+            Op::Flags { .. } | Op::Labels { .. } | Op::Block => None,
+        }
     }
 
     pub async fn run(&self, client: &MailClient) -> catmail_core::Result<Vec<AccountId>> {
@@ -590,6 +616,41 @@ mod tests {
             for_good.confirm.unwrap().title,
             Text::key("command.delete_many_title").arg("count", 2usize)
         );
+    }
+
+    #[test]
+    fn completed_changes_name_their_sound_effect() {
+        let accounts = accounts();
+        let one = message(1, 1, 11);
+        let effect = |change: Change| change.effect(&accounts);
+        assert_eq!(
+            effect(archivable(std::slice::from_ref(&one), &accounts)),
+            Some(ChangeEffect::Archived)
+        );
+        assert_eq!(
+            effect(deletion(std::slice::from_ref(&one), &accounts).change),
+            Some(ChangeEffect::Deleted)
+        );
+        let source = Source::Place(Place::Folder(one.folder_id));
+        let moving = |to| {
+            movable(
+                std::slice::from_ref(&one),
+                &accounts,
+                Some(&source),
+                FolderId(to),
+            )
+        };
+        assert_eq!(effect(moving(13)), Some(ChangeEffect::Archived));
+        assert_eq!(effect(moving(14)), Some(ChangeEffect::Deleted));
+        assert_eq!(effect(moving(12)), None, "moving to Sent is not a cue");
+        assert_eq!(
+            effect(toggled(std::slice::from_ref(&one), Flags::SEEN)),
+            None
+        );
+        let mut labeled = one.clone();
+        labeled.labels = vec![FolderId(34)];
+        assert_eq!(effect(label_change(&labeled, FolderId(34))), None);
+        assert_eq!(effect(block_sender(one.id)), None);
     }
 
     #[test]

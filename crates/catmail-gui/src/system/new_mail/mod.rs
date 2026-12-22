@@ -1,10 +1,12 @@
 //! OS notifications for arriving mail, running in the app root even when no window is
 //! open.
 //!
-//! Batches `Event::NewMail` events briefly, checks which messages remain unread, and formats
-//! notifications using `catmail_frontend::new_mail`. Clicking a notification opens the main
-//! window at that message ([`pressed`]). Uses nsh on macOS/Windows and `GNotification` via
-//! `linux.rs` on Linux (so portal and GNOME Shell clicks route through `ActivateAction`).
+//! Batches `Event::NewMail` events briefly, checks which messages remain unread, plays the
+//! arrival sound when sounds are enabled, and formats notifications using
+//! `catmail_frontend::new_mail`. Clicking a notification opens the main window at that
+//! message ([`pressed`]). Uses nsh on macOS/Windows (silent, since the app plays its own
+//! sound) and `GNotification` via `linux.rs` on Linux (so portal and GNOME Shell clicks route
+//! through `ActivateAction`).
 
 use std::cell::RefCell;
 
@@ -12,6 +14,7 @@ use catmail_core::{Event, MessageId, RecvError};
 use catmail_frontend::new_mail::{Arrivals, GATHER, Target, notifications};
 use nsh_core::prelude::*;
 
+use super::sound::{self, Effect};
 use crate::{engine, shell};
 
 #[cfg(target_os = "linux")]
@@ -36,12 +39,12 @@ pub fn start() {
     let mut events = client.subscribe();
     drop(client);
     shell::in_root(async move {
-        if !platform::listen().await {
-            return;
-        }
+        // Keep listening when OS notifications are unavailable so the arrival sound still
+        // plays.
+        let can_notify = platform::listen().await;
         loop {
             match events.recv().await {
-                Ok(Event::NewMail { messages, .. }) => arrived(messages),
+                Ok(Event::NewMail { messages, .. }) => arrived(messages, can_notify),
                 Ok(_) => {}
                 // Lagged events cannot be replayed, though the messages remain in the list.
                 Err(RecvError::Lagged(missed)) => {
@@ -53,14 +56,15 @@ pub fn start() {
     });
 }
 
-fn arrived(messages: Vec<MessageId>) {
+fn arrived(messages: Vec<MessageId>, can_notify: bool) {
     if !ARRIVALS.with_borrow_mut(|arrivals| arrivals.arrived(messages)) {
         return;
     }
-    shell::in_root(async {
+    shell::in_root(async move {
         timer(GATHER).await;
         let arrived = ARRIVALS.with_borrow_mut(Arrivals::take);
-        if !shell::settings().notify_new_mail {
+        let settings = shell::settings();
+        if !settings.notify_new_mail && !settings.play_sounds {
             return;
         }
         // Engine is `None` once shutdown starts.
@@ -72,7 +76,17 @@ fn arrived(messages: Vec<MessageId>) {
             Ok(still_new) => still_new,
             Err(e) => return tracing::warn!(error = %e, "couldn't read new mail"),
         };
-        // Post oldest first so the newest notification appears on top.
+        if still_new.is_empty() {
+            return;
+        }
+        if settings.play_sounds {
+            sound::play(Effect::MailArrived);
+        }
+        if !can_notify || !settings.notify_new_mail {
+            return;
+        }
+        // Post oldest first so the newest notification appears on top. The system
+        // notification is silent because the app plays its own sound above.
         for notice in notifications(&still_new) {
             platform::show(notice.map(|text| crate::shell::i18n::text_now(&text)));
         }
@@ -110,7 +124,9 @@ mod nsh {
 
     /// Posts `notice`, replacing any existing notification with the same tag.
     pub fn show(notice: Notice<String>) {
-        let shown = show_notification(Notification::new(notice.tag, notice.title, notice.body));
+        let shown = show_notification(
+            Notification::new(notice.tag, notice.title, notice.body).silent(true),
+        );
         drop(spawn(async {
             if !shown.await {
                 tracing::info!("the system didn't take a notification");

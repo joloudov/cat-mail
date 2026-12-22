@@ -347,10 +347,14 @@ fn run_finish(w: Window) {
     let Some(steps) = with_life(w, |l| l.begin_finish(&written)) else {
         return;
     };
+    let sending = steps.send;
     sync(w);
     let editor = editor(w);
     w.spawn(async move {
         let result = steps.run(&client(), &editor, written).await;
+        if result.is_ok() && sending {
+            crate::system::sound::play(crate::system::sound::Effect::MessageSent);
+        }
         match with_life(w, |l| l.finish_ended(result.map_err(|e| e.to_string()))) {
             Ok(()) => close_window(w),
             Err(e) => {

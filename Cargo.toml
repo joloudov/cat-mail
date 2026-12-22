@@ -79,14 +79,15 @@ mail-parser = { version = "1.0.1", features = ["full_encoding"] }
 mime_guess = "2.0.5"
 # Native Shell, catmail-gui's toolkit: GTK 4 on Linux, AppKit on macOS and Win32 on
 # Windows, bodies in web views (WebKitGTK, WKWebView, WebView2).
-# Without default features: no JS runtime, sounds (GStreamer on Linux), WebSocket, HTTP or
-# updater; `svg` draws the icons, `webp` decodes the composer's WebP images (macOS decodes
-# them natively).
+# Without default features: no JS runtime, WebSocket, HTTP or updater. `sound` loads
+# GStreamer at run time on Linux for mail sounds; `media` adds Media Foundation and XAudio2
+# on Windows. `svg` draws the icons, `webp` decodes the composer's WebP images (macOS
+# decodes them natively).
 nsh-core = "0.11.0"
 nsh-base = { version = "0.11.0", default-features = false }
-nsh-platform-linux = { version = "0.11.0", default-features = false, features = ["webview", "svg", "webp"] }
+nsh-platform-linux = { version = "0.11.0", default-features = false, features = ["webview", "svg", "webp", "sound"] }
 nsh-platform-macos = { version = "0.11.0", default-features = false, features = ["svg"] }
-nsh-platform-windows = { version = "0.11.0", default-features = false, features = ["webview", "svg", "webp"] }
+nsh-platform-windows = { version = "0.11.0", default-features = false, features = ["webview", "svg", "webp", "media"] }
 # catmail-gui's window tests: its views on an engine without a window, driven as a user
 # would (`nsh_testing::Headless`). Without the JS runtime.
 nsh-engine = { version = "0.11.0", default-features = false }

@@ -33,7 +33,7 @@ SolidJS 式的 signal。邮件正文放在 nsh 的 web view 里（WebKitGTK 6.0�
 
 分层从上到下：`main.rs` 把应用拼起来；主窗口（`mailbox/`）用写信窗口、设置对话框和登录页（`windows/`）；它们
 都跑在外壳（`shell/`）上，用 `src/` 下共用的部分。下层不引用上层：外壳不知道窗口里是什么，主窗口的视图、窗口外
-跟着引擎的部分（`system/`：托盘、通知、唤醒）由 `main.rs` 交给它（`shell::Parts`），写信窗口的视图由开它的主窗口
+跟着引擎的部分（`system/`：托盘、通知、提示音、唤醒）由 `main.rs` 交给它（`shell::Parts`），写信窗口的视图由开它的主窗口
 给（`shell::opened`）；账户的状态在 `accounts.rs`，侧栏、列表、设置、登录页都读它，不经过侧栏。主窗口里也一样：
 各栏（`panes.rs`、`sidebar.rs`、`list/`、`reader/`、`draft.rs`、`outbox.rs`）在上，命令、写信的发起、"Move to"与
 "Labels"在中间，列表显示什么、选中和勾选了什么（`listing.rs`）在下，各栏都读它、经它改邮件。
@@ -45,7 +45,7 @@ SolidJS 式的 signal。邮件正文放在 nsh 的 web view 里（WebKitGTK 6.0�
 ```
 src/
   main.rs          启动：交给已在运行的实例或成为它（catmail_frontend::system::instance），日志，引擎的选项；把主窗口的视图
-                   和窗口外的部分（托盘、通知、唤醒）交给 shell::run
+                   和窗口外的部分（托盘、通知、提示音、唤醒）交给 shell::run
   engine.rs        引擎：属于应用，不属于窗口；打开中、已打开、失败、已关闭
   accounts.rs      主窗口读到的账户（文件夹、发件身份、状态）和 Sync：侧栏、列表、命令、设置、登录页共用
   shell/           外壳：mod.rs 设置与主题、托盘和通知的请求、MCP 服务；app.rs run_app 的根：窗口、常驻与退出；
@@ -78,6 +78,7 @@ src/
     tray/          托盘：mod.rs 在应用的根里计数、设 nsh 的托盘（何时数、图标和文字由 frontend 定），linux.rs 跟着
                    portal 的亮暗
     new_mail/      新邮件的系统通知，在应用的根里：mod.rs 攒与重读、macOS 和 Windows 用 nsh 的通知；linux.rs GNotification
+    sound.rs       邮件操作的提示音：启动时把内嵌 WAV 解码成 nsh 的 Sound，按设置播放
     wake.rs        系统唤醒：告诉引擎重新连接并立即同步（logind、NSWorkspace）
   web/             mod.rs 邮件 HTML 的 web view 与图片应答（读信区和写信引文共用）；sideways.rs 自定义横向滚动条
                    （页面：CSP、注入脚本和消息协议在 catmail_frontend::html）
@@ -88,7 +89,7 @@ src/
   clock.rs         系统的时区和 12 / 24 小时设置，日期分组用的今天
   toast.rs         窗口里的通知；report 记日志并提示出错
   icons.rs         Heroicons
-  tests/           nsh-testing 无头窗口测试：mod.rs（Desktop 夹具）、reading.rs、writing.rs、settings.rs、folders.rs、
+  tests/           nsh-testing 无头窗口测试：mod.rs（Desktop 夹具）、reading.rs、writing.rs、settings.rs、folders.rs、sounds.rs、
                    backup.rs（设置里备份、带密码的备份输两遍口令、带邮件的备份及其取消、登录页恢复并重启、恢复带邮件的备份、加密的备份问口令、库打不开时恢复、设置写不回去时的对话框）
 ```
 
@@ -566,7 +567,7 @@ From 是条目实际发出用的身份（`OutboxEntry::identity`），叫法和�
 
 ## 主题与设置
 
-- **设置**（界面语言、关窗后常驻、新邮件通知、外观、浅色 / 深色各自的主题、打开即已读、远程图片缓存、MCP 服务）是这个
+- **设置**（界面语言、关窗后常驻、新邮件通知、提示音、外观、浅色 / 深色各自的主题、打开即已读、远程图片缓存、MCP 服务）是这个
   前端的偏好，存在配置目录的 `settings.json`（`CATMAIL_CONFIG_DIR` 可换），不进引擎的数据库。读写在
   `catmail_frontend::settings`：写入经临时文件替换（rename 前 fsync），在后台按顺序进行，晚到的写不会把旧设置写回去。
   读的时候逐个值解析，解析不了的值（手改的、更新的版本写的）取默认，其余保留；这样的文件在被覆盖前先复制成
@@ -643,6 +644,15 @@ password；一个服务商都没有时直接是密码表单。内容在窗口里
   （`AccountValues`、`IdentityValues`、`Submission`、`SignInPage`）；表单只检查端口格式，其余由引擎的校验负责。登录也检查 SMTP。
 - 登录页和发件身份的表单共用字段；任一字段按 Enter 提交。对话框的外框、按钮和只要一行字的对话框（文件夹的
   名字、发件身份的名字、重新输入的密码）在 `form.rs`：提交时转圈，失败留在对话框里说明原因，存好才关。
+
+## 提示音
+
+`system/sound.rs` 在引擎打开时（应用的根里）把四个内嵌 WAV 解码成 nsh 的 `Sound`：新邮件到达、发出、归档、删除各一个短音，音量低于系统提示音；加载失败（例如 Linux 上没有 GStreamer）只记一条日志，之后播放静默跳过，不影响邮件。是否播放由 Settings › General 的“Play sounds”（`Settings::play_sounds`，默认开启）统一决定。触发点：
+
+- **收信**：`system/new_mail` 聚合 1 秒并在重读确认仍未读后播放；与是否弹系统通知无关，所以关掉“Notify about new mail”仍能只留提示音。macOS/Windows 的新邮件系统通知设为静音，声音只由应用播放，不叠成两声；Linux 的 `GNotification` 由桌面环境决定自己的通知声音。
+- **发信**：写信窗口发送成功后播放。
+- **归档 / 删除**：`listing::run_change` 在 `Change::run` 成功后按 frontend 的 `Change::effect`（`ChangeEffect`）播放：`Op::Archive` 是归档音，`Op::Delete` 是删除音，`Op::Move` 看目标文件夹角色是 Archive 还是 Trash。失败或退回的操作没有声音；只改标记、标签或移到其他文件夹也没有。
+- **平台**：Linux 的 `nsh-platform-linux` 开启 `sound` feature，运行时经 `libloading` 找 GStreamer（Flatpak 的 GNOME runtime 自带）；Windows 的 `nsh-platform-windows` 开启 `media` feature（Media Foundation 解码、XAudio2 播放）；macOS 用 nsh 的平台音频。无头测试用 nsh-testing 的假音频后端（`tests/sounds.rs`）检查四个音都加载、播放源互不相同、动作成功后各播一次和关闭设置后静音。
 
 ## 窗口里的通知
 

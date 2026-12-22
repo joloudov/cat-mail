@@ -366,6 +366,7 @@
   "settings.general.open_at_login": "ログイン時に開く",
   "settings.general.keep_running": "ウィンドウを閉じてもバックグラウンドで実行を続ける",
   "settings.general.notify_new_mail": "新着メールを通知",
+  "settings.general.play_sounds": "サウンドを再生",
   "settings.general.backup": "バックアップ",
   "settings.general.backup_help": "バックアップファイルには、メールサーバーにないものが保存されます：アカウント、差出人アドレス、ルール、ブロックした差出人、下書き、送信トレイ、およびこれらの設定。ダウンロード済みのメールとパスワードは、含めることを選んだ場合のみ保存されます。パスワードはパスフレーズで暗号化されます。",
   "settings.general.back_up": "バックアップ",

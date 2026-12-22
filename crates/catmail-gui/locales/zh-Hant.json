@@ -366,6 +366,7 @@
   "settings.general.open_at_login": "登入時自動開啟",
   "settings.general.keep_running": "關閉視窗後在背景繼續執行",
   "settings.general.notify_new_mail": "新郵件通知",
+  "settings.general.play_sounds": "播放提示音",
   "settings.general.backup": "備份",
   "settings.general.backup_help": "備份檔保存郵件伺服器上沒有的內容：帳號、寄件地址、規則、封鎖的寄件者、草稿、寄件匣與這些設定。已下載的郵件與密碼只在選擇包含時才帶上，密碼以通行碼加密。",
   "settings.general.back_up": "備份",

@@ -12,7 +12,7 @@ use std::rc::Rc;
 use catmail_core::{
     AccountId, DraftSummary, FlagFilter, Flags, FolderId, MessageId, MessageSummary, OutboxEntry,
 };
-use catmail_frontend::mailbox::commands::Change;
+use catmail_frontend::mailbox::commands::{Change, ChangeEffect};
 use catmail_frontend::mailbox::list::{
     Fetch, ListModel, Listing, Loaded, Row, RowId, Rows, SEARCH_DELAY, SERVER_SEARCH_DELAY, Select,
     ServerSearch, Typed,
@@ -356,12 +356,21 @@ pub fn run_change(w: Window, change: Change) {
     if change.unchecks() {
         uncheck(w, &change.ids);
     }
+    let effect = with_accounts(w, |accounts| change.effect(accounts));
     let removal = change
         .may_remove()
         .then(|| expect_removal(w, &change.ids))
         .flatten();
     w.spawn(async move {
         let result = change.run(&client()).await;
+        if result.is_ok()
+            && let Some(effect) = effect
+        {
+            crate::system::sound::play(match effect {
+                ChangeEffect::Archived => crate::system::sound::Effect::MessageArchived,
+                ChangeEffect::Deleted => crate::system::sound::Effect::MessageDeleted,
+            });
+        }
         if let Err(e) = &result {
             report(w, change.failure(), e);
         }

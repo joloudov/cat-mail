@@ -20,8 +20,8 @@ GUI 发布在我们自己的 Flatpak 仓库里（`https://catmail.yangkx.net/fla
 x86_64、aarch64 两个架构。用 `flatpak install --user https://catmail.yangkx.net/flatpak/net.yangkx.catmail.flatpakref`
 安装；release 上另有单文件 bundle `catmail-<版本>-<架构>.flatpak`，装上后同样从仓库更新。两种都记着 Flathub 的
 地址，缺的 runtime 从那里装。运行时是 GNOME runtime（`org.gnome.Platform` 51），GTK 4
-和 WebKitGTK 6.0（及其运行依赖）都来自它（`catmail-gui` 本身未开启 nsh 的 GStreamer 声音 feature），包里只有
-`catmail-gui` 和 `catmail` 两个程序（bundle 约 17 MB）。
+和 WebKitGTK 6.0（及其运行依赖）都来自它；`catmail-gui` 开启了 nsh 的 `sound` feature，提示音经运行时加载的
+GStreamer 解码和播放（GNOME runtime 带 GStreamer），包里只有 `catmail-gui` 和 `catmail` 两个程序（bundle 约 17 MB）。
 
 **为什么不是 AppImage。** GPUI 版发布过 AppImage（只要带几个 X11 库）。换成 nsh 之后 GUI 链接 WebKitGTK，
 带上它要过三关，每一关都只有 hack：

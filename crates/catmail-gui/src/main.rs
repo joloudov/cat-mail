@@ -107,9 +107,11 @@ fn main() -> anyhow::Result<std::process::ExitCode> {
         },
         // Subscribe to system sleep/wake events once the engine opens.
         engine_opened: system::wake::follow,
-        // Start tray and new-mail notifications in the app root so they survive window closes.
+        // Start tray, new-mail notifications, and sounds in the app root so they survive
+        // window closes.
         engine_opened_in_app: || {
             system::tray::start();
+            system::sound::start();
             system::new_mail::start();
         },
         // Handle notification activations (update reminders and new-mail alerts).

@@ -1,11 +1,13 @@
 //! System integrations outside application windows (passed to the shell via
 //! [`crate::shell::Parts`]).
 //!
-//! - Tray icon and new-mail notifications run in the app root once the engine opens.
+//! - Tray icon, new-mail notifications, and mail sounds run in the app root once the engine
+//!   opens.
 //! - Sleep/wake listeners subscribe once the engine opens.
 //! - Flatpak and Windows auto-updaters start at launch.
 
 pub(crate) mod new_mail;
+pub(crate) mod sound;
 pub(crate) mod tray;
 pub(crate) mod update;
 pub(crate) mod wake;

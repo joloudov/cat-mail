@@ -3,7 +3,7 @@
 //! Shared settings live in `shell` across all windows. Sections cover:
 //!
 //! - General: language, open at login (`catmail_frontend::system::autostart`), background
-//!   residency, notifications, and backup/restore (`crate::windows::backup`).
+//!   residency, notifications, sound effects, and backup/restore (`crate::windows::backup`).
 //! - `appearance`: light/dark mode, built-in themes, terminal palette import, and text size.
 //! - `accounts`: connected accounts, sending identities, and default sender selection.
 //! - `reading`: mark-read behavior and remote image cache management.
@@ -345,6 +345,11 @@ fn general(w: Window) -> impl IntoElement {
             i18n::key("settings.general.notify_new_mail"),
             move || prefs(w, |s| s.notify_new_mail),
             |on| shell::update_settings(|s| s.notify_new_mail = on),
+        ))
+        .child(toggle(
+            i18n::key("settings.general.play_sounds"),
+            move || prefs(w, |s| s.play_sounds),
+            |on| shell::update_settings(|s| s.play_sounds = on),
         ))
         .child(backup_row(w))
 }

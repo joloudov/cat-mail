@@ -12,6 +12,7 @@ mod reading;
 mod rules;
 mod settings;
 mod sign_in;
+mod sounds;
 mod updates;
 mod writing;
 

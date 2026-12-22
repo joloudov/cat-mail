@@ -86,6 +86,8 @@ pub struct Settings {
     pub keep_running: bool,
     /// Shows a system notification for new INBOX mail while the main window is unfocused.
     pub notify_new_mail: bool,
+    /// Plays short sound effects when mail arrives, is sent, deleted, or archived.
+    pub play_sounds: bool,
     /// Embedded MCP server configuration.
     pub mcp: McpSettings,
 }
@@ -120,6 +122,7 @@ impl Default for Settings {
             mark_read_on_open: true,
             keep_running: true,
             notify_new_mail: true,
+            play_sounds: true,
             mcp: McpSettings::default(),
         }
     }
@@ -417,6 +420,7 @@ mod tests {
         assert_eq!(loaded.appearance, Appearance::Light);
         assert!(loaded.mark_read_on_open);
         assert!(loaded.keep_running);
+        assert!(loaded.play_sounds);
         assert_eq!(loaded.mcp, McpSettings::default());
         std::fs::write(file.path(), r#"{"mcp":{"enabled":true}}"#).unwrap();
         let loaded = file.load().mcp;

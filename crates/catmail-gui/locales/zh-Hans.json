@@ -366,6 +366,7 @@
   "settings.general.open_at_login": "开机时自动启动",
   "settings.general.keep_running": "关闭窗口后保持后台运行",
   "settings.general.notify_new_mail": "新邮件通知",
+  "settings.general.play_sounds": "播放提示音",
   "settings.general.backup": "备份",
   "settings.general.backup_help": "备份文件保存邮件服务器上没有的内容：账户、发件地址、规则、屏蔽的发件人、草稿、发件箱和这些设置。已下载的邮件和密码只在选择包含时才带上，密码用口令加密。",
   "settings.general.back_up": "备份",

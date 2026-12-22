@@ -54,7 +54,7 @@ GUI 关掉主窗口后继续同步、发信、提醒新邮件，并能从托盘�
 引擎一直运行到应用退出；视图用 `engine::opened` 等它打开。外壳（`shell/`）另外记着主窗口、写信窗口、托盘和通知
 对主窗口的请求（`Ask`），以及主窗口上次的位置。
 
-不依赖窗口的事件订阅在引擎打开时启动，都在应用的根里：新邮件通知（`system/new_mail/`，见[新邮件](#新邮件)）、
+不依赖窗口的事件订阅在引擎打开时启动，都在应用的根里：新邮件通知（`system/new_mail/`，见[新邮件](#新邮件)）、提示音（`system/sound.rs`，见[GUI / 提示音](gui.md#提示音)）、
 托盘（`system/tray/`，见[托盘](#托盘)）。它们不存 `MailClient`：启动时订阅一次事件，之后每次用到都从 `engine::open` 取（引擎没打开或已在
 退出时是 `None`），退出后也就不再发出注定得到 `Error::Closed` 的调用。引擎关闭时事件流结束，它们的循环随之停下。
 
@@ -220,7 +220,7 @@ GUI 的 `system/new_mail/` 在引擎打开时于应用根作用域内订阅新�
 - **主窗口在前台时照样发送通知**：无论主窗口当前是否打开或处于前台，新邮件到达都会弹出系统通知。
 - **发送前重读校验**：等待结束时通过 `MailClient::unread_in_inbox` 单次查询各账户中仍未读且仍在 INBOX（Gmail：仍带 INBOX 标签）的邮件，条件与 `Messages::new_mail` 完全一致（`UNREAD_IN_INBOX`）。在这 1 秒内已在其他设备上读过或移走的邮件，不会再弹出提醒。
 - **文案与转义**：3 封以内逐封通知（标题为发件人，正文为主题），超过 3 封合并为一条 `N new messages`（正文列出不重复的发件人）。`Notice` 的标题与正文均为纯文本；仅当目标通知服务会把正文当作富文本标记（markup）解析时才进行转义（见下文 Linux 一节），确保邮件原文里的 `<b>`、`<a href>`、`&` 按字面显示。
-- **设置开关**：Settings › General 中的“Notify about new mail”默认开启；关闭时即使攒够也不重读、不发送。
+- **设置开关与声音**：Settings › General 中的“Notify about new mail”默认开启，控制系统通知；“Play sounds”默认开启，控制包括新邮件在内的所有提示音。两者都关时即使攒够也不重读、不发送；只关通知时仍重读并播放提示音，只关声音时仍发通知。系统通知发不出去（例如没有权限、macOS 非 bundle）时也继续监听，声音照常。nsh 的系统通知设为静音，避免和应用自己的提示音重复；Linux 的 `GNotification` 由桌面服务决定自己的通知声音。
 
 **点击跳转**：每条通知的 id 就是它的 tag（`Target`：`new-mail/账户/邮件`、`new-mail/账户`，跨账户合并通知则是 `new-mail`）。应用根从启动起就持续等待 nsh 交来的点击事件（`next_notification_press`，点击通知冷启动应用时，该点击会由 nsh 保留到此时才发出）：先询问平台工具包是否认领（macOS 的更新提醒归它处理），其余交给 `main.rs` 注册的 `Parts::notification_pressed`（即 `new_mail::pressed`）；Linux 端的点击则直接通过 GLib action 路由到同一处理函数。tag 随后解析为 `Destination::Inbox { account, message }` 并交给 `shell::show_at`：
 
@@ -229,7 +229,7 @@ GUI 的 `system/new_mail/` 在引擎打开时于应用根作用域内订阅新�
 - 即使当前正显示统一的 Inbox，点击通知仍跳转至对应账户自己的 Inbox，因为合并列表里较早的新邮件可能还没加载进第一页。在 macOS 上，非新邮件的 id 可能是应用更新提醒（`update`，见[打包](packaging.md#macos磁盘映像)的“自动更新”）。
 
 **macOS**：nsh 的通知，即 UserNotifications（`UNUserNotificationCenter`）。`run_app` 在应用完成启动之前把 nsh
-设成通知中心的 delegate，点击通知启动应用时那次点击也收得到；应用在前台时照样显示横幅和声音。根在引擎打开时请求
+设成通知中心的 delegate，点击通知启动应用时那次点击也收得到；应用在前台时照样显示横幅（内容不带系统声音，提示音由应用自己播放）。根在引擎打开时请求
 授权（`request_notification_permission`），只在第一次弹出询问；用户在系统设置里关掉了就什么也不显示，日志记一行。
 正文是纯文本，不转义。通知中心只能在 bundle 里用：在 bundle 外（`cargo run`）nsh 答"unavailable"，不订阅、不发。
 以前应用自己做 delegate（`objc2-user-notifications`），因为 nsh 的通知挂在视图上、常驻时没有视图；`run_app` 的根
