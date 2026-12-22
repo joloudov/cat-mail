@@ -257,7 +257,17 @@ fn unified_items(
         return Vec::new();
     }
     let mut items = Vec::new();
-    // Inbox is the root item itself; Drafts and Outbox are combined local places here.
+    // All Inboxes itself is the Inbox, but a custom group is named after the group, so list
+    // the group's Inbox explicitly before its other folders.
+    if let Some(group) = group {
+        items.push(unified_item(
+            accounts,
+            sidebar,
+            Some(group),
+            UnifiedFolder::Role(FolderRole::Inbox),
+        ));
+    }
+    // Drafts and Outbox are combined local places here.
     let drafts: usize = scoped.iter().map(|entry| entry.drafts).sum();
     items.push(local_item(
         Place::UnifiedDrafts(group),
@@ -287,7 +297,7 @@ fn unified_items(
                 continue;
             };
             match UnifiedFolder::of(folder) {
-                // Inbox is the root item itself; Drafts is combined above.
+                // Inbox is the root/listed above; Drafts is combined above.
                 UnifiedFolder::Role(FolderRole::Inbox | FolderRole::Drafts) => {}
                 UnifiedFolder::Role(role) => {
                     if seen_roles.insert(role) {
@@ -1233,15 +1243,32 @@ mod tests {
                 .iter()
                 .map(|i| i.label.sketch())
                 .collect::<Vec<_>>(),
-            ["[folder.role.drafts]", "[folder.outbox]", "Projects"]
+            [
+                "[folder.role.inbox]",
+                "[folder.role.drafts]",
+                "[folder.outbox]",
+                "Projects"
+            ]
         );
-        let drafts = &root.children[0];
+        let inbox = &root.children[0];
+        assert_eq!(
+            inbox.place,
+            Some(Place::GroupUnified {
+                group: work,
+                folder: UnifiedFolder::Role(FolderRole::Inbox),
+            })
+        );
+        assert_eq!(
+            (inbox.key.as_str(), inbox.count),
+            ("group-1-unified-role-inbox", 2)
+        );
+        let drafts = &root.children[1];
         assert_eq!(drafts.place, Some(Place::UnifiedDrafts(Some(work))));
         assert_eq!(
             (drafts.key.as_str(), drafts.count),
             ("group-1-unified-drafts", 2)
         );
-        let outbox = &root.children[1];
+        let outbox = &root.children[2];
         assert_eq!(outbox.place, Some(Place::UnifiedOutbox(Some(work))));
         assert_eq!(
             (outbox.key.as_str(), outbox.count, outbox.attention),
@@ -1277,6 +1304,19 @@ mod tests {
                 7,
             ))
         );
+        assert_eq!(
+            root.children
+                .iter()
+                .find(|i| i.label.sketch() == "[folder.role.inbox]")
+                .map(|i| (i.place.clone(), i.count)),
+            Some((
+                Some(Place::GroupUnified {
+                    group: contacts,
+                    folder: UnifiedFolder::Role(FolderRole::Inbox),
+                }),
+                5,
+            ))
+        );
         // A folder with unread mail in Trash still counts when shown for its folder.
         assert_eq!(
             root.children
@@ -1290,7 +1330,7 @@ mod tests {
         let collapsed = sidebar_groups(&accounts, &folds, &sidebar);
         let root = &collapsed[1].items[0];
         assert_eq!(root.open, Some(false));
-        assert_eq!(root.children.len(), 3);
+        assert_eq!(root.children.len(), 4);
         // Reordering moves custom groups around All Inboxes.
         let moved = sidebar
             .dropped(RootSection::Group(work), RootSection::AllInboxes, false)

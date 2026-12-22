@@ -223,8 +223,9 @@ src/
 再列各账户合并后的**统一文件夹**（`Place::Unified` / `Place::GroupUnified`）；账户分组仍默认折叠。统一文件夹的
 身份由 `catmail-types` 的 `UnifiedFolder` 决定：有角色的文件夹按角色合并（`Role`），其余文件夹和 Gmail 标签按
 去掉服务器分隔符差别后的层级路径合并（`Path`，段之间用 `UNIFIED_PATH_SEP`），所以用 `/` 和用 `.` 分层的同名
-文件夹会合在一起。Inbox 就是根分组本身（All Inboxes 或分组标题）；其余角色（Sent、Archive、All Mail、Important、
-Flagged、Junk、Trash）排在 Drafts/Outbox 后面，再是路径树（服务器省略的父层补占位行）。`Place::folders` 按分组
+文件夹会合在一起。All Inboxes 的根分组本身代表 Inbox；自定义分组也默认打开组内 Inbox，并在组下显式列出
+**Inbox** 统一文件夹（排在最前），其后再列 Drafts、Outbox 和其余角色（Sent、Archive、All Mail、Important、
+Flagged、Junk、Trash），再是路径树（服务器省略的父层补占位行）。`Place::folders` 按分组
 账户过滤匹配文件夹，标题、
 计数、选中时同步、移动时的 `shown_in` 和刷新都用它；分组里的 `MailClient::list_unified` 带上账户列表，只从组内
 账户合并分页。统一文件夹不归某个账户，所以不能作为拖动目标、不能改服务器文件夹，但右键菜单有 "Mark All as
