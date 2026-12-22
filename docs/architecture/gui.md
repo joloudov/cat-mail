@@ -109,7 +109,7 @@ src/
   - 处理函数里需要比触发元素活得更久的异步任务，必须用 `w.spawn`（挂在窗口内容的 `owner` 上）或更窄的 `shell::Scope`（用于登录页、重新登录对话框：离开页面或关窗即停），绝不能直接调 `spawn`（后者归属元素自身的 `owner`，点击移除元素时会当场把任务取消）。
 - **引擎**由应用持有（`engine.rs`）：根在引擎线程上 `open_async`，视图通过 `engine::opened` 等待它；打不开时窗口显示原因，若属于数据库损坏或版本过新等可恢复情况则给出 Restore from a backup（`engine::Failure::restorable`，见[备份与恢复 / 前端](backup.md#前端)）。门面返回的 future 在 nsh 任务里 await，实际工作仍在引擎自己的 tokio runtime 上跑。
 - **退出**：外壳设置 `QuitMode::Explicit`，最后一个窗口关闭后由应用决定进入常驻还是退出。用户发起或系统询问的退出请求（`QuitRequestOptions::system`）统一经 `on_quit_request` 交给 `shell/app.rs` 的 `quit`：先依次关闭写信窗口并保存草稿（任意一扇关不了则取消退出），再停 MCP 服务与引擎并调用 nsh 的 `quit()`；若平台不经询问直接强行结束，则在 `on_app_quit` 里同步兜底关闭引擎（`finish`，⚠️ 此时写信窗口来不及保存）。完整退出状态机与各平台信号处理见[后台运行 / 退出](background.md#退出)。
-- **快捷键**：Linux 的 Ctrl+Q、Ctrl+W 由 nsh 处理；macOS 的 ⌘Q、⌘W 放在菜单栏里（`appkit::menu_bar`，设置 `set_application_menu`；打包版在 About 下另带“Check for Updates…”）。Windows 上 nsh 仅在显示菜单栏时才用应用菜单的 Quit 接管 Ctrl+Q，且不提供自定义绑定；⚠️ 外壳在 UI 线程挂载 `WH_GETMESSAGE` hook 在消息分发前拦截 Ctrl+Q，Ctrl+W 则走 `on_key`。
+- **快捷键**：Linux 的 Ctrl+Q、Ctrl+W 由 nsh 处理；macOS 的 ⌘Q、⌘W 放在菜单栏里（`appkit::menu_bar`，设置 `set_application_menu`；应用菜单在 About 下还带 Settings…（⌘,）和打包版的“Check for Updates…”，Settings 通过 `shell::show_settings` 排队给主窗口打开）。Windows 上 nsh 仅在显示菜单栏时才用应用菜单的 Quit 接管 Ctrl+Q，且不提供自定义绑定；⚠️ 外壳在 UI 线程挂载 `WH_GETMESSAGE` hook 在消息分发前拦截 Ctrl+Q，Ctrl+W 则走 `on_key`。
 - **写信窗口** `close_on_press: false`：点击关闭按钮或按 Ctrl+W 时先交由视图确认保存，完成后再请外壳销毁窗口（`shell::composer_closed`，在应用根的下一轮循环才执行，确保视图收尾任务跑完）。最小尺寸由 nsh 的 `min_size` 限制。
 - **工具包胶水层**（`gtk.rs`、`appkit.rs`、`win32.rs`）只补齐 nsh 尚未提供的平台能力（具体机制见[后台运行](background.md)）：
   - Linux：从 `gio::Application::default()` 获取 nsh 创建的 GTK 对象（⚠️），用于抢占会话总线 app id（通知点击）、监听 SIGHUP / SIGINT，以及将后续启动传来的激活令牌设给主窗口（`set_startup_id`；托盘激活令牌由 nsh 自行处理）。

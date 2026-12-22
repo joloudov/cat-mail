@@ -156,6 +156,7 @@ catmail.app/Contents/
   钉上票据，最后用 `spctl` 按 Gatekeeper 对下载文件的规则检查磁盘映像和 app。
 - **本地固定签名**：ad hoc 签名的 designated requirement 是二进制的 CDHash，每次重新编译都会变，macOS 的钥匙串 ACL（记录允许访问条目的程序签名要求）因而在每次本地更新后都重新询问每个账户的钥匙串密码。`packaging/macos/local-signing.sh` 在 `$HOME/Library/Application Support/Catmail-Local-Signing/` 的私有钥匙串（路径里不要带多余空格：`security` 对带空格路径的解锁会失败）里生成一张自签名的代码签名证书 `Catmail Local Signing`；`build-dmg.sh` 在没有 `CATMAIL_SIGN_IDENTITY` 时自动发现并使用它（`--keychain` 指向该钥匙串），不参与公证和 Sparkle 更新签名。签名要求变成固定的 `identifier "net.yangkx.catmail" and certificate root = H"…"`，同一个证书签名的后续本地构建直接沿用钥匙串授权；首次切换到该证书时旧条目仍需允许一次（选 Always Allow），之后不再询问。没有本地证书时脚本仍 ad hoc 签名并提示可以运行该脚本。
 - **旧钥匙串条目迁移**：由 Developer ID 正式包创建、或用 ad hoc/自签名包运行过的旧条目还带 `partition_id` ACL（记录团队 ID 或 CDHash）。自签名包没有 Apple 团队 ID，分区列表比对 CDHash，所以每次换本地构建仍会被要求输入钥匙串密码。`KeyringSecrets::get` 在 macOS 上成功读取一个条目后会用当前构建的稳定签名删除并重建该条目（重试写入、成功才记到数据目录的 `keychain-local-signing-done` 标记里），新条目不再有 `partition_id`，由本地证书的 stable requirement 保护；同一证书签名的后续本地构建就不会再询问。首次切换时旧条目仍需允许一次。
+- **本地 Google 登录的 secret**：Google 的 client secret 不进仓库；本地构建可以照常设 `CATMAIL_GOOGLE_CLIENT_SECRET`，或把它写进 `$HOME/Library/Application Support/Catmail-Local-Build/google-client-secret`（`CATMAIL_LOCAL_OAUTH_DIR` 可改目录），`build-dmg.sh` 在环境变量未设时读取这个文件，本地产物就带“Sign in with Google”。
 - 没有签名身份时（或没有本地证书）一律 ad hoc 签名、不公证：只能在构建的那台 Mac 上运行，PR 用它检查打包能跑通。
 - **自动更新**用 Sparkle 2（[#402](https://github.com/yangkx1024/cat-mail/issues/402)），支持增量更新。
   - GUI 启动时（`shell/appkit/updater.rs`，在建菜单之前）加载 bundle 里的 framework，起一个

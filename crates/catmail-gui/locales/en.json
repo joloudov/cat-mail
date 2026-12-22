@@ -587,6 +587,7 @@
   "tray.sync_now": "Sync now",
   "tray.quit": "Quit",
 
+  "menu.settings": "Settings…",
   "menu.edit": "Edit",
   "menu.window": "Window",
   "menu.check_for_updates": "Check for Updates…",
