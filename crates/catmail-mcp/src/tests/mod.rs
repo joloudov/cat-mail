@@ -1,5 +1,6 @@
 //! End-to-end MCP HTTP server tests against `catmail-testkit` fake IMAP servers.
 
+mod accounts;
 mod drafts;
 mod limits;
 mod organizing;

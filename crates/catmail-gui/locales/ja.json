@@ -486,7 +486,7 @@
   "settings.agents.tier.organize": "閲覧と整理",
   "settings.agents.tier.draft": "閲覧・整理と下書き作成",
   "settings.agents.tier.send": "送信も許可（送信前に確認）",
-  "settings.agents.tier.send_unasked": "送信も許可（確認なし）",
+  "settings.agents.tier.send_unasked": "フルアクセス（確認なしの送信も可）",
   "settings.agents.all_accounts": "すべてのアカウント",
   "settings.agents.token_line": "%{tier} · %{accounts} · %{made}",
   "settings.agents.bearer_help": "エージェントは Authorization: Bearer <token> として送信します。このトークンは再表示されません。",
