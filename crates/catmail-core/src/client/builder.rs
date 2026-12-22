@@ -219,7 +219,10 @@ impl MailClientBuilder {
         job: &backup::Job,
     ) -> Result<StagedRestore> {
         let _lock = self.take_lock()?;
-        let secrets = self.secrets.take().unwrap_or_else(default_secrets);
+        let secrets = self
+            .secrets
+            .take()
+            .unwrap_or_else(|| default_secrets(&self.config));
         let staged = self.stage(file, key, job, &*secrets)?;
         backup::swap_in(&self.config, &*secrets)?;
         Ok(staged)
@@ -238,7 +241,10 @@ impl MailClientBuilder {
         job: &backup::Job,
     ) -> Result<StagedRestore> {
         let _lock = self.take_lock()?;
-        let secrets = self.secrets.take().unwrap_or_else(default_secrets);
+        let secrets = self
+            .secrets
+            .take()
+            .unwrap_or_else(|| default_secrets(&self.config));
         self.stage(file, key, job, &*secrets)
     }
 
@@ -272,7 +278,10 @@ impl MailClientBuilder {
     /// Opens the storage and builds the engine (blocking).
     fn open_engine(mut self) -> Result<Opened> {
         let data_dir_lock = self.take_lock()?;
-        let secrets = self.secrets.take().unwrap_or_else(default_secrets);
+        let secrets = self
+            .secrets
+            .take()
+            .unwrap_or_else(|| default_secrets(&self.config));
         // Swap in any staged backup before opening the database.
         let restored = backup::swap_in(&self.config, &*secrets)?;
         clear_dir(&self.config.backup_work_dir());
@@ -394,8 +403,19 @@ impl MailClient {
 /// not accumulate copies after the external program reads them.
 pub(super) const KEEP_HANDED_OFF: Duration = Duration::from_secs(10 * 60);
 
-fn default_secrets() -> Arc<dyn SecretStore> {
-    Arc::new(KeyringSecrets::default())
+fn default_secrets(config: &Config) -> Arc<dyn SecretStore> {
+    #[cfg(target_os = "macos")]
+    {
+        Arc::new(KeyringSecrets::with_keychain_migration(
+            "catmail",
+            config.data_dir().join("keychain-local-signing-done"),
+        ))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = config;
+        Arc::new(KeyringSecrets::default())
+    }
 }
 
 /// Returns keyring entries referenced by the existing database so restore can preserve

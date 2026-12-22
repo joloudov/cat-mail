@@ -10,7 +10,7 @@
 # touch it.
 set -euo pipefail
 
-dir=${CATMAIL_LOCAL_SIGNING_DIR:-"$HOME/Library/Application Support/Catmail Local Signing"}
+dir=${CATMAIL_LOCAL_SIGNING_DIR:-"$HOME/Library/Application Support/Catmail-Local-Signing"}
 keychain=$dir/catmail-signing.keychain-db
 password_file=$dir/keychain-password
 name="Catmail Local Signing"
