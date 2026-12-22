@@ -1,7 +1,8 @@
 //! Virtual list cell rendering for day headings, message rows, draft rows, and outbox rows.
 
-use catmail_core::{Flags, MessageId, MessageSummary};
+use catmail_core::{Flags, FolderRole, MessageId, MessageSummary, UnifiedFolder};
 use catmail_frontend::format;
+use catmail_frontend::mailbox::Source;
 use catmail_frontend::mailbox::list::{
     self, Line, Listing, ROW_LABELS, Row, RowId, Severity, ThreadInfo,
 };
@@ -57,6 +58,32 @@ impl Rows {
     /// conversation has only one message.
     fn thread_info(self, id: RowId) -> Option<ThreadInfo> {
         self.listing.with(|l| l.thread_info(id))
+    }
+
+    /// Whether the list shows recipients instead of senders on its first row line: true
+    /// for Sent and Drafts (including unified/grouped Sent and Gmail's Sent label), false
+    /// for every other folder and search.
+    fn shows_recipients(self) -> bool {
+        let source = self.listing.with(|l| l.source().cloned());
+        match source {
+            Some(Source::Drafts(_)) => true,
+            Some(
+                Source::Unified(UnifiedFolder::Role(FolderRole::Sent))
+                | Source::GroupUnified {
+                    folder: UnifiedFolder::Role(FolderRole::Sent),
+                    ..
+                },
+            ) => true,
+            Some(Source::Folder(id)) => crate::accounts::with_accounts(self.w, |accounts| {
+                accounts.iter().any(|entry| {
+                    entry
+                        .folders
+                        .get(id)
+                        .is_some_and(|folder| folder.role == Some(FolderRole::Sent))
+                })
+            }),
+            _ => false,
+        }
     }
 
     fn selected(self) -> Option<RowId> {
@@ -239,11 +266,13 @@ fn message_row(rows: Rows, item: Memo<Option<Line>>) -> impl IntoElement {
             FontWeight::NORMAL
         }
     };
+    let recipients = computed(move || rows.shows_recipients());
     let who = move || {
-        let line = message.with(|m| {
-            m.as_ref()
-                .map(|m| i18n::text(&list::message_recipients(m)))
-                .unwrap_or_default()
+        let recipients = recipients.get();
+        let line = message.with(|m| match m.as_ref() {
+            Some(m) if recipients => i18n::text(&list::message_recipients(m)),
+            Some(m) => format::sender(&m.from).to_owned(),
+            None => String::new(),
         });
         text(line).text_sm()
     };
@@ -295,7 +324,14 @@ fn message_row(rows: Rows, item: Memo<Option<Line>>) -> impl IntoElement {
         .label(move || {
             SharedString::from(message.with(|m| {
                 m.as_ref()
-                    .map(|m| i18n::text(&list::message_label(m, &rows.label_names(m), &clock(w))))
+                    .map(|m| {
+                        i18n::text(&list::message_label(
+                            m,
+                            &rows.label_names(m),
+                            &clock(w),
+                            rows.shows_recipients(),
+                        ))
+                    })
                     .unwrap_or_default()
             }))
         })

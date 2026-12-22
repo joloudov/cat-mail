@@ -221,7 +221,6 @@
   "list.empty.drafts": "No drafts",
   "list.empty.outbox": "Nothing waiting to be sent",
   "list.no_recipients": "No recipients",
-  "list.to_recipients": "To %{recipients}",
   "list.separator": ", ",
   "list.a11y.unread": ", unread",
   "list.a11y.flagged": ", flagged",

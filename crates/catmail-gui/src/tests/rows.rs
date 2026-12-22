@@ -90,7 +90,7 @@ fn unread_rows_have_a_top_half_accent_stripe_aligned_with_the_name() {
         "stripe is {:.0}% of the row: {mark:?} in {row:?}",
         ratio * 100.0
     );
-    let name = bounds(app, "id:list >> text:To alice@example.com >> nth=0");
+    let name = bounds(app, "id:list >> text:Bob >> nth=0");
     assert_eq!(mark.origin.y.0, name.origin.y.0);
     assert_eq!(mark.origin.x.0, row.origin.x.0);
     assert!(mark.size.width.0 >= 2.0 && mark.size.width.0 <= 4.0);
@@ -114,6 +114,32 @@ fn message_rows_keep_initials_when_the_favicon_is_missing() {
     assert_eq!(images.requests(), 1);
     assert_eq!(app.screen().count("id:row-favicon").unwrap(), 0);
     assert!(app.screen().count("id:row-initial").unwrap() >= 3);
+}
+
+#[test]
+fn sent_rows_show_recipients_while_inbox_rows_show_senders() {
+    let mail = TestMail::start();
+    mail.imap
+        .state()
+        .mailbox_mut("Sent")
+        .append_text("Sent note", "Sent body.\r\n");
+    let account = mail.account.expect("an account");
+    pollster::block_on(mail.client.sync_account(account)).unwrap();
+    let (mut desktop, main) = mail.open();
+    let app = &mut desktop.app;
+    // Inbox rows keep showing the sender (Bob).
+    app.wait_for_within("id:list >> text:Bob", WAIT).unwrap();
+    app.press(&main.at("Sent")).unwrap();
+    app.wait_for_within("Sent note", WAIT).unwrap();
+    // Sent rows show the recipient (bob@example.com from append_text) without "To".
+    app.wait_for_within("id:list >> text:bob@example.com", WAIT)
+        .unwrap();
+    assert!(
+        app.screen()
+            .layout("id:list >> text:Alice")
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[test]

@@ -209,13 +209,13 @@ fn to_line(to: Text) -> Text {
     if to.is_empty() {
         Text::key("list.no_recipients")
     } else {
-        Text::key("list.to_recipients").arg("recipients", to)
+        to
     }
 }
 
 /// Formats an outbox entry's recipients for display on its list row.
 pub fn outbox_recipients(entry: &OutboxEntry) -> Text {
-    Text::key("list.to_recipients").arg("recipients", Text::list(&entry.recipients))
+    Text::list(&entry.recipients)
 }
 
 /// Builds an accessible screen-reader summary for a message row.
@@ -223,6 +223,7 @@ pub fn message_label(
     message: &MessageSummary,
     labels: &[impl AsRef<str>],
     clock: &format::Clock,
+    recipients: bool,
 ) -> Text {
     let unread = !message.flags.contains(Flags::SEEN);
     let flagged = message.flags.contains(Flags::FLAGGED);
@@ -233,11 +234,13 @@ pub fn message_label(
         let names = Text::list(labels.iter().map(AsRef::as_ref));
         Text::key("list.a11y.labels").arg("labels", names)
     };
+    let first = if recipients {
+        format::names(message.to.iter().chain(&message.cc))
+    } else {
+        format::sender(&message.from).into()
+    };
     Text::key("list.a11y.message")
-        .arg(
-            "sender",
-            format::names(message.to.iter().chain(&message.cc)),
-        )
+        .arg("sender", first)
         .arg("subject", format::subject(message.subject.as_deref()))
         .arg(
             "time",
@@ -349,8 +352,7 @@ mod tests {
         entry.recipients = vec!["a@example.com".into(), "b@example.com".into()];
         assert_eq!(
             outbox_recipients(&entry),
-            Text::key("list.to_recipients")
-                .arg("recipients", Text::list(["a@example.com", "b@example.com"]))
+            Text::list(["a@example.com", "b@example.com"])
         );
     }
 
@@ -368,19 +370,13 @@ mod tests {
             name: Some("Alice".into()),
             email: "alice@example.com".into(),
         }];
-        assert_eq!(
-            message_recipients(&draft),
-            Text::key("list.to_recipients").arg("recipients", Text::list(["Alice"]))
-        );
+        assert_eq!(message_recipients(&draft), Text::list(["Alice"]));
         draft.to.clear();
         draft.cc = vec![Address {
             name: Some("Bob".into()),
             email: "bob@example.com".into(),
         }];
-        assert_eq!(
-            message_recipients(&draft),
-            Text::key("list.to_recipients").arg("recipients", Text::list(["Bob"]))
-        );
+        assert_eq!(message_recipients(&draft), Text::list(["Bob"]));
         draft.cc.clear();
         assert_eq!(message_recipients(&draft), Text::key("list.no_recipients"));
     }

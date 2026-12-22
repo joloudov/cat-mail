@@ -221,7 +221,6 @@
   "list.empty.drafts": "沒有草稿",
   "list.empty.outbox": "沒有等待寄出的郵件",
   "list.no_recipients": "無收件人",
-  "list.to_recipients": "收件人：%{recipients}",
   "list.separator": "、",
   "list.a11y.unread": "，未讀",
   "list.a11y.flagged": "，已加旗標",
