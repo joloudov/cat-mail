@@ -125,7 +125,7 @@ fn mailbox(w: Window) -> impl IntoElement {
     crate::windows::rules::load(w);
     spawn(watch_events(w));
     effect(move || {
-        let place = w.local::<SelectedPlace>().with(|s| s.0);
+        let place = w.local::<SelectedPlace>().with(|s| s.0.clone());
         // Clear any active search when switching to a sidebar place.
         untracked(|| {
             listing::clear_search(w);
@@ -134,7 +134,7 @@ fn mailbox(w: Window) -> impl IntoElement {
     });
     effect(move || reader::follow_selection(w));
     // Remember the selected place so the next main window reopens here.
-    effect(move || shell::left_at(w.local::<SelectedPlace>().with(|s| s.0)));
+    effect(move || shell::left_at(w.local::<SelectedPlace>().with(|s| s.0.clone())));
     // Handle tray and notification requests queued before or arriving after the mailbox opens.
     let (asked, mut asks) = shell::follow_asks();
     for ask in asked {

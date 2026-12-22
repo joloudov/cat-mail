@@ -11,7 +11,7 @@ use catmail_types::{
     FolderRole, FolderSyncReport, Forwarding, GcReport, Identity, IdentityId, ListQuery, Message,
     MessageId, MessageSummary, NewAccount, NewFile, NewIdentity, OAuthProvider, OutboxEntry,
     OutboxId, PasswordOf, PendingOp, PendingOpId, ReplayReport, SearchQuery, SyncReport,
-    special_folder,
+    UnifiedFolder, special_folder,
 };
 use secrecy::SecretString;
 use tokio::sync::broadcast;
@@ -607,6 +607,29 @@ impl MailClient {
                 .map(|f| f.id)
                 .collect();
             db.messages().list_merged(&inboxes, &query)
+        })
+        .await
+    }
+
+    /// Lists a merged page of messages in every account's folder that matches `folder`
+    /// ([`UnifiedFolder`]), paged like [`list_messages`](Self::list_messages).
+    pub async fn list_unified(
+        &self,
+        folder: UnifiedFolder,
+        query: ListQuery,
+    ) -> Result<Vec<MessageSummary>> {
+        self.read(move |db| {
+            let mut folders = Vec::new();
+            for account in db.accounts().list()? {
+                folders.extend(
+                    db.folders()
+                        .list(account.id)?
+                        .into_iter()
+                        .filter(|f| folder.matches(f))
+                        .map(|f| f.id),
+                );
+            }
+            db.messages().list_merged(&folders, &query)
         })
         .await
     }

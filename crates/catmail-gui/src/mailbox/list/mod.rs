@@ -225,11 +225,11 @@ fn sync_button(w: Window) -> impl IntoElement {
 fn header(w: Window) -> impl IntoElement {
     let title = computed(move || {
         let source = w.local::<Listing>().with(|l| l.source().cloned());
-        let place = w.local::<SelectedPlace>().with(|p| p.0);
+        let place = w.local::<SelectedPlace>().with(|p| p.0.clone());
         w.local::<Accounts>().with(|a| {
             let accounts = a.list();
             (
-                mailbox::list_title(source.as_ref(), place, accounts),
+                mailbox::list_title(source.as_ref(), place.clone(), accounts),
                 mailbox::list_note(source.as_ref(), place, accounts),
             )
         })

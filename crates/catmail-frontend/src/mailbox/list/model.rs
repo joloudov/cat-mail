@@ -960,16 +960,16 @@ mod tests {
         let first = model.typed();
         let second = model.typed();
         // Superseded debounce tokens are ignored once newer typing happens.
-        assert_eq!(model.paused(first, "lun", place, &listing), None);
+        assert_eq!(model.paused(first, "lun", place.clone(), &listing), None);
         assert_eq!(
-            model.paused(second, " lunch ", place, &listing),
+            model.paused(second, " lunch ", place.clone(), &listing),
             search("lunch")
         );
         // Blank search text restores `place`, returning `None` if already showing `place`.
-        assert_eq!(model.paused(second, "  ", place, &listing), None);
+        assert_eq!(model.paused(second, "  ", place.clone(), &listing), None);
         let (results, _) = model.show(Some(Source::Search("lunch".into())), FlagFilter::All);
         let typed = model.typed();
-        assert_eq!(model.paused(typed, "lunch", place, &results), None);
+        assert_eq!(model.paused(typed, "lunch", place.clone(), &results), None);
         assert_eq!(model.paused(typed, "", place, &results), Some(Some(FOLDER)));
         assert_eq!(model.paused(typed, "", None, &results), Some(None));
     }
