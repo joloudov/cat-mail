@@ -461,7 +461,6 @@
   "settings.accounts.remove_address_desc": "使用此地址的草稿將改用 %{default} 寄出，其密碼也會從鑰匙圈移除。",
   "settings.accounts.rename_title": "設定 %{email} 的名稱",
   "settings.accounts.new_address_title": "為 %{email} 新增地址",
-  "settings.reading.mark_read_on_open": "開啟郵件時標記為已讀",
   "settings.reading.preview_lines": "郵件預覽行數",
   "settings.reading.preview_lines.1": "1 行",
   "settings.reading.preview_lines.2": "2 行",

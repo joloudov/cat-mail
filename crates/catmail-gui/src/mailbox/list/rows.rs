@@ -380,12 +380,12 @@ fn message_row(rows: Rows, item: Memo<Option<Line>>) -> impl IntoElement {
 }
 
 /// The accent-blue stripe marking an unread message row: half the row height, aligned to
-/// the top and left edges.
+/// the left edge and the top of the sender name text (the content row's 8 pt top padding).
 fn unread_mark() -> impl IntoElement {
     view()
         .absolute()
         .left(px(0.0))
-        .top(px(0.0))
+        .top(px(8.0))
         .h(DefiniteLength::Fraction(Percentage(0.5)))
         .w(px(3.0))
         .rounded(px(1.5))

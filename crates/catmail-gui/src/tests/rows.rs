@@ -76,7 +76,7 @@ fn message_rows_show_a_sender_favicon_and_fall_back_to_initials() {
 }
 
 #[test]
-fn unread_rows_have_a_top_half_accent_stripe_on_the_left() {
+fn unread_rows_have_a_top_half_accent_stripe_aligned_with_the_name() {
     let mail = TestMail::start();
     let (mut desktop, _main) = mail.open();
     let app = &mut desktop.app;
@@ -90,7 +90,8 @@ fn unread_rows_have_a_top_half_accent_stripe_on_the_left() {
         "stripe is {:.0}% of the row: {mark:?} in {row:?}",
         ratio * 100.0
     );
-    assert_eq!(mark.origin.y.0, row.origin.y.0);
+    let name = bounds(app, "id:list >> text:Bob >> nth=0");
+    assert_eq!(mark.origin.y.0, name.origin.y.0);
     assert_eq!(mark.origin.x.0, row.origin.x.0);
     assert!(mark.size.width.0 >= 2.0 && mark.size.width.0 <= 4.0);
 }

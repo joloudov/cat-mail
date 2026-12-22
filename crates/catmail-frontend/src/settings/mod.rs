@@ -89,8 +89,6 @@ pub struct Settings {
     pub dark_theme: String,
     /// One of [`TEXT_SIZES`], unless the file was edited by hand.
     pub text_size: f32,
-    /// Marks a message read (and syncs via `pending_ops`) when opened.
-    pub mark_read_on_open: bool,
     /// Number of message snippet lines shown in list rows (1–3).
     pub preview_lines: u8,
     /// Groups messages into conversations in the list instead of showing single messages.
@@ -136,7 +134,6 @@ impl Default for Settings {
             light_theme: DEFAULT_LIGHT.into(),
             dark_theme: DEFAULT_DARK.into(),
             text_size: DEFAULT_TEXT_SIZE,
-            mark_read_on_open: true,
             preview_lines: DEFAULT_PREVIEW_LINES,
             group_conversations: false,
             keep_running: true,
@@ -421,7 +418,6 @@ mod tests {
             appearance: Appearance::Dark,
             dark_theme: "Nord".into(),
             text_size: 18.,
-            mark_read_on_open: false,
             preview_lines: 3,
             group_conversations: true,
             mcp: McpSettings {
@@ -472,7 +468,6 @@ mod tests {
         std::fs::write(file.path(), r#"{"appearance":"light"}"#).unwrap();
         let loaded = file.load();
         assert_eq!(loaded.appearance, Appearance::Light);
-        assert!(loaded.mark_read_on_open);
         assert_eq!(loaded.preview_lines, DEFAULT_PREVIEW_LINES);
         assert!(!loaded.group_conversations);
         assert!(loaded.keep_running);

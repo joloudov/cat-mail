@@ -1,4 +1,4 @@
-//! Settings › Reading section: read-on-open preference, list preview lines, and remote image cache.
+//! Settings › Reading section: list preview lines, message view, and remote image cache.
 
 use catmail_frontend::settings::{PREVIEW_LINES, image_cache_help};
 use nsh_base::theme;
@@ -12,7 +12,7 @@ use crate::toast::report;
 
 use crate::buttons::labelled_button;
 
-use super::{help, prefs, section_title, toggle};
+use super::{help, prefs, section_title};
 use crate::shell::Window;
 
 pub fn reading(w: Window) -> impl IntoElement {
@@ -45,11 +45,6 @@ pub fn reading(w: Window) -> impl IntoElement {
     view()
         .gap(px(16.0))
         .child(section_title(i18n::key("settings.nav.reading")))
-        .child(toggle(
-            i18n::key("settings.reading.mark_read_on_open"),
-            move || prefs(w, |s| s.mark_read_on_open),
-            |on| shell::update_settings(|s| s.mark_read_on_open = on),
-        ))
         .child(
             view()
                 .flex_row()
