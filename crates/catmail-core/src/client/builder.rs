@@ -18,6 +18,8 @@ use crate::client::backup::{self, StagedRestore};
 use crate::engine::Engine;
 use crate::engine::oauth::OAuthSetup;
 use crate::engine::runtime::Runtime;
+#[cfg(target_os = "macos")]
+use crate::engine::secrets::LocalKeychainSecrets;
 use crate::engine::secrets::{KeyringSecrets, SecretStore};
 use crate::engine::settings::{EngineSettings, EngineTuning, SyncSchedule};
 use crate::engine::storage::Storage;
@@ -219,7 +221,10 @@ impl MailClientBuilder {
         job: &backup::Job,
     ) -> Result<StagedRestore> {
         let _lock = self.take_lock()?;
-        let secrets = self.secrets.take().unwrap_or_else(default_secrets);
+        let secrets = self
+            .secrets
+            .take()
+            .unwrap_or_else(|| default_secrets(&self.config));
         let staged = self.stage(file, key, job, &*secrets)?;
         backup::swap_in(&self.config, &*secrets)?;
         Ok(staged)
@@ -238,7 +243,10 @@ impl MailClientBuilder {
         job: &backup::Job,
     ) -> Result<StagedRestore> {
         let _lock = self.take_lock()?;
-        let secrets = self.secrets.take().unwrap_or_else(default_secrets);
+        let secrets = self
+            .secrets
+            .take()
+            .unwrap_or_else(|| default_secrets(&self.config));
         self.stage(file, key, job, &*secrets)
     }
 
@@ -272,7 +280,10 @@ impl MailClientBuilder {
     /// Opens the storage and builds the engine (blocking).
     fn open_engine(mut self) -> Result<Opened> {
         let data_dir_lock = self.take_lock()?;
-        let secrets = self.secrets.take().unwrap_or_else(default_secrets);
+        let secrets = self
+            .secrets
+            .take()
+            .unwrap_or_else(|| default_secrets(&self.config));
         // Swap in any staged backup before opening the database.
         let restored = backup::swap_in(&self.config, &*secrets)?;
         clear_dir(&self.config.backup_work_dir());
@@ -394,7 +405,17 @@ impl MailClient {
 /// not accumulate copies after the external program reads them.
 pub(super) const KEEP_HANDED_OFF: Duration = Duration::from_secs(10 * 60);
 
-fn default_secrets() -> Arc<dyn SecretStore> {
+fn default_secrets(config: &Config) -> Arc<dyn SecretStore> {
+    let _ = config;
+    #[cfg(target_os = "macos")]
+    if option_env!("CATMAIL_LOCAL_KEYCHAIN").is_some_and(|v| !v.is_empty()) {
+        match LocalKeychainSecrets::open_default("catmail") {
+            Ok(secrets) => return Arc::new(secrets),
+            Err(e) => {
+                tracing::warn!(error = %e, "couldn't open the local keychain; using the login keychain");
+            }
+        }
+    }
     Arc::new(KeyringSecrets::default())
 }
 
