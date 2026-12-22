@@ -1,17 +1,17 @@
 //! System tray icon managed from the app root (`set_tray`) so it persists without open
 //! windows.
 //!
-//! Displays the unread inbox count (as a title beside the icon and Dock badge on macOS, or
-//! badged onto the icon elsewhere) using `catmail_frontend::system::tray`. Clicking opens
-//! the main window (or the menu on macOS) with actions to compose, sync, or quit. See
-//! `docs/architecture/background.md`.
+//! Displays the unread inbox count on the tray icon (a title beside it on macOS, badged into
+//! the SVG elsewhere) and as the app icon's badge on the Dock, taskbar, and launcher using
+//! `catmail_frontend::system::tray`. Clicking opens the main window (or the menu on macOS)
+//! with actions to compose, sync, or quit. See `docs/architecture/background.md`.
 
 use std::cell::RefCell;
 
 use catmail_core::RecvError;
 use catmail_frontend::coalesce::Coalesce;
 use catmail_frontend::mailbox::refresh::Refresh;
-use catmail_frontend::system::tray::{Command, MENU, PANEL, Panel};
+use catmail_frontend::system::tray::{Command, MENU, PANEL};
 use nsh_core::desktop::TrayTitleRun;
 use nsh_core::element::ImageSrc;
 use nsh_core::element::desktop::{MenuItem, set_tray, tray};
@@ -75,7 +75,7 @@ fn count(unread: Signal<Option<u32>>) {
     });
 }
 
-/// Updates the tray icon, tooltip, menu, and macOS Dock badge for `unread` messages.
+/// Updates the tray icon, tooltip, menu, and app icon badge for `unread` messages.
 fn show(unread: u32) {
     let look = PANEL.look(shell::APP_NAME, unread);
     let menu = MENU.iter().map(|entry| match *entry {
@@ -95,8 +95,6 @@ fn show(unread: u32) {
         icon = icon.on_click(|_| shell::chose(Command::Open));
     }
     set_tray(icon);
-    // Mirror the badge onto the macOS Dock icon; other platforms show it on the tray icon.
-    if PANEL == Panel::MenuBar {
-        set_badge(unread);
-    }
+    // Also badge the app icon itself (Dock on macOS, taskbar on Windows, launcher on Linux).
+    set_badge(unread);
 }
