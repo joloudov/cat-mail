@@ -137,7 +137,7 @@ Win32 和 WebView2。它起初是
 
 ## P9 常驻与系统集成（docs/architecture/background.md）
 
-- [x] 托盘（Open catmail、New message、Sync now、Quit）：迁至 `run_app` 后三平台统一改用 nsh `set_tray`（替代早期的 `ksni` 与平台自建托盘），单色模板图显示未读角标，随系统亮暗重绘，Flatpak 下使用唯一总线名注册
+- [x] 托盘（Open catmail、New message、Sync now、Quit）：迁至 `run_app` 后三平台统一改用 nsh `set_tray`（替代早期的 `ksni` 与平台自建托盘），单色模板图显示未读角标，随系统亮暗重绘，Flatpak 下使用唯一总线名注册；新邮件到达时同步刷新 Dock / 任务栏 / 启动器应用图标角标（`set_badge`）
 - [x] 关窗后常驻，重开时恢复上次位置（`shell::left_at`）；Quit 先保存并关闭写信窗口，再停引擎，二次信号直接退出。⚠️ GTK 常驻时仍保持与显示服务器的连接
 - [x] Linux 新邮件通知：⚠️ 因常驻时无视图，改用 GLib `GNotification`，点击走 `open-mail` action 打开对应 Inbox 并选中邮件（`shell/gtk.rs` 主动占用 app id 以支持 Flatpak/GNOME 唤起，详见 [background.md](../../docs/architecture/background.md#系统通知)）
 - [x] 系统唤醒后立即同步：⚠️ 因常驻时无视图无法使用 `wake_count()`，改为在平台层监听唤醒信号（Linux logind `PrepareForSleep`、macOS `NSWorkspaceDidWakeNotification`）调用 `MailClient::resume()`；监听不可用时由引擎兜底（最多晚 30 秒，详见 [background.md](../../docs/architecture/background.md#系统睡眠与唤醒)）。⚠️ 真机睡眠待验证
