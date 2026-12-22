@@ -89,7 +89,7 @@ pub struct Item {
     pub folder: Option<FolderId>,
     /// Unread, draft, or outbox count (0 hides the badge).
     pub count: usize,
-    /// True for Inbox folders, whose count stays visible even when not selected or hovered.
+    /// True for message folders, whose unread count stays visible even when not selected or hovered.
     pub always_count: bool,
     /// True when the outbox contains entries requiring user attention.
     pub attention: bool,
@@ -450,7 +450,6 @@ fn unified_item(
     group: Option<GroupId>,
     folder: UnifiedFolder,
 ) -> Item {
-    let always_count = folder == UnifiedFolder::Role(FolderRole::Inbox);
     let place = match group {
         Some(group) => Place::GroupUnified { group, folder },
         None => Place::Unified(folder),
@@ -463,7 +462,7 @@ fn unified_item(
     let label = place.label(accounts, sidebar).unwrap_or_default();
     let icon = place.icon(accounts, sidebar);
     Item {
-        always_count,
+        always_count: true,
         ..Item::place(place, label, icon, count)
     }
 }
@@ -535,7 +534,7 @@ fn folder_item(
     };
     item.account = Some(account);
     item.folder = node.folder.as_ref().map(|f| f.id);
-    item.always_count = node.role() == Some(FolderRole::Inbox);
+    item.always_count = true;
     if !node.children.is_empty() {
         item.open = Some(!folds.folders.contains(&item.key));
         item.children = (node.children.iter())
@@ -840,6 +839,14 @@ mod tests {
         );
         assert!(groups[1].items[0].always_count);
         assert!(!groups[1].items[1].always_count);
+        assert!(
+            groups[1]
+                .items
+                .iter()
+                .find(|i| i.label.sketch() == "Projects")
+                .unwrap()
+                .always_count
+        );
         entry.outbox.clear();
         let mut folds = Folds::default();
         folds.toggle_folder("folder-13");
@@ -1385,14 +1392,15 @@ mod tests {
                 5,
             ))
         );
-        // A folder with unread mail in Trash still counts when shown for its folder.
-        assert_eq!(
-            root.children
-                .iter()
-                .find(|i| i.label.sketch() == "[folder.role.trash]")
-                .map(|i| i.count),
-            Some(9)
-        );
+        // A folder with unread mail in Trash still counts when shown for its folder, and its
+        // unread badge stays visible even when the folder is not selected or hovered.
+        let trash = root
+            .children
+            .iter()
+            .find(|i| i.label.sketch() == "[folder.role.trash]")
+            .unwrap();
+        assert_eq!(trash.count, 9);
+        assert!(trash.always_count);
         // Collapsing a group hides its folders but keeps them on the model.
         sidebar.set_group_open(work, false);
         let collapsed = sidebar_groups(&accounts, &folds, &sidebar);

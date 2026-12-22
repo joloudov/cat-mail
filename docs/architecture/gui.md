@@ -256,8 +256,7 @@ Read"（对账户里的普通文件夹也一样）：取该地点匹配的所有
   邮件（`pinned_messages` 表、`MessageSummary::pinned`，与账户/邮件级联，不随设置备份保留）；读信区工具栏的 Pin/Unpin 调用
   `MailClient::set_pinned`，列表行右侧显示书签图标，置顶/取消后由 `MessagesChanged` 刷新列表和 Pin 文件夹。
 - **Outbox 只在有待发邮件时出现**，有被拒绝或未确认的条目时带警告图标。
-- **未读数**：各处的 Inbox 文件夹行（All Inboxes 下、每个自定义分组下和账户下的 Inbox，`Item::always_count`）始终显示
-  未读数，其余文件夹只在选中或悬停时显示在行尾；未读为 0 一律不显示。分组标题和账户标题不显示计数。文件夹自身的
+- **未读数**：所有邮件文件夹行（各处 Inbox、Sent、Archive、Junk、Trash 等角色文件夹，统一/分组文件夹以及账户自定义文件夹和标签，`Item::always_count`）只要未读数大于 0，就始终在行尾显示；未读为 0 一律不显示。Drafts 和 Outbox 的条目数仍只在选中或悬停时显示。分组标题和账户标题不显示计数。文件夹自身的
   计数取服务器上该文件夹的未读数（Sent、Junk、Trash 的未读也照实显示），而列表副标题等汇总仍按 `folders::unread`
   排除 Sent、Junk、Trash。Drafts 和发件箱在选中/悬停时显示各自的条目数。打开邮件标为已读、批量标已读或同步后
   `MessagesChanged` 触发侧栏重读，计数随之增减；同时托盘按未收件箱总数重新设置应用图标角标和托盘数字，计数为 0

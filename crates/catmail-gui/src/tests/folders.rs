@@ -225,6 +225,29 @@ fn the_sidebar_has_no_empty_note() {
 }
 
 #[test]
+fn unread_counts_stay_visible_for_all_folder_rows() {
+    let mail = TestMail::start();
+    let account = mail.account.expect("an account");
+    mail.imap
+        .state()
+        .mailbox_mut("Trash")
+        .append_simple("Unread in Trash");
+    pollster::block_on(mail.client.sync_account(account)).unwrap();
+    let (mut desktop, _main) = mail.open();
+    let app = &mut desktop.app;
+    app.wait_for("3 unread").unwrap();
+    // Inbox shows 3 unread and Trash shows 1 without selecting or hovering either count.
+    wait_until("Inbox and Trash counters stay visible", || {
+        app.screen()
+            .count("id:sidebar-scroll >> id:item-count")
+            .unwrap()
+            == 2
+    });
+    app.wait_for_within("id:sidebar-scroll >> text:1", WAIT)
+        .unwrap();
+}
+
+#[test]
 fn toolbar_empty_trash_activates_only_in_non_empty_trash() {
     let mail = TestMail::start();
     let account = mail.account.expect("an account");
