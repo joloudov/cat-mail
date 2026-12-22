@@ -90,7 +90,7 @@ fn unread_rows_have_a_top_half_accent_stripe_aligned_with_the_name() {
         "stripe is {:.0}% of the row: {mark:?} in {row:?}",
         ratio * 100.0
     );
-    let name = bounds(app, "id:list >> text:Bob >> nth=0");
+    let name = bounds(app, "id:list >> text:To alice@example.com >> nth=0");
     assert_eq!(mark.origin.y.0, name.origin.y.0);
     assert_eq!(mark.origin.x.0, row.origin.x.0);
     assert!(mark.size.width.0 >= 2.0 && mark.size.width.0 <= 4.0);

@@ -2,7 +2,6 @@
 
 use catmail_core::{Flags, MessageId, MessageSummary};
 use catmail_frontend::format;
-use catmail_frontend::mailbox::Source;
 use catmail_frontend::mailbox::list::{
     self, Line, Listing, ROW_LABELS, Row, RowId, Severity, ThreadInfo,
 };
@@ -52,12 +51,6 @@ impl Rows {
     /// Returns the [`Line`] (day heading or row) at `index`.
     fn line(self, index: usize) -> Option<Line> {
         self.listing.with(|l| l.line(index))
-    }
-
-    /// Whether the list is showing the combined Drafts source (recipient-first rows).
-    fn is_drafts(self) -> bool {
-        self.listing
-            .with(|l| matches!(l.source(), Some(Source::Drafts(_))))
     }
 
     /// Returns conversation metadata for `id`, or `None` when grouping is off or the
@@ -246,21 +239,12 @@ fn message_row(rows: Rows, item: Memo<Option<Line>>) -> impl IntoElement {
             FontWeight::NORMAL
         }
     };
-    let drafts = computed(move || rows.is_drafts());
     let who = move || {
-        let line = if drafts.get() {
-            message.with(|m| {
-                m.as_ref()
-                    .map(|m| i18n::text(&list::server_draft_recipients(m)))
-                    .unwrap_or_default()
-            })
-        } else {
-            message.with(|m| {
-                m.as_ref()
-                    .map(|m| format::sender(&m.from).to_owned())
-                    .unwrap_or_default()
-            })
-        };
+        let line = message.with(|m| {
+            m.as_ref()
+                .map(|m| i18n::text(&list::message_recipients(m)))
+                .unwrap_or_default()
+        });
         text(line).text_sm()
     };
     let thread = computed(move || {
@@ -356,7 +340,7 @@ fn message_row(rows: Rows, item: Memo<Option<Line>>) -> impl IntoElement {
                                 .items_start()
                                 .gap(px(6.0))
                                 .child(
-                                    // Differentiate subject from sender via muted color while keeping bold weight for unread status.
+                                    // Differentiate subject from the recipient line via muted color while keeping bold weight for unread status.
                                     subject()
                                         .number_of_lines(1)
                                         .flex_1()
@@ -380,7 +364,7 @@ fn message_row(rows: Rows, item: Memo<Option<Line>>) -> impl IntoElement {
 }
 
 /// The accent-blue stripe marking an unread message row: half the row height, aligned to
-/// the left edge and the top of the sender name text (the content row's 8 pt top padding).
+/// the left edge and the top of the first line's text (the content row's 8 pt top padding).
 fn unread_mark() -> impl IntoElement {
     view()
         .absolute()

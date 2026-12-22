@@ -200,8 +200,8 @@ pub fn draft_recipients(draft: &DraftSummary) -> Text {
     to_line(format::names(draft.recipients()))
 }
 
-/// Formats a server-side draft message's recipients for its Drafts-list row.
-pub fn server_draft_recipients(message: &MessageSummary) -> Text {
+/// Formats a message row's recipients (the name shown at the start of every list row).
+pub fn message_recipients(message: &MessageSummary) -> Text {
     to_line(format::names(message.to.iter().chain(&message.cc)))
 }
 
@@ -234,7 +234,10 @@ pub fn message_label(
         Text::key("list.a11y.labels").arg("labels", names)
     };
     Text::key("list.a11y.message")
-        .arg("sender", format::sender(&message.from))
+        .arg(
+            "sender",
+            format::names(message.to.iter().chain(&message.cc)),
+        )
         .arg("subject", format::subject(message.subject.as_deref()))
         .arg(
             "time",
@@ -359,14 +362,14 @@ mod tests {
     }
 
     #[test]
-    fn a_server_draft_row_says_who_it_goes_to() {
+    fn a_message_row_says_who_it_goes_to() {
         let mut draft = summary(1, None);
         draft.to = vec![Address {
             name: Some("Alice".into()),
             email: "alice@example.com".into(),
         }];
         assert_eq!(
-            server_draft_recipients(&draft),
+            message_recipients(&draft),
             Text::key("list.to_recipients").arg("recipients", Text::list(["Alice"]))
         );
         draft.to.clear();
@@ -375,14 +378,11 @@ mod tests {
             email: "bob@example.com".into(),
         }];
         assert_eq!(
-            server_draft_recipients(&draft),
+            message_recipients(&draft),
             Text::key("list.to_recipients").arg("recipients", Text::list(["Bob"]))
         );
         draft.cc.clear();
-        assert_eq!(
-            server_draft_recipients(&draft),
-            Text::key("list.no_recipients")
-        );
+        assert_eq!(message_recipients(&draft), Text::key("list.no_recipients"));
     }
 
     #[test]
