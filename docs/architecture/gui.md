@@ -183,11 +183,11 @@ src/
   `MessagesChanged`（计数）、`OutboxChanged` 重读侧栏。
 - **草稿数**：写信窗口每次停顿都保存，`DraftsChanged` 只重数该账户的草稿（`count_drafts`）。它和侧栏的读取
   没有先后，所以按账户记下收到的次数（`DraftCounts`），开始得比最近一次事件早的读取不改这个账户的草稿数。
-- **列表**：`MessagesChanged` 且列表显示这个文件夹（All Inboxes 是其中一个收件箱），或显示搜索结果（任何文件夹
-  变了都可能影响结果）；账户增删、`FoldersChanged` 也重读搜索结果和 All Inboxes；侧栏读完后列表显示的文件夹
-  变了也重读（账户第一次同步时邮件的事件可能早于侧栏读到这个 INBOX）；`DraftsChanged` / `OutboxChanged` 且
-  显示该账户的草稿 / 发件箱。重读已显示的行，按行的身份保持选中；选中的邮件不见了（被删除、UIDVALIDITY
-  改变）时清空读信区，用户自己移走的除外（见[读与改](#读与改)）。
+- **列表**：`MessagesChanged` 且列表显示这个文件夹（All Inboxes 是其中一个收件箱，统一文件夹是匹配的文件夹之一），
+  或显示搜索结果（任何文件夹变了都可能影响结果）；账户增删、`FoldersChanged` 也重读搜索结果、All Inboxes 和
+  统一文件夹（所属文件夹可能变了）；侧栏读完后列表显示的文件夹变了也重读（账户第一次同步时邮件的事件可能早于
+  侧栏读到这个 INBOX）；`DraftsChanged` / `OutboxChanged` 且显示该账户的草稿 / 发件箱。重读已显示的行，按行的
+  身份保持选中；选中的邮件不见了（被删除、UIDVALIDITY 改变）时清空读信区，用户自己移走的除外（见[读与改](#读与改)）。
 - `AccountStatusChanged` 直接更新连接说明；`ChangesRefused` 报告被拒绝的改动；`PendingOpsChanged` 什么也不触发。
   `Lagged` 时整体刷新（侧栏、列表，并查一次被拒绝的改动）。
 - **节流**（`Throttle`）：一次读取之后 200 ms 内的事件攒着，间隔结束时合在一起读一次。单个改动（标记已读）
@@ -207,6 +207,17 @@ src/
 同样按 `special_folder` 挑；Gmail 上是 INBOX 标签）合成一个列表，`MailClient::list_inboxes` 按与单个文件夹相同
 的顺序和游标分页。计数是各收件箱未读之和。打开窗口时默认选中它，原来的位置不在了时也回到这里；选中时同步
 每个收件箱。在这里移动 Gmail 的邮件，看作是在它账户的 INBOX 里看的，移到别的标签会去掉 INBOX。
+
+**All Inboxes 默认展开**，下面列出各账户合并后的**统一文件夹**（`Place::Unified`）；账户分组仍默认折叠。统一
+文件夹的身份由 `catmail-types` 的 `UnifiedFolder` 决定：有角色的文件夹按角色合并（`Role`），其余文件夹和
+Gmail 标签按去掉服务器分隔符差别后的层级路径合并（`Path`，段之间用 `UNIFIED_PATH_SEP`），所以用 `/` 和用 `.`
+分层的同名文件夹会合在一起。Inbox 就是 All Inboxes 本身，Drafts 仍是各账户的本机草稿，都不再单列；其余角色
+（Sent、Archive、All Mail、Important、Flagged、Junk、Trash）排在前面，再是路径树（服务器省略的父层补占位行）。
+未读数是所有匹配文件夹之和，`Place::folders` 决定匹配哪些文件夹，标题、计数、选中时同步、移动时的 `shown_in`
+和刷新都用它；`MailClient::list_unified` 按同样的匹配从 store 合并分页。统一文件夹不归某个账户，所以没有右键
+菜单，也不能作为拖动目标。它的存在由当前账户文件夹动态决定：新建或删除后侧栏重算，选中的统一文件夹不存在了
+就回到默认起始处。All Inboxes 行和统一文件夹行像普通子文件夹一样可收起，键分别是 `inboxes` 和 `unified-<身份>`，
+默认都展开。
 
 每个账户先列有角色的文件夹，顺序固定（Inbox、Drafts、Outbox、Sent、Archive、All Mail、Important、Flagged、Junk、Trash），
 名字用角色名（`FolderRole::label`）而不是服务器上的名字；不论嵌套在哪（Dovecot 的 `INBOX.Sent`）都提到这一层，

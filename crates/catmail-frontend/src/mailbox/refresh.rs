@@ -39,13 +39,15 @@ impl Refresh {
         };
         // Search results span every folder across all accounts.
         let search = matches!(shown, Some(Source::Search(_)));
+        // A unified view spans every account and adapts as accounts and folders change.
+        let gathered = matches!(shown, Some(Source::Inboxes | Source::Unified(_)));
         match *event {
             // Search results may include a removed account or folder; All Inboxes may gain
             // or lose an INBOX.
             Event::AccountAdded { .. }
             | Event::AccountRemoved { .. }
             | Event::FoldersChanged { .. } => {
-                sidebar(search || shown == Some(&Source::Inboxes))
+                sidebar(search || gathered)
             }
             // Reloaded with accounts for Settings.
             Event::AccountChanged { .. } => sidebar(false),
@@ -123,7 +125,7 @@ impl Throttle {
 
 #[cfg(test)]
 mod tests {
-    use catmail_core::{AccountId, FolderId};
+    use catmail_core::{AccountId, FolderId, UnifiedFolder};
 
     use super::*;
 
@@ -162,6 +164,7 @@ mod tests {
         let (folder, elsewhere, inbox) = (FolderId(1), FolderId(2), FolderId(3));
         let messages = Event::MessagesChanged { account, folder };
         let search = Source::Search("lunch".into());
+        let unified = Source::Unified(UnifiedFolder::Path("Projects".into()));
         #[rustfmt::skip]
         let cases = [
             (None, None, Refresh::ALL),
@@ -184,6 +187,13 @@ mod tests {
             (Some(Event::AccountAdded { account: other }), Some(Source::Inboxes), BOTH),
             (Some(Event::FoldersChanged { account }), Some(Source::Inboxes), BOTH),
             (Some(Event::DraftsChanged { account }), Some(Source::Inboxes), NOTHING),
+            // Unified folders span matching folders in every account and adapt like All Inboxes.
+            (Some(Event::MessagesChanged { account: other, folder }), Some(unified.clone()), BOTH),
+            (Some(Event::MessagesChanged { account: other, folder: elsewhere }), Some(unified.clone()), SIDEBAR),
+            (Some(Event::AccountAdded { account: other }), Some(unified.clone()), BOTH),
+            (Some(Event::AccountRemoved { account }), Some(unified.clone()), BOTH),
+            (Some(Event::FoldersChanged { account }), Some(unified.clone()), BOTH),
+            (Some(Event::DraftsChanged { account }), Some(unified.clone()), NOTHING),
             // Draft count is fetched independently of the full sidebar reload.
             (Some(Event::DraftsChanged { account }), Some(Source::Drafts(account)), LIST),
             (Some(Event::DraftsChanged { account }), Some(Source::Drafts(other)), NOTHING),
@@ -201,7 +211,7 @@ mod tests {
         for (event, shown, expected) in cases {
             let folders = match shown {
                 Some(Source::Folder(id)) => vec![id],
-                Some(Source::Inboxes) => vec![folder, inbox],
+                Some(Source::Inboxes | Source::Unified(_)) => vec![folder, inbox],
                 _ => Vec::new(),
             };
             assert_eq!(

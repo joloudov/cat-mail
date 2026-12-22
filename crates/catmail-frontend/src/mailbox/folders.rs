@@ -2,7 +2,7 @@
 
 use catmail_core::{
     DeleteOutcome, Folder, FolderId, FolderRole, MessageSummary, MovePlan, Rule, RuleActions,
-    RuleProblem, RuleSpec, can_change_folder, can_create_in, is_gmail, rule_folders,
+    RuleProblem, RuleSpec, UnifiedFolder, can_change_folder, can_create_in, is_gmail, rule_folders,
     special_folder,
 };
 
@@ -21,7 +21,7 @@ pub enum FolderIcon {
 /// Returns the display order for role folders at the top of an account section.
 /// Drafts returns `None` because the sidebar displays local drafts instead of the
 /// server's Drafts folder.
-fn role_order(role: FolderRole) -> Option<u8> {
+pub(crate) fn role_order(role: FolderRole) -> Option<u8> {
     Some(match role {
         FolderRole::Inbox => 0,
         FolderRole::Sent => 1,
@@ -238,6 +238,17 @@ impl AccountFolders {
     pub fn find(&self, id: FolderId) -> Option<&FolderNode> {
         self.nodes()
             .find(|node| node.selectable().is_some_and(|f| f.id == id))
+    }
+
+    /// Returns the account's folders shown for `unified` in the unified list.
+    pub fn unified_folders(&self, unified: &UnifiedFolder) -> Vec<&Folder> {
+        self.folders.iter().filter(|f| unified.matches(f)).collect()
+    }
+
+    /// Returns the folder this account is viewed from while showing `unified`, used for
+    /// label removal when moving a message (see `Source::shown_in`).
+    pub fn unified_one(&self, unified: &UnifiedFolder) -> Option<&Folder> {
+        self.unified_folders(unified).into_iter().next()
     }
 }
 

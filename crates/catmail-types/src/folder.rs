@@ -118,7 +118,73 @@ pub struct Folder {
     pub last_synced_at: Option<i64>,
 }
 
+/// Separates path segments in [`UnifiedFolder::Path`]; folder names cannot contain it.
+pub const UNIFIED_PATH_SEP: char = '\u{1f}';
+
+/// Identity of a folder across accounts, used by the unified list under All Inboxes.
+///
+/// Role folders merge by role regardless of their server names; all other folders merge
+/// by their hierarchy path with per-server delimiters normalized away.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum UnifiedFolder {
+    Role(FolderRole),
+    Path(String),
+}
+
+impl UnifiedFolder {
+    /// Returns the unified identity of `folder`.
+    pub fn of(folder: &Folder) -> Self {
+        match folder.role {
+            Some(role) => Self::Role(role),
+            None => Self::Path(folder.path_key()),
+        }
+    }
+
+    /// Returns whether `folder` belongs to this unified folder in message listing.
+    pub fn matches(&self, folder: &Folder) -> bool {
+        if !folder.listed || !folder.selectable {
+            return false;
+        }
+        match self {
+            Self::Role(role) => folder.role == Some(*role),
+            Self::Path(path) => folder.role.is_none() && folder.path_key() == *path,
+        }
+    }
+
+    /// Returns the display label of a non-role folder: the last path segment.
+    pub fn leaf(&self) -> Option<&str> {
+        match self {
+            Self::Role(_) => None,
+            Self::Path(path) => path.rsplit(UNIFIED_PATH_SEP).next(),
+        }
+    }
+
+    /// Returns a stable key for sidebar fold state.
+    pub fn key(&self) -> String {
+        match self {
+            Self::Role(role) => format!("role-{}", role.as_str()),
+            Self::Path(path) => format!("path-{path}"),
+        }
+    }
+}
+
 impl Folder {
+    /// Returns the hierarchy path with the server's delimiter normalized, for comparing
+    /// folders across accounts with different delimiters.
+    pub fn path_key(&self) -> String {
+        let Some(delimiter) = self.delimiter else {
+            return self.name.clone();
+        };
+        let mut key = String::with_capacity(self.name.len());
+        for (ix, segment) in self.name.split(delimiter).enumerate() {
+            if ix > 0 {
+                key.push(UNIFIED_PATH_SEP);
+            }
+            key.push_str(segment);
+        }
+        key
+    }
+
     /// Returns `true` if this folder is an assignable Gmail label (excludes Starred,
     /// which maps to `\Flagged`).
     pub fn is_label(&self) -> bool {
@@ -666,5 +732,50 @@ mod tests {
         assert!(plan(1, 1).unwrap().is_empty());
         assert_eq!(plan(1, 3), Err(Unmovable::HoldsNoMessages));
         assert!(!MovePlan::can_archive(&folders));
+    }
+
+    #[test]
+    fn unified_folders_match_by_role_or_normalized_path() {
+        let inbox = named(1, "INBOX", Some(FolderRole::Inbox));
+        let sent = named(2, "Sent", Some(FolderRole::Sent));
+        let slash = named(3, "Projects/2026", None);
+        let dot = Folder {
+            delimiter: Some('.'),
+            ..named(4, "Projects.2026", None)
+        };
+        let flat = Folder {
+            delimiter: None,
+            ..named(5, "Projects/2026", None)
+        };
+        let hidden = Folder {
+            listed: false,
+            ..named(6, "Projects/2026", None)
+        };
+        let nested = UnifiedFolder::of(&slash);
+        assert_eq!(
+            nested,
+            UnifiedFolder::Path(format!("Projects{UNIFIED_PATH_SEP}2026"))
+        );
+        assert_eq!(nested, UnifiedFolder::of(&dot));
+        assert!(nested.matches(&slash) && nested.matches(&dot));
+        assert!(!nested.matches(&hidden));
+        assert!(!nested.matches(&sent));
+        assert!(!nested.matches(&inbox));
+        assert_eq!(nested.leaf(), Some("2026"));
+        assert_eq!(nested.key(), "path-Projects\u{1f}2026");
+        assert_eq!(
+            UnifiedFolder::of(&flat),
+            UnifiedFolder::Path("Projects/2026".into())
+        );
+        assert_eq!(
+            UnifiedFolder::of(&sent),
+            UnifiedFolder::Role(FolderRole::Sent)
+        );
+        let sent_unified = UnifiedFolder::Role(FolderRole::Sent);
+        assert!(sent_unified.matches(&sent));
+        assert!(!sent_unified.matches(&slash));
+        let inbox_unified = UnifiedFolder::Role(FolderRole::Inbox);
+        assert_eq!(inbox_unified.leaf(), None);
+        assert_eq!(inbox_unified.key(), "role-inbox");
     }
 }

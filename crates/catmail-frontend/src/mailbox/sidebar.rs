@@ -3,7 +3,10 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use catmail_core::{AccountId, AccountOverview, AccountStatus, FolderId, FolderRole, MessageId};
+use catmail_core::{
+    AccountId, AccountOverview, AccountStatus, FolderId, FolderRole, MessageId, UNIFIED_PATH_SEP,
+    UnifiedFolder,
+};
 
 use super::{AccountEntry, Destination, Place};
 use crate::coalesce::Coalesce;
@@ -110,8 +113,9 @@ impl Item {
     }
 
     fn place(place: Place, label: impl Into<Text>, icon: FolderIcon, count: usize) -> Self {
-        let key = match place {
+        let key = match &place {
             Place::Inboxes => "inboxes".to_owned(),
+            Place::Unified(unified) => format!("unified-{}", unified.key()),
             Place::Folder(id) => format!("folder-{id}"),
             Place::Drafts(account) => format!("drafts-{account}"),
             Place::Outbox(account) => format!("outbox-{account}"),
@@ -126,7 +130,8 @@ impl Item {
     /// Builds an item for a non-folder [`Place`] using its label and icon.
     fn of(place: Place, accounts: &[AccountEntry], count: usize) -> Self {
         let label = place.label(accounts).unwrap_or_default();
-        Self::place(place, label, place.icon(accounts), count)
+        let icon = place.icon(accounts);
+        Self::place(place, label, icon, count)
     }
 }
 
@@ -135,10 +140,16 @@ pub fn sidebar_groups(accounts: &[AccountEntry], folds: &Folds) -> Vec<Group> {
     let mut groups = Vec::new();
     if Place::Inboxes.is_in(accounts) {
         let unread = folders::unread(Place::Inboxes.folders(accounts)) as usize;
+        let mut inbox = Item::of(Place::Inboxes, accounts, unread);
+        let unified = unified_items(accounts, folds);
+        if !unified.is_empty() {
+            inbox.open = Some(!folds.folders.contains(&inbox.key));
+            inbox.children = unified.into();
+        }
         groups.push(Group {
             key: "inboxes".to_owned(),
             heading: None,
-            items: Rc::new([Item::of(Place::Inboxes, accounts, unread)]),
+            items: Rc::new([inbox]),
             labels: Rc::default(),
         });
     }
@@ -163,6 +174,134 @@ pub fn sidebar_groups(accounts: &[AccountEntry], folds: &Folds) -> Vec<Group> {
         });
     }
     groups
+}
+
+/// One level in the unified folder hierarchy under All Inboxes.
+struct UnifiedLevel {
+    label: String,
+    /// Normalized path key up to this level, used to build placeholder keys.
+    path: String,
+    unified: Option<UnifiedFolder>,
+    children: Vec<UnifiedLevel>,
+}
+
+/// Builds the unified folder items listed under All Inboxes: role folders first in role
+/// order, then custom folders and labels nested by their normalized paths.
+fn unified_items(accounts: &[AccountEntry], folds: &Folds) -> Vec<Item> {
+    let mut roles = Vec::new();
+    let mut paths = Vec::new();
+    let mut seen_roles = HashSet::new();
+    let mut seen_paths = HashSet::new();
+    for entry in accounts {
+        for node in entry.folders.nodes() {
+            let Some(folder) = node.selectable() else {
+                continue;
+            };
+            match UnifiedFolder::of(folder) {
+                // Inbox is the All Inboxes item itself; Drafts stays per-account local.
+                UnifiedFolder::Role(FolderRole::Inbox | FolderRole::Drafts) => {}
+                UnifiedFolder::Role(role) => {
+                    if seen_roles.insert(role) {
+                        roles.push(role);
+                    }
+                }
+                path @ UnifiedFolder::Path(_) => {
+                    if seen_paths.insert(path.clone()) {
+                        paths.push(path);
+                    }
+                }
+            }
+        }
+    }
+    roles.sort_by_key(|role| folders::role_order(*role));
+    let roles = roles
+        .into_iter()
+        .map(|role| unified_item(accounts, UnifiedFolder::Role(role)));
+    let levels = unified_levels(&paths);
+    roles
+        .chain(unified_level_items(accounts, levels, folds))
+        .collect()
+}
+
+/// Inserts normalized folder paths into a hierarchy of unified levels, preserving order.
+fn unified_levels(paths: &[UnifiedFolder]) -> Vec<UnifiedLevel> {
+    let mut roots = Vec::new();
+    for unified in paths {
+        let UnifiedFolder::Path(key) = unified else {
+            continue;
+        };
+        let segments: Vec<_> = key.split(UNIFIED_PATH_SEP).collect();
+        let (leaf, parents) = segments.split_last().expect("split yields one segment");
+        let mut level = &mut roots;
+        let mut prefix = String::new();
+        for parent in parents {
+            if !prefix.is_empty() {
+                prefix.push(UNIFIED_PATH_SEP);
+            }
+            prefix.push_str(parent);
+            let ix = match level.iter().position(|n: &UnifiedLevel| n.label == *parent) {
+                Some(ix) => ix,
+                None => {
+                    level.push(UnifiedLevel {
+                        label: (*parent).to_owned(),
+                        path: prefix.clone(),
+                        unified: None,
+                        children: Vec::new(),
+                    });
+                    level.len() - 1
+                }
+            };
+            level = &mut level[ix].children;
+        }
+        match level
+            .iter_mut()
+            .find(|n| n.label == *leaf && n.unified.is_none())
+        {
+            Some(node) => node.unified = Some(unified.clone()),
+            None => level.push(UnifiedLevel {
+                label: (*leaf).to_owned(),
+                path: key.clone(),
+                unified: Some(unified.clone()),
+                children: Vec::new(),
+            }),
+        }
+    }
+    roots
+}
+
+/// Builds sidebar items from unified levels, attaching children and tracking expansion.
+fn unified_level_items(
+    accounts: &[AccountEntry],
+    levels: Vec<UnifiedLevel>,
+    folds: &Folds,
+) -> Vec<Item> {
+    levels
+        .into_iter()
+        .map(|level| {
+            let mut item = match level.unified {
+                Some(unified) => unified_item(accounts, unified),
+                None => Item::new(
+                    format!("unified-level-{}", level.path),
+                    level.label,
+                    FolderIcon::Folder,
+                ),
+            };
+            if !level.children.is_empty() {
+                item.open = Some(!folds.folders.contains(&item.key));
+                item.children = unified_level_items(accounts, level.children, folds).into();
+            }
+            item
+        })
+        .collect()
+}
+
+/// Builds an item for a unified folder with its aggregated unread count and display icon.
+fn unified_item(accounts: &[AccountEntry], unified: UnifiedFolder) -> Item {
+    let place = Place::Unified(unified);
+    let count = folders::unread(place.folders(accounts)) as usize;
+    let label = place.label(accounts).unwrap_or_default();
+    let icon = place.icon(accounts);
+    Item::place(place, label, icon, count)
 }
 
 /// Builds an account's place items and Gmail label items.
@@ -255,7 +394,7 @@ impl Default for SidebarModel {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 struct Waiting {
     to: Option<Destination>,
     compose: bool,
@@ -314,7 +453,7 @@ pub struct Loaded {
 }
 
 /// How sidebar selection should update after loading accounts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Selection {
     Keep,
     /// Keep the selected place, but refresh the message list because its underlying
@@ -375,22 +514,25 @@ impl SidebarModel {
         }
         let waiting = self.waiting.take().unwrap_or_default();
         let going = waiting.to.and_then(|to| to.find(&accounts));
-        let still_there = place.is_some_and(|place| place.is_in(&accounts));
+        let still_there = place.as_ref().is_some_and(|place| place.is_in(&accounts));
         let folders = |accounts: &[AccountEntry]| -> Vec<FolderId> {
-            let folders = place.map(|p| p.folders(accounts)).unwrap_or_default();
+            let folders = place
+                .as_ref()
+                .map(|p| p.folders(accounts))
+                .unwrap_or_default();
             folders.iter().map(|f| f.id).collect()
         };
-        let selection = match going {
-            Some((place, _)) => Selection::Go(Some(place)),
-            None if !still_there => Selection::Go(Place::start(&accounts)),
+        let (selection, reveal) = match going {
+            Some((place, message)) => (Selection::Go(Some(place)), message),
+            None if !still_there => (Selection::Go(Place::start(&accounts)), None),
             None if folders(shown.unwrap_or_default()) != folders(&accounts) => {
-                Selection::KeepAndRefresh
+                (Selection::KeepAndRefresh, None)
             }
-            None => Selection::Keep,
+            None => (Selection::Keep, None),
         };
         Some(Loaded {
             selection,
-            reveal: going.and_then(|(_, message)| message),
+            reveal,
             compose: waiting.compose,
             accounts,
         })
@@ -547,7 +689,9 @@ mod tests {
         assert_eq!(
             shape(&sidebar_groups(&accounts, &folds)),
             [
-                "  [folder.all_inboxes] 7",
+                "  [folder.all_inboxes] 7 -",
+                "    Work -",
+                "      Clients",
                 "user1@example.com +",
                 "user2@example.com +"
             ]
@@ -555,9 +699,26 @@ mod tests {
         // Items and labels remain populated on collapsed groups for view binding.
         let folded = sidebar_groups(&accounts, &folds);
         assert_eq!((folded[2].items.len(), folded[2].labels.len()), (2, 1));
+        assert_eq!(folded[0].items[0].open, Some(true));
+        assert_eq!(
+            folded[0].items[0].children[0].place,
+            Some(Place::Unified(UnifiedFolder::Path("Work".into())))
+        );
+        assert_eq!(
+            folded[0].items[0].children[0].children[0].place,
+            Some(Place::Unified(UnifiedFolder::Path(format!(
+                "Work{UNIFIED_PATH_SEP}Clients"
+            ))))
+        );
+        folds.toggle_folder("inboxes");
+        assert_eq!(
+            shape(&sidebar_groups(&accounts, &folds))[0],
+            "  [folder.all_inboxes] 7 +"
+        );
+        folds.toggle_folder("inboxes");
         folds.set_account_open(AccountId(2), true);
         assert_eq!(
-            shape(&sidebar_groups(&accounts, &folds))[3..],
+            shape(&sidebar_groups(&accounts, &folds))[5..],
             [
                 "  [folder.role.inbox] 5",
                 "  [folder.role.drafts]",
@@ -575,12 +736,85 @@ mod tests {
     }
 
     #[test]
+    fn unified_folders_merge_by_role_and_normalized_path() {
+        let first = account(
+            1,
+            vec![
+                unread(folder(11, 1, "INBOX"), 1),
+                folder(12, 1, "Sent"),
+                folder(13, 1, "Projects"),
+                unread(folder(14, 1, "Projects/2026"), 2),
+                folder(15, 1, "Lists/rust"),
+            ],
+        );
+        let mut dotted_projects = folder(23, 2, "Projects");
+        dotted_projects.delimiter = Some('.');
+        let mut dotted_2026 = folder(24, 2, "Projects.2026");
+        dotted_2026.delimiter = Some('.');
+        let second = account(
+            2,
+            vec![
+                unread(folder(21, 2, "INBOX"), 1),
+                folder(22, 2, "Sent"),
+                unread(dotted_projects, 4),
+                dotted_2026,
+                unread(folder(25, 2, "Trash"), 9),
+            ],
+        );
+        let accounts = [first, second];
+        let mut folds = Folds::default();
+        let groups = sidebar_groups(&accounts, &folds);
+        assert_eq!(
+            shape(&groups),
+            [
+                "  [folder.all_inboxes] 2 -",
+                "    [folder.role.sent]",
+                "    [folder.role.trash]",
+                "    Projects 4 -",
+                "      2026 2",
+                "    Lists -",
+                "      rust",
+                "user1@example.com +",
+                "user2@example.com +",
+            ]
+        );
+        let unified = &groups[0].items[0].children;
+        assert_eq!(unified[0].key, "unified-role-sent");
+        assert_eq!(
+            unified[0].place,
+            Some(Place::Unified(UnifiedFolder::Role(FolderRole::Sent)))
+        );
+        assert_eq!(unified[2].key, "unified-path-Projects");
+        assert_eq!(
+            unified[2].children[0].key,
+            "unified-path-Projects\u{1f}2026"
+        );
+        assert_eq!(unified[3].key, "unified-level-Lists");
+        assert_eq!((unified[3].place.clone(), unified[3].folder), (None, None));
+        let sent = Place::Unified(UnifiedFolder::Role(FolderRole::Sent));
+        assert_eq!(
+            sent.folders(&accounts)
+                .iter()
+                .map(|f| f.id)
+                .collect::<Vec<_>>(),
+            [FolderId(12), FolderId(22)]
+        );
+        // Collapsing a unified folder hides its children while keeping them on the model.
+        folds.toggle_folder("unified-path-Projects");
+        folds.toggle_folder("unified-level-Lists");
+        assert_eq!(
+            shape(&sidebar_groups(&accounts, &folds))[3..6],
+            ["    Projects 4 +", "    Lists +", "user1@example.com +"]
+        );
+    }
+
+    #[test]
     fn a_level_the_server_didnt_list_is_keyed_by_its_path() {
         let entry = account(1, vec![folder(11, 1, "INBOX"), folder(12, 1, "Lists/rust")]);
         let groups = sidebar_groups(&[entry], &Folds::default());
         let lists = &groups[0].items[2];
         assert_eq!(lists.key, "level-1/Lists");
-        assert_eq!((lists.place, lists.folder), (None, None));
+        assert_eq!((lists.place.clone(), lists.folder), (None, None));
         assert_eq!(lists.children[0].key, "folder-12");
     }
 
@@ -621,7 +855,7 @@ mod tests {
             account: AccountId(2),
             message: Some(MessageId(7)),
         };
-        assert_eq!(model.go_to(to, &[]), None);
+        assert_eq!(model.go_to(to.clone(), &[]), None);
         assert!(!model.compose());
         let loaded = load(
             &mut model,
@@ -635,7 +869,7 @@ mod tests {
         assert!(loaded.compose);
         // After the initial load, requests resolve immediately.
         assert_eq!(
-            model.go_to(to, &loaded.accounts),
+            model.go_to(to.clone(), &loaded.accounts),
             Some((inbox(2), Some(MessageId(7))))
         );
         assert!(model.compose());
@@ -659,7 +893,7 @@ mod tests {
                 &mut model,
                 vec![standard_overview(1)],
                 Some(&shown),
-                Some(sent)
+                Some(sent.clone())
             ),
             None
         );
@@ -667,7 +901,7 @@ mod tests {
         // Adding another folder preserves the current selection without refreshing the list.
         let mut more = standard_overview(1);
         more.folders.push(folder(15, 1, "Projects"));
-        let loaded = load(&mut model, vec![more], Some(&shown), Some(sent)).unwrap();
+        let loaded = load(&mut model, vec![more], Some(&shown), Some(sent.clone())).unwrap();
         assert_eq!(loaded.selection, Selection::Keep);
 
         // Removing the selected folder resets selection to the default start place.
