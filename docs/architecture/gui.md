@@ -214,8 +214,11 @@ src/
 
 - **Gmail 的用户标签单列一节**"Labels"。"所有邮件"在 IMAP 中隐藏时，账户名下面一行说明并告诉用户怎样恢复
   （见[位置与标签 / 界面](labels.md#界面)）。
-- **Drafts 是本机草稿**，不是服务器的 Drafts 文件夹：那里是本机草稿的副本，按邮件列出会重复、也不能编辑。
-  代价是其他客户端写的草稿在 GUI 里看不到（CLI 的 `catmail ls Drafts` 能看到）。
+- **Drafts 合并本机草稿和服务器上的其他草稿**：本机草稿（`drafts` 表）是可编辑的草稿行；服务器 Drafts
+  文件夹里不是本机草稿副本的邮件（例如其他客户端写的草稿，`MailClient::list_server_drafts`）以普通邮件行
+  显示，供查看或处理。`Drafts::server_copy_message_ids` 按服务器位置排除本机草稿的副本，避免重复；侧栏的
+  Drafts 计数（`Drafts::visible_count`，经 `overview` 和 `count_drafts`）也把两者合在一起，统一/组 Drafts
+  按组内账户合并后按时间排序。
 - **Outbox 只在有待发邮件时出现**，有被拒绝或未确认的条目时带警告图标。
 - Sent、Junk、Trash 不显示未读数。
 - **折叠**：只有一个账户时默认展开，多个时默认折叠，选中某处时展开它的账户；有子文件夹的行可以收起。

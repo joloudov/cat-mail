@@ -111,7 +111,18 @@ pub(crate) async fn fetch(
         }
         Source::Drafts(account) => {
             let drafts = client.list_drafts(*account).await?;
-            let rows = drafts.into_iter().map(|d| Row::Draft(Rc::new(d))).collect();
+            let mut rows: Vec<Row> = drafts
+                .into_iter()
+                .map(|draft| Row::Draft(Rc::new(draft)))
+                .collect();
+            rows.extend(
+                client
+                    .list_server_drafts(*account)
+                    .await?
+                    .into_iter()
+                    .map(Row::Message),
+            );
+            rows.sort_by_key(|row| std::cmp::Reverse(row.date()));
             (rows, false)
         }
         Source::Outbox(account) => {

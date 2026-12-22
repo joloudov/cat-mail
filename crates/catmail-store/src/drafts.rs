@@ -236,6 +236,49 @@ impl<'c> Drafts<'c> {
         Ok(n as usize)
     }
 
+    /// Returns message IDs in `folder` that are current server copies of `account`'s local
+    /// drafts (including drafts handed to the outbox).
+    pub fn server_copy_message_ids(
+        &self,
+        account: AccountId,
+        folder: FolderId,
+    ) -> Result<HashSet<MessageId>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT m.id FROM messages m
+             JOIN drafts d ON d.account_id = m.account_id
+               AND d.remote_folder_id = m.folder_id
+               AND d.remote_uid = m.uid
+             JOIN folders f ON f.id = m.folder_id AND f.uidvalidity = d.remote_uidvalidity
+             WHERE d.account_id = ?1 AND m.folder_id = ?2",
+        )?;
+        let rows = stmt.query_map([account.0, folder.0], |r| Ok(MessageId(r.get(0)?)))?;
+        rows.collect::<rusqlite::Result<HashSet<_>>>()
+            .map_err(Into::into)
+    }
+
+    /// Counts all drafts shown in the sidebar: editable local drafts plus messages in the
+    /// server's Drafts folder that aren't copies of them (for example, drafts written in
+    /// another mail client).
+    pub fn visible_count(&self, account: AccountId) -> Result<usize> {
+        let local = self.count(account)?;
+        let server: i64 = self
+            .conn
+            .prepare_cached(
+                "SELECT COUNT(*) FROM messages m
+                 JOIN folders f ON f.id = m.folder_id AND f.account_id = m.account_id
+                 WHERE m.account_id = ?1 AND f.role = 'drafts' AND f.selectable = 1
+                   AND NOT EXISTS (
+                       SELECT 1 FROM drafts d
+                       WHERE d.account_id = m.account_id
+                         AND d.remote_folder_id = m.folder_id
+                         AND d.remote_uid = m.uid
+                         AND d.remote_uidvalidity = f.uidvalidity
+                   )",
+            )?
+            .query_row([account.0], |row| row.get(0))?;
+        Ok(local + server as usize)
+    }
+
     pub fn snapshot(&self, id: DraftId) -> Result<Option<DraftSnapshot>> {
         let sql = format!(
             "SELECT {COLUMNS} FROM drafts d LEFT JOIN outbox o ON o.draft_id = d.id

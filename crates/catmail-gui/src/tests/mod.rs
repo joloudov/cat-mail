@@ -6,6 +6,7 @@
 //! - Scopes selectors with [`TestWindow::at`] when multiple windows are open.
 
 mod backup;
+mod drafts;
 mod folders;
 mod reading;
 mod rules;
