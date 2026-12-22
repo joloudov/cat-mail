@@ -72,6 +72,11 @@ pub fn text_size_label(size: f32) -> Text {
 /// Text size of "Default", which follows the system's text size.
 pub const DEFAULT_TEXT_SIZE: f32 = 16.;
 
+/// Number of snippet lines offered in Settings › Reading.
+pub const PREVIEW_LINES: [u8; 3] = [1, 2, 3];
+/// Default number of message snippet lines shown in each list row.
+pub const DEFAULT_PREVIEW_LINES: u8 = 1;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -84,6 +89,8 @@ pub struct Settings {
     pub text_size: f32,
     /// Marks a message read (and syncs via `pending_ops`) when opened.
     pub mark_read_on_open: bool,
+    /// Number of message snippet lines shown in list rows (1–3).
+    pub preview_lines: u8,
     /// Keeps the app syncing and sending in the background after the last window closes.
     pub keep_running: bool,
     /// Shows a system notification for new INBOX mail while the main window is unfocused.
@@ -124,6 +131,7 @@ impl Default for Settings {
             dark_theme: DEFAULT_DARK.into(),
             text_size: DEFAULT_TEXT_SIZE,
             mark_read_on_open: true,
+            preview_lines: DEFAULT_PREVIEW_LINES,
             keep_running: true,
             notify_new_mail: true,
             mcp: McpSettings::default(),
@@ -153,6 +161,12 @@ impl Settings {
         let (smallest, largest) = (TEXT_SIZES[0].0, TEXT_SIZES[TEXT_SIZES.len() - 1].0);
         let size = self.text_size.clamp(smallest, largest);
         (size != DEFAULT_TEXT_SIZE).then(|| size / DEFAULT_TEXT_SIZE)
+    }
+
+    /// Returns the number of snippet lines to show in list rows, clamped to 1–3.
+    pub fn preview_line_count(&self) -> u8 {
+        self.preview_lines
+            .clamp(PREVIEW_LINES[0], PREVIEW_LINES[PREVIEW_LINES.len() - 1])
     }
 }
 
@@ -400,6 +414,7 @@ mod tests {
             dark_theme: "Nord".into(),
             text_size: 18.,
             mark_read_on_open: false,
+            preview_lines: 3,
             mcp: McpSettings {
                 enabled: true,
                 port: 9000,
@@ -438,6 +453,7 @@ mod tests {
         let loaded = file.load();
         assert_eq!(loaded.appearance, Appearance::Light);
         assert!(loaded.mark_read_on_open);
+        assert_eq!(loaded.preview_lines, DEFAULT_PREVIEW_LINES);
         assert!(loaded.keep_running);
         assert_eq!(loaded.mcp, McpSettings::default());
         assert_eq!(loaded.panes, layout::PaneWidths::default());
@@ -543,6 +559,18 @@ mod tests {
         file.write_pending();
         std::fs::set_permissions(file.path(), mode(0o600)).unwrap();
         assert_eq!(file.load().dark_theme, "Nord");
+    }
+
+    #[test]
+    fn preview_lines_clamp_to_offered_counts() {
+        let at = |preview_lines| Settings {
+            preview_lines,
+            ..Settings::default()
+        };
+        assert_eq!(Settings::default().preview_line_count(), 1);
+        assert_eq!(at(0).preview_line_count(), 1);
+        assert_eq!(at(2).preview_line_count(), 2);
+        assert_eq!(at(9).preview_line_count(), 3);
     }
 
     #[test]
