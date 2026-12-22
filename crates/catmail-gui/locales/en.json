@@ -447,7 +447,7 @@
   "settings.agents.tier.organize": "Read and organize",
   "settings.agents.tier.draft": "Read, organize and write drafts",
   "settings.agents.tier.send": "Also send, asking first",
-  "settings.agents.tier.send_unasked": "Also send, without asking",
+  "settings.agents.tier.send_unasked": "Full access (also send without asking)",
   "settings.agents.all_accounts": "All accounts",
   "settings.agents.token_line": "%{tier} · %{accounts} · %{made}",
   "settings.agents.bearer_help": "Agents send it as Authorization: Bearer <token>. It isn't shown again.",

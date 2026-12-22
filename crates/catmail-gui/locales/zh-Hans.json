@@ -447,7 +447,7 @@
   "settings.agents.tier.organize": "阅读与整理",
   "settings.agents.tier.draft": "阅读、整理与撰写草稿",
   "settings.agents.tier.send": "允许发送（需先确认）",
-  "settings.agents.tier.send_unasked": "允许直接发送（无需确认）",
+  "settings.agents.tier.send_unasked": "完全访问（含无需确认发送）",
   "settings.agents.all_accounts": "所有账户",
   "settings.agents.token_line": "%{tier} · %{accounts} · %{made}",
   "settings.agents.bearer_help": "智能体将其作为 Authorization: Bearer <token> 发送。此令牌仅显示这一次。",

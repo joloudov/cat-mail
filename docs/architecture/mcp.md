@@ -3,7 +3,7 @@
 [← 架构](../architecture.md)
 
 > 状态：第 1 至 3 步、第 4 步里的 GUI 登录项与 `--background`、以及第 5 步的发信已实现：`catmail-mcp` 的只读、
-> 整理、草稿（附件以内容或经上传传入、以内容传出）与发信工具、`catmail serve`、令牌文件（层级与账户范围）、
+> 整理、草稿（附件以内容或经上传传入、以内容传出）、发信与添加密码账户工具、`catmail serve`、令牌文件（层级与账户范围）、
 > 每个令牌的限额、GUI 托管（Settings › Agents）、改动的日志。无界面服务器的密码（systemd credentials）、
 > systemd / launchd 示例与 OAuth 尚未实现，那些小节是设计。
 
@@ -36,7 +36,7 @@ MCP 不是第三个各自打开数据库的前端，而是一个库 `catmail-mcp
 | 开关、端口 | Settings › Agents（存在 `settings.json`） | `--port` |
 | 令牌 | Settings › Agents 里增删 | `catmail mcp token add / list / rm` |
 | 开机自启 | 登录项与 `--background`（见[后台运行](background.md)） | systemd 用户服务、launchd |
-| 添加账户 | 设置 | 先停掉 `serve`，`catmail account add` |
+| 添加账户 | 设置，或经 MCP `add_account` | 先停掉 `serve` 用 `catmail account add`（支持 OAuth），或 `serve` 运行时经 MCP `add_account` |
 | 密码 | 系统密钥环 | 密钥环；无 Secret Service 时见[无界面服务器的密码](#无界面服务器的密码) |
 
 ## GUI 托管
@@ -131,11 +131,17 @@ tailnet 里的设备连得上，同一局域网内是直连。catmail 因此不�
 | 只读 | `list_accounts`、`list_folders`、`list_messages`、`search`（本地，可选再问服务器）、`read_message`（纯文本，按字数截断）、`read_attachment`、`list_drafts`、`list_outbox`、`list_pending`、`sync`、`list_rules`、`preview_rule` |
 | 整理 | `mark`（已读、星标）、`move`、`archive`、`label`（Gmail）、`trash`，之后立即回放队列；`draft_rule`、`update_rule_draft`、`discard_rule_draft`（只起草，用户在 catmail 里 Apply 才生效，见[规则与屏蔽](rules.md#agent-起草的规则)） |
 | 草稿 | `create_draft`、`reply`、`forward`、`update_draft`、`attach`、`remove_attachment`、`prepare_upload` |
-| 发信、不问就发信 | `send_draft` |
+| 发信 | `send_draft`（`send_unasked` 时不询问直接发送） |
+| 不问就发信 | `send_draft`、`add_account`（添加密码 IMAP/SMTP 账户） |
 
-不提供：永久删除、删除文件夹、删除草稿、增删账户和身份、让规则生效 / 删除 / 停用 / 排序、屏蔽发件人、`retry_outbox`、`mark_outbox_sent`（`unknown` 只由
+不提供：永久删除、删除文件夹、删除草稿、删除账户和增删身份、让规则生效 / 删除 / 停用 / 排序、屏蔽发件人、`retry_outbox`、`mark_outbox_sent`（`unknown` 只由
 用户处理，见[草稿与发信](sending.md)）。删除草稿也算永久删除：草稿可能是用户自己写的；agent 写坏了可以
 `update_draft` 改掉。
+
+- **`add_account` 只给最高层**：仅在 `send_unasked` 令牌的工具列表里。它用 `NewAccount` + `MailClient::add_account(..., Verify::Login)`
+  添加密码认证的 IMAP/SMTP 账户，先登录两个服务器验证凭据，失败时不留下账户行或密钥环条目，成功时返回与
+  `list_accounts` 相同结构的 `AccountOut`；OAuth 账户需要浏览器流程，仍只在 GUI 和 CLI。令牌若限定账户地址，只能添加
+  `Access::allows` 允许的地址（不限定时才可以添加任意地址）。密码只用来写入系统密钥环，日志里替换成字数，不留原文。
 
 - 读信用 EXAMINE 与 `BODY.PEEK`，agent 读过的信不会变成已读。
 - 工具带 MCP 的 annotations（`readOnlyHint`、`destructiveHint`、`idempotentHint`），客户端据此决定要不要
@@ -167,6 +173,7 @@ tailnet 里的设备连得上，同一局域网内是直连。catmail 因此不�
   | `reply` | `from`、`attachments[].name` |
   | `update_draft` | `from`、`to`、`cc`、`bcc` |
   | `attach` | `name`（文件就是它的参数） |
+  | `add_account` | `email`、`username`、`display_name`、`imap_host`、`smtp_host`（密码与连接安全方式不记原文） |
 
   - **按路径白名单放行参数**：路径从参数顶层算起，数组元素算在数组路径上。之所以按完整路径而非键名放行，是因为同名键在不同语境含义完全不同——例如规则条件里的 `from`、`to` 是匹配条件，规则的 `name` 常由 agent 按条件起名（如 `"Mail from …"`），这些都涉及用户邮件隐私，不能记入日志。策略采用“只写白名单、默认全脱敏”：未列出的工具、新加字段或格式非法的参数（日志记录发生在参数反序列化前）均把字符串替换成字数；测试会拿工具快照逐条校验 `tools::kept` 的路径，防止参数改名后悄悄漏记。保留下来的字符串各截断至 200 字（超出部分以 `…` 结尾），防止单个 16 MB 请求撑爆日志。
   - **结果只记分类不记全文**：执行结果仅记录 `done`、`asking the user` 或失败类别（如 `failed: not_found`，取自响应 `_meta` 中的类别字段），绝不记录错误原文（`tools::logged_outcome`）。这是因为错误提示往往会原样复述 agent 传入的数据，例如 `rmcp` 解析参数失败时会把非法的原始值（规则条件地址、草稿主题等）原封不动包进工具报错（此类失败没有分类，日志只记 `failed`）。agent 自己能在响应中看到全文，日志则同样按白名单兜底，避免新错误类型把敏感文本带进日志。

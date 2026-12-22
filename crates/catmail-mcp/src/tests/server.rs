@@ -120,7 +120,7 @@ fn what_the_log_keeps_is_text_the_tools_take() {
         }
     }
     // Exact count of mutating tools with kept argument paths.
-    assert_eq!(keeping, 5);
+    assert_eq!(keeping, 6);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -192,6 +192,22 @@ async fn a_token_sees_and_calls_only_its_tiers_tools() {
     let refused = f
         .call_result_as(&organize, "create_draft", json!({"account": 1}))
         .await;
+    assert_eq!(refused["message"], "tool not found", "{refused}");
+    // Adding an account requires the full-access tier.
+    let send = f.token(
+        "sender",
+        Access {
+            tier: Tier::Send,
+            accounts: None,
+        },
+    );
+    assert!(
+        f.tool_names(&f.secret)
+            .await
+            .contains(&"add_account".into())
+    );
+    assert!(!f.tool_names(&send).await.contains(&"add_account".into()));
+    let refused = f.call_result_as(&send, "add_account", json!({})).await;
     assert_eq!(refused["message"], "tool not found", "{refused}");
     let id = f.ids(None).await[0];
     let refused = f

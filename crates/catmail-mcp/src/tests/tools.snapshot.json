@@ -2,6 +2,175 @@
   {
     "annotations": {
       "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": false
+    },
+    "description": "Adds a password-authenticated IMAP/SMTP account after logging in to both servers to verify its credentials. Returns the new account like `list_accounts`. For OAuth accounts use the catmail app or CLI. Requires the `send_unasked` full-access tier; a token limited to certain accounts may only add an address on its list.",
+    "inputSchema": {
+      "$defs": {
+        "SecurityIn": {
+          "oneOf": [
+            {
+              "const": "tls",
+              "description": "Implicit TLS from the first byte (IMAP 993, SMTP 465).",
+              "type": "string"
+            },
+            {
+              "const": "starttls",
+              "description": "Plain connection upgraded with STARTTLS (IMAP 143, SMTP 587).",
+              "type": "string"
+            },
+            {
+              "const": "plain",
+              "description": "Unencrypted connection, for local test servers only.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "display_name": {
+          "description": "Display name used in the From header.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "email": {
+          "description": "Email address of the account (From address and default login username).",
+          "type": "string"
+        },
+        "imap_host": {
+          "description": "IMAP server hostname.",
+          "type": "string"
+        },
+        "imap_port": {
+          "description": "IMAP port [default: 993 for tls, 143 for starttls/plain].",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "imap_security": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SecurityIn"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "IMAP connection security: `tls`, `starttls`, or `plain` [default: tls]."
+        },
+        "password": {
+          "description": "Password stored in the system keyring; never written to logs.",
+          "type": "string"
+        },
+        "smtp_host": {
+          "description": "SMTP server hostname.",
+          "type": "string"
+        },
+        "smtp_port": {
+          "description": "SMTP port [default: 465 for tls, 587 for starttls, 25 for plain].",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "smtp_security": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SecurityIn"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "SMTP connection security: `tls`, `starttls`, or `plain` [default: tls]."
+        },
+        "username": {
+          "description": "Login username for IMAP and SMTP [default: `email`].",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "email",
+        "password",
+        "imap_host",
+        "smtp_host"
+      ],
+      "type": "object"
+    },
+    "name": "add_account",
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "drafts": {
+          "description": "Number of drafts not yet queued for sending.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "email": {
+          "type": "string"
+        },
+        "id": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "inbox_unread": {
+          "description": "Number of unread messages in INBOX.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "mode": {
+          "description": "Account mode: `gmail` (folders other than All Mail, Trash, and Spam are labels),\n`standard`, or null before the first sync.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "outbox": {
+          "description": "Number of messages in the outbox not yet sent.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sends_as": {
+          "description": "Sender addresses configured for this account, default first.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "email",
+        "sends_as",
+        "mode",
+        "inbox_unread",
+        "drafts",
+        "outbox"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": true,
       "readOnlyHint": false

@@ -6,6 +6,7 @@
 //! tools (with elicitation confirmation unless `SendUnasked`). Every call is also
 //! constrained to the token's [`Scope`] and rate/download [`Limits`].
 
+mod accounts;
 mod downloads;
 mod drafts;
 mod organizing;
@@ -58,6 +59,7 @@ pub(crate) fn tier_of(tool: &str) -> Option<Tier> {
         "create_draft" | "reply" | "forward" | "update_draft" | "attach" | "remove_attachment"
         | "prepare_upload" => Some(Tier::Draft),
         "send_draft" => Some(Tier::Send),
+        "add_account" => Some(Tier::SendUnasked),
         _ => None,
     }
 }
@@ -247,7 +249,8 @@ impl Mail {
                     + Self::organize_tools()
                     + Self::rule_draft_tools()
                     + Self::draft_tools()
-                    + Self::send_tools(),
+                    + Self::send_tools()
+                    + Self::account_tools(),
             ),
             limits: Arc::new(Limits::new(limits)),
             scope: Scope {
@@ -387,6 +390,13 @@ pub(crate) fn kept(tool: &str) -> &'static [&'static [&'static str]] {
         "reply" => &[&["from"], &["attachments", "name"]],
         "update_draft" => &[&["from"], &["to"], &["cc"], &["bcc"]],
         "attach" => &[&["name"]],
+        "add_account" => &[
+            &["email"],
+            &["username"],
+            &["display_name"],
+            &["imap_host"],
+            &["smtp_host"],
+        ],
         _ => &[],
     }
 }

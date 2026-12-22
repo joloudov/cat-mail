@@ -35,8 +35,8 @@ pub(crate) enum TokenCommand {
         name: String,
         /// Permission tier: `read` (list, search, read, sync), `organize` (plus mark,
         /// move, archive, label, trash, rule drafts), `draft` (plus write/edit drafts),
-        /// `send` (plus send drafts after user confirmation), or `send_unasked` (send
-        /// drafts without prompting)
+        /// `send` (plus send drafts after user confirmation), or `send_unasked` (full
+        /// access: send drafts without prompting and add accounts)
         #[arg(long, default_value_t = Tier::Read)]
         tier: Tier,
         /// Restrict access to specific account email addresses (repeatable) [default: all
