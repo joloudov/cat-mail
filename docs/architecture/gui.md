@@ -298,14 +298,13 @@ Read"（对账户里的普通文件夹也一样）：取该地点匹配的所有
   `clock::clock()` 把它映射成 `catmail_frontend::format::Clock`（`format::zone`：时区名经 jiff 的时区数据库查成
   `TimeZone`，`GMT+01:00` 这类偏移直接换算，都不是时用系统的），每个窗口算一次，列表、读信区的头部和发件箱都是；读它会订阅，改了设置或换了时区立刻跟着变。头部
   因此只存时间戳，显示时再格式化。命令行和回复里引用的那行"On … wrote"照旧用系统时区和 24 小时。
-- **行形**：列表列宽度固定、可拖动。每封邮件左侧是 24 pt 的圆形头像：有发件人 favicon 时显示它，否则显示发件人
-  名字首字（底色按地址从主题的六个色相里挑，同一个人颜色固定）。头像右侧是三行：第一行显示名字（Drafts/Sent 是收件人，其余文件夹是发件人）、主题（与 Gmail 用户
+- **行形**：列表列宽度固定、可拖动。每封邮件左侧是 24 pt 的圆形头像：Drafts/Sent 取第一个收件人（`To` 为空回退 `Cc`；本机草稿取 `DraftSummary::recipients()`），其余文件夹取第一个发件人；有 favicon 时显示它，否则显示名字首字（底色按地址从主题的六个色相里挑，同一个人颜色固定）。头像右侧是三行：第一行显示名字（Drafts/Sent 是收件人，不加 `To` 前缀，其余文件夹是发件人）、主题（与 Gmail 用户
   标签、附件和旗标同一行）、邮件预览（`MessageSummary.snippet`，来自服务器 RFC 8970 `PREVIEW` 或已下载的正文）；
   右侧固定一列两行显示日期和时间。预览行数来自 Settings › Reading（`Settings::preview_lines`，1–3 行，默认 1），
   改变设置只改行高；主题颜色较淡，字重只表示未读。nsh 列表按行量高度，预览按设置的行数占高。打开、关闭或取消
   选中邮件都不改变列表宽度和行高，三栏始终并排。
 - **悬停**：指针所在的邮件行高亮。悬停的行整个列表记一个，不是每行一个：一个单元格滚到别的行时不会带着指针状态。
-- **头像与 favicon**：`mailbox/list/favicons.rs` 从第一个 `From` 地址取域名（`list::sender_domain`），只为可见行
+- **头像与 favicon**：`mailbox/list/favicons.rs` 从当前头像地址取域名（`list::address_domain`，Drafts/Sent 用收件人，其余用 `From`），只为可见行
   懒加载 favicon：经引擎的远程图片缓存和下载器（`MailClient::fetch_remote_images`，同时缓存进远程图片缓存），
   用 `image` 解码成 RGBA 交给 nsh，超过 128 px 的图先缩到 64 px。正常构建请求
   `https://icons.duckduckgo.com/ip3/<domain>.ico`（会把发件人域名发给该服务；GUI 测试用假 HTTP 端点替换）。
@@ -323,6 +322,7 @@ Read"（对账户里的普通文件夹也一样）：取该地点匹配的所有
   行放进 `also` 一起列出，读过的邮件不会在 Unread 里从指针下消失、打开的那封也不会关掉，直到换视图或换来源。
   换来源时回到 All。Unread、Flagged 走只有这些行的索引，不必每次重读都走完整个文件夹（见
   [存储](storage.md#列表顺序与分页)）。
+- **列表顶部工具栏**：一行依次是同步按钮、会话分组切换图标、Empty Trash 图标和搜索框。Empty Trash（`id:empty-trash`）常驻但默认禁用（变淡、不响应鼠标点击，并向辅助功能报 `disabled`），只有当前选中的地点是 Trash 文件夹（账户的 Trash 角色，或统一/分组的 Trash）且当前列表仍有邮件时启用；点击沿用 `folder_commands::empty_trash` 的确认和永久删除。
 - **未读只靠字重和左侧竖条**：未读邮件行左边有 3 pt 宽、行高 50% 的竖条（`id:unread-mark`），顶端对齐第一行
   文字的顶部（内容区的 8 pt 上内边距），颜色用主题主色 `theme().primary`，和侧栏选中分组/文件夹的图标与
   文字同一种蓝；已读邮件没有。**Gmail 的用户标签**是主题后面的小标签，最多两个、其余计数，不显示正在看的那个。

@@ -340,10 +340,10 @@ pub fn initial(name: &str) -> String {
     name.chars().take(1).collect::<String>().to_uppercase()
 }
 
-/// Returns the lowercased sender domain used to look up a favicon, when the first From
-/// address has a plain hostname (no whitespace, paths, or non-ASCII characters).
-pub fn sender_domain(message: &MessageSummary) -> Option<String> {
-    let (_, domain) = message.from.first()?.email.trim().rsplit_once('@')?;
+/// Returns the lowercased domain of `address` used to look up a favicon, when its email
+/// has a plain hostname (no whitespace, paths, or non-ASCII characters).
+pub fn address_domain(address: &catmail_core::Address) -> Option<String> {
+    let (_, domain) = address.email.trim().rsplit_once('@')?;
     let domain = domain.trim().trim_end_matches('.');
     let domain = domain
         .strip_prefix("www.")
@@ -354,6 +354,12 @@ pub fn sender_domain(message: &MessageSummary) -> Option<String> {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.');
     valid.then_some(domain)
+}
+
+/// Returns the lowercased sender domain used to look up a favicon, when the first From
+/// address has a plain hostname (no whitespace, paths, or non-ASCII characters).
+pub fn sender_domain(message: &MessageSummary) -> Option<String> {
+    address_domain(message.from.first()?)
 }
 
 #[cfg(test)]

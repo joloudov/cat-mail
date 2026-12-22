@@ -225,6 +225,61 @@ fn the_sidebar_has_no_empty_note() {
 }
 
 #[test]
+fn toolbar_empty_trash_activates_only_in_non_empty_trash() {
+    let mail = TestMail::start();
+    let account = mail.account.expect("an account");
+    mail.imap
+        .state()
+        .mailbox_mut("Trash")
+        .append_simple("Old trash");
+    pollster::block_on(mail.client.sync_account(account)).unwrap();
+    let trash = pollster::block_on(mail.client.list_folders(account))
+        .unwrap()
+        .into_iter()
+        .find(|folder| folder.role == Some(FolderRole::Trash))
+        .expect("the Trash folder");
+
+    let (mut desktop, _main) = mail.open();
+    let app = &mut desktop.app;
+    let disabled = |app: &mut nsh_testing::Headless| {
+        app.screen()
+            .accessibility_state("id:empty-trash")
+            .unwrap()
+            .disabled
+    };
+    app.wait_for("3 unread").unwrap();
+    // The toolbar icon is visible but disabled outside Trash.
+    assert!(disabled(app));
+
+    // A Trash folder with messages enables it; emptying the folder disables it again.
+    app.press("Trash").unwrap();
+    app.wait_for_within("Old trash", WAIT).unwrap();
+    wait_until("Empty Trash enables in a non-empty Trash", || {
+        !disabled(app)
+    });
+    app.press("id:empty-trash").unwrap();
+    let question = asked(app);
+    assert!(question.contains("Empty Trash"), "{question}");
+    answer(app, "Empty Trash");
+    wait_until("the server Trash is empty", || {
+        mail.on_server("Trash").is_empty()
+    });
+    wait_until("local Trash is empty", || {
+        pollster::block_on(mail.client.list_messages(trash.id, ListQuery::new(100)))
+            .unwrap()
+            .is_empty()
+    });
+    wait_until("Empty Trash disables itself once Trash is empty", || {
+        disabled(app)
+    });
+
+    // Back in a folder with messages the icon stays disabled.
+    app.press("Inbox").unwrap();
+    app.wait_for_within("Lunch on Friday", WAIT).unwrap();
+    assert!(disabled(app));
+}
+
+#[test]
 fn empty_trash_permanently_deletes_the_trash_messages() {
     let mail = TestMail::start();
     let account = mail.account.expect("an account");

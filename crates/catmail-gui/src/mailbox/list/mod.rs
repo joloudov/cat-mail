@@ -19,13 +19,14 @@ use nsh_core::element::{ElementRef, input};
 use nsh_core::geometry::Percentage;
 use nsh_core::prelude::*;
 
-use crate::accounts::{self, Accounts};
+use crate::accounts::{self, Accounts, with_accounts};
 use crate::buttons::{Size, icon_button};
 use crate::clock;
 use crate::engine::client;
 use crate::form;
 use crate::icons::{Icon, icon};
 use crate::mailbox::commands;
+use crate::mailbox::folder_commands;
 use crate::mailbox::listing::{
     Checked, ListRef, Loading, SearchText, Selected, SelectedPlace, checked_messages, clear_search,
     filter, keyed, load_more, settle, toggle_checked, typed,
@@ -263,6 +264,7 @@ fn header(w: Window) -> impl IntoElement {
                 .gap(px(4.0))
                 .child(sync_button(w))
                 .child(message_view_button(w))
+                .child(empty_trash_button(w))
                 .child(search_field(w, search)),
         )
         .child(
@@ -347,6 +349,39 @@ fn message_view_button(w: Window) -> impl IntoElement {
             )
             .text_color(move || theme().foreground),
         )
+}
+
+/// Builds the toolbar button that empties the Trash folder currently shown, enabled only there
+/// while it still lists messages.
+fn empty_trash_button(w: Window) -> impl IntoElement {
+    let enabled = computed(move || {
+        let Some(place) = w.local::<SelectedPlace>().with(|p| p.0.clone()) else {
+            return false;
+        };
+        if !folder_commands::is_trash_place(w, &place) {
+            return false;
+        }
+        let sidebar = w
+            .local::<crate::windows::settings::Prefs>()
+            .with(|p| p.0.sidebar.clone());
+        let source = with_accounts(w, |accounts| place.source(accounts, &sidebar));
+        w.local::<Listing>().with(|listing| {
+            listing.source() == Some(&source) && listing.messages().next().is_some()
+        })
+    });
+    icon_button(
+        || Icon::Trash,
+        i18n::key("folder.menu.empty_trash"),
+        move || enabled.get(),
+        Size::Bar,
+        move || {
+            if let Some(place) = w.local::<SelectedPlace>().with_untracked(|p| p.0.clone()) {
+                folder_commands::empty_trash(w, place);
+            }
+        },
+    )
+    .disabled(move || !enabled.get())
+    .test_id("empty-trash")
 }
 
 /// Builds the pill-shaped search input matching the adjacent Compose button.

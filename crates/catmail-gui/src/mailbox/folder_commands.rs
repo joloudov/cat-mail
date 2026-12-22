@@ -5,7 +5,6 @@ use std::rc::Rc;
 
 use catmail_core::{
     AccountId, DeleteMode, FlagFilter, Flags, FolderId, FolderRole, ListFilter, ListQuery,
-    UnifiedFolder,
 };
 use catmail_frontend::confirm::Confirm;
 use catmail_frontend::mailbox::{AccountEntry, FolderMenuEntry, Place};
@@ -100,7 +99,7 @@ pub fn unified_menu(w: Window, place: Place) {
         MenuItem::new(i18n::t("folder.menu.mark_all_read"))
             .on_select(move || mark_all_read(w, mark_place.clone())),
     ];
-    if is_trash_place(&place) {
+    if is_trash_place(w, &place) {
         let trash_place = place.clone();
         items.push(MenuItem::separator());
         items.push(
@@ -160,20 +159,24 @@ fn mark_all_read(w: Window, place: Place) {
     });
 }
 
-/// Returns whether `place` is a unified Trash folder.
-fn is_trash_place(place: &Place) -> bool {
-    matches!(
-        place,
-        Place::Unified(UnifiedFolder::Role(FolderRole::Trash))
-            | Place::GroupUnified {
-                folder: UnifiedFolder::Role(FolderRole::Trash),
-                ..
-            }
-    )
+/// Returns whether `place` names at least one Trash folder (unified or account folder).
+pub(crate) fn is_trash_place(w: Window, place: &Place) -> bool {
+    let sidebar = w
+        .local::<crate::windows::settings::Prefs>()
+        .with(|p| p.0.sidebar.clone());
+    w.local::<Accounts>().with(|accounts| {
+        let Some(accounts) = accounts.0.as_deref() else {
+            return false;
+        };
+        place
+            .folders(accounts, &sidebar)
+            .iter()
+            .any(|folder| folder.role == Some(FolderRole::Trash))
+    })
 }
 
 /// Permanently deletes every message in `place`'s Trash folder(s) after confirmation.
-fn empty_trash(w: Window, place: Place) {
+pub(crate) fn empty_trash(w: Window, place: Place) {
     let folders = with_accounts(w, |accounts| {
         let sidebar = shell::settings().sidebar;
         place

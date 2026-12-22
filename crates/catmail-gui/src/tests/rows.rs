@@ -127,19 +127,17 @@ fn sent_rows_show_recipients_while_inbox_rows_show_senders() {
     pollster::block_on(mail.client.sync_account(account)).unwrap();
     let (mut desktop, main) = mail.open();
     let app = &mut desktop.app;
-    // Inbox rows keep showing the sender (Bob) without a recipient icon.
+    // Inbox rows keep showing the sender (Bob) and Bob's initial/avatar.
     app.wait_for_within("id:list >> text:Bob", WAIT).unwrap();
-    assert_eq!(
-        app.screen().count("id:list >> id:recipient-icon").unwrap(),
-        0
-    );
+    app.wait_for_within("id:list >> text:B", WAIT).unwrap();
     app.press(&main.at("Sent")).unwrap();
     app.wait_for_within("Sent note", WAIT).unwrap();
     // Sent rows show the recipient (bob@example.com from append_text) without "To"
-    // and precede the name with the recipient icon.
+    // and use Bob's initial/avatar rather than the sender Alice's.
     app.wait_for_within("id:list >> text:bob@example.com", WAIT)
         .unwrap();
-    assert!(app.screen().count("id:list >> id:recipient-icon").unwrap() >= 1);
+    app.wait_for_within("id:list >> text:B", WAIT).unwrap();
+    assert!(app.screen().layout("id:list >> text:A").unwrap().is_none());
     assert!(
         app.screen()
             .layout("id:list >> text:Alice")
