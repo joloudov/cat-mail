@@ -229,6 +229,14 @@ fn a_group_shows_only_its_accounts_and_scopes_unified_folders() {
         "Work listed another account's mail"
     );
 
+    // The group lists its own Inbox folder, scoped to its accounts.
+    app.press("id:sidebar-scroll >> text:Inbox").unwrap();
+    app.wait_for_within("Bob inbox", WAIT).unwrap();
+    assert!(
+        !app.screen().shows("Lunch on Friday"),
+        "Work's Inbox listed another account's mail"
+    );
+
     // All Inboxes has the merged Projects folder; Work has only Bob's copy.
     app.press("text:Projects >> nth=0").unwrap();
     app.wait_for_within("Alice project", WAIT).unwrap();
