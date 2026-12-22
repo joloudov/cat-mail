@@ -98,7 +98,8 @@ From、Date、Subject、To、Cc，有的才有）。措辞只在 `catmail-types`
 纯文本、有没有格式，不带 `body_html` 和 `quote_html`。GUI 的草稿列表每次 `DraftsChanged`（每次保存、每次上传结果）
 都重新读一遍，带上 HTML 就是每份草稿都读出、留下一整封原信；列表和右栏、CLI 和 MCP 的列表只用纯文本。要 HTML 的
 （编辑、发送、上传）用 `get_draft` / `edit_draft` 读整份 `Draft`。引文因此分成几列存，不是一列 JSON：列表只取得到
-文字，而不必解析整段 JSON。
+文字，而不必解析整段 JSON。GUI 的 Drafts 列表另外经 `list_server_drafts` 列出服务器 Drafts 文件夹里不是本机草稿
+副本的邮件（例如其他客户端写的草稿，按 `server_copy_message_ids` 排除副本）。
 
 - **为什么不放进正文**：编辑器（nsh RichEditor，ProseMirror 式的 schema）放不下一封邮件的 HTML，`<style>`、
   表格布局、`font` 和颜色解析时会丢或变形。主流客户端（Gmail、Apple Mail、Thunderbird、Outlook）都把原信

@@ -219,7 +219,7 @@ src/
 涉及的收件箱。在这里移动 Gmail 的邮件，看作是在它账户的 INBOX 里看的，移到别的标签会去掉 INBOX。
 
 **All Inboxes 和分组默认展开**，下面先列按组内账户合并的 **Drafts** 和（该组有待发条目时的）**Outbox**
-（`Place::UnifiedDrafts` / `Place::UnifiedOutbox`，草稿数是各账户本地草稿数之和，发件箱条目数/警告也按组汇总；
+（`Place::UnifiedDrafts` / `Place::UnifiedOutbox`，草稿数是各账户可见草稿（本机草稿加服务器上非本机副本的草稿）之和，发件箱条目数/警告也按组汇总；
 `Source::Drafts(Vec<AccountId>)` / `Source::Outbox(Vec<AccountId>)` 从这些账户取数据并按时间/条目 id 合并排序），
 再列各账户合并后的**统一文件夹**（`Place::Unified` / `Place::GroupUnified`）；账户分组仍默认折叠。统一文件夹的
 身份由 `catmail-types` 的 `UnifiedFolder` 决定：有角色的文件夹按角色合并（`Role`），其余文件夹和 Gmail 标签按
@@ -242,12 +242,15 @@ Read"（对账户里的普通文件夹也一样）：取该地点匹配的所有
 
 - **Gmail 的用户标签单列一节**"Labels"。"所有邮件"在 IMAP 中隐藏时，账户名下面一行说明并告诉用户怎样恢复
   （见[位置与标签 / 界面](labels.md#界面)）。
-- **Drafts 是本机草稿**，不是服务器的 Drafts 文件夹：那里是本机草稿的副本，按邮件列出会重复、也不能编辑。
-  代价是其他客户端写的草稿在 GUI 里看不到（CLI 的 `catmail ls Drafts` 能看到）。
+- **Drafts 合并本机草稿和服务器上的其他草稿**：本机草稿（`drafts` 表）是可编辑的草稿行；服务器 Drafts
+  文件夹里不是本机草稿副本的邮件（例如其他客户端写的草稿，`MailClient::list_server_drafts`）以普通邮件行
+  显示，供查看或处理。`Drafts::server_copy_message_ids` 按服务器位置排除本机草稿的副本，避免重复；侧栏的
+  Drafts 计数（`Drafts::visible_count`，经 `overview` 和 `count_drafts`）也把两者合在一起，统一/组 Drafts
+  按组内账户合并后按时间排序。
 - **Outbox 只在有待发邮件时出现**，有被拒绝或未确认的条目时带警告图标。
 - **未读数**只在选中或悬停某个文件夹时显示在行尾，未读为 0 不显示；分组标题和账户标题不显示计数。文件夹自身的
   计数取服务器上该文件夹的未读数（Sent、Junk、Trash 的未读也照实显示），而列表副标题等汇总仍按 `folders::unread`
-  排除 Sent、Junk、Trash。本机草稿和发件箱在选中/悬停时显示各自的条目数。
+  排除 Sent、Junk、Trash。Drafts 和发件箱在选中/悬停时显示各自的条目数。
 - **折叠**：只有一个账户时默认展开，多个时默认折叠，选中某处时展开它的账户；有子文件夹的行可以收起。
   账户标题和文件夹行尾都是同一个折叠按钮（`buttons::fold_button`，同一列），它向读屏报出展开与否。点账户标题整行就折叠（它没有别的
   事可做），但标题不是键盘焦点的一站（`focusable(false)`），Tab 只停在折叠按钮上；文件夹行单击是选中，双击才同时折叠，单击折叠只能点按钮。

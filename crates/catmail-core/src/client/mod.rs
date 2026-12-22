@@ -186,7 +186,7 @@ impl MailClient {
                 accounts.push(AccountOverview {
                     identities: db.identities().list(account.id)?,
                     folders: db.folders().list(account.id)?,
-                    drafts: db.drafts().count(account.id)?,
+                    drafts: db.drafts().visible_count(account.id)?,
                     outbox: own,
                     account,
                 });
@@ -1081,9 +1081,27 @@ impl MailClient {
         self.read(move |db| db.drafts().list(account)).await
     }
 
-    /// Returns the count of editable drafts returned by [`list_drafts`](Self::list_drafts).
+    /// Lists messages in `account`'s server Drafts folder that aren't copies of local editable
+    /// drafts (for example drafts written in another client), newest first.
+    pub async fn list_server_drafts(&self, account: AccountId) -> Result<Vec<MessageSummary>> {
+        self.read(move |db| {
+            let folders = db.folders().list(account)?;
+            let Some(folder) = special_folder(&folders, FolderRole::Drafts) else {
+                return Ok(Vec::new());
+            };
+            let copies = db.drafts().server_copy_message_ids(account, folder.id)?;
+            let mut messages = db.messages().list(folder.id, &ListQuery::new(u32::MAX))?;
+            messages.retain(|m| !copies.contains(&m.id));
+            Ok(messages)
+        })
+        .await
+    }
+
+    /// Returns the count of drafts shown in the sidebar: local editable drafts plus messages
+    /// in the server Drafts folder that aren't copies of them.
     pub async fn count_drafts(&self, account: AccountId) -> Result<usize> {
-        self.read(move |db| db.drafts().count(account)).await
+        self.read(move |db| db.drafts().visible_count(account))
+            .await
     }
 
     /// Deletes draft `id` locally and queues deletion of its server copy.

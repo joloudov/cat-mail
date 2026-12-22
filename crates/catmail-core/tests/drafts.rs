@@ -83,6 +83,41 @@ fn subjects(drafts: &[(String, Vec<String>)]) -> Vec<&str> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn server_drafts_from_other_clients_are_listed_without_local_copies() {
+    let mut state = state();
+    state
+        .mailbox_mut("Drafts")
+        .append_text("From phone", "Written elsewhere\r\n");
+    let env = synced_env(state).await;
+
+    let subjects = env.client.list_server_drafts(env.account).await.unwrap();
+    let subjects: Vec<_> = subjects.into_iter().map(|m| m.subject.unwrap()).collect();
+    assert_eq!(subjects, ["From phone"]);
+    assert!(
+        env.client
+            .list_drafts(env.account)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(env.client.count_drafts(env.account).await.unwrap(), 1);
+    assert_eq!(env.client.overview().await.unwrap()[0].drafts, 1);
+
+    let id = env.draft("Local").await;
+    env.replay().await;
+    env.client.sync_account(env.account).await.unwrap();
+    // The uploaded copy of the local draft is represented by its editable local row, not
+    // listed again as a server message.
+    let subjects = env.client.list_server_drafts(env.account).await.unwrap();
+    let subjects: Vec<_> = subjects.into_iter().map(|m| m.subject.unwrap()).collect();
+    assert_eq!(subjects, ["From phone"]);
+    assert_eq!(env.client.list_drafts(env.account).await.unwrap().len(), 1);
+    assert_eq!(env.client.count_drafts(env.account).await.unwrap(), 2);
+    assert_eq!(env.client.overview().await.unwrap()[0].drafts, 2);
+    assert!(env.client.get_draft(id).await.unwrap().unwrap().on_server);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn each_change_replaces_the_copy_on_the_server() {
     let env = synced_env(state()).await;
     let id = env.draft("one").await;

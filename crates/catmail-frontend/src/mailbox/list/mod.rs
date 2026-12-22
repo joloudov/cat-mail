@@ -121,20 +121,20 @@ pub(crate) async fn fetch(
             page(client.search(search).await?)
         }
         Source::Drafts(accounts) => {
-            let mut drafts = Vec::new();
+            let mut rows = Vec::new();
             for account in accounts {
-                drafts.extend(client.list_drafts(*account).await?);
+                let drafts = client.list_drafts(*account).await?;
+                rows.extend(drafts.into_iter().map(|draft| Row::Draft(Rc::new(draft))));
+                rows.extend(
+                    client
+                        .list_server_drafts(*account)
+                        .await?
+                        .into_iter()
+                        .map(Row::Message),
+                );
             }
-            // Newest first across all accounts, matching one account's order.
-            drafts.sort_by(|a, b| {
-                b.updated_at
-                    .cmp(&a.updated_at)
-                    .then_with(|| b.id.cmp(&a.id))
-            });
-            let rows = drafts
-                .into_iter()
-                .map(|draft| Row::Draft(Rc::new(draft)))
-                .collect();
+            // Newest first across all accounts and both local and server-only drafts.
+            rows.sort_by_key(|row| std::cmp::Reverse(row.date()));
             (rows, false)
         }
         Source::Outbox(accounts) => {
