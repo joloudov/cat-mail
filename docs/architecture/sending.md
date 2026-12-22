@@ -98,8 +98,7 @@ From、Date、Subject、To、Cc，有的才有）。措辞只在 `catmail-types`
 纯文本、有没有格式，不带 `body_html` 和 `quote_html`。GUI 的草稿列表每次 `DraftsChanged`（每次保存、每次上传结果）
 都重新读一遍，带上 HTML 就是每份草稿都读出、留下一整封原信；列表和右栏、CLI 和 MCP 的列表只用纯文本。要 HTML 的
 （编辑、发送、上传）用 `get_draft` / `edit_draft` 读整份 `Draft`。引文因此分成几列存，不是一列 JSON：列表只取得到
-文字，而不必解析整段 JSON。GUI 的 Drafts 列表另外经 `list_server_drafts` 列出服务器 Drafts 文件夹里不是本机草稿
-副本的邮件（例如其他客户端写的草稿，按 `server_copy_message_ids` 排除副本）。
+文字，而不必解析整段 JSON。
 
 - **为什么不放进正文**：编辑器（nsh RichEditor，ProseMirror 式的 schema）放不下一封邮件的 HTML，`<style>`、
   表格布局、`font` 和颜色解析时会丢或变形。主流客户端（Gmail、Apple Mail、Thunderbird、Outlook）都把原信
@@ -221,6 +220,15 @@ outbox 里时，上传一份新的，再删除旧的：
 - 账户没有 Drafts 文件夹（或还没同步过、不知道有）时草稿只在本地，有了以后由同步上传。
 - 只单向上传：Drafts 里其他客户端写的草稿是普通邮件，不变成本地草稿；我们的副本在本地也作为 Drafts
   文件夹里的邮件出现（同步拉下来）。
+- **认出我们的副本**（`Drafts::copies`）：GUI 的 Drafts 把其他客户端写的草稿和本机草稿列在一起
+  （`list_server_drafts`，计数是 `AccountOverview::server_drafts`），要先排除副本。列表和计数用同一个判断：
+  - 草稿现有的副本按位置（文件夹、UIDVALIDITY、UID）认，不按 Message-ID：其他客户端改过后以同一个 Message-ID
+    存下的那份是另一个版本，应当列出来。
+  - Gmail 的草稿邮箱是标签，记下的 UID 不是邮件在"所有邮件"里的 UID，只能按 Message-ID 认。
+  - 待结算的上传（`draft_uploads`）还不知道 UID，也按 Message-ID 认。删除或发出的草稿，其副本在下一轮上传之前
+    （离线时可能很久）就靠这一条，否则刚删的草稿会作为"别处写的"重新出现。
+  - 结算之后副本排队删除，本地的行当场移除；Gmail 上的行在"所有邮件"里，要等同步发现它没了，所以结算时先在本地
+    去掉它的草稿标签（`Db::settle_draft_upload`）。
 
 ## Outbox 快照
 

@@ -89,32 +89,45 @@ async fn server_drafts_from_other_clients_are_listed_without_local_copies() {
         .mailbox_mut("Drafts")
         .append_text("From phone", "Written elsewhere\r\n");
     let env = synced_env(state).await;
-
-    let subjects = env.client.list_server_drafts(env.account).await.unwrap();
-    let subjects: Vec<_> = subjects.into_iter().map(|m| m.subject.unwrap()).collect();
-    assert_eq!(subjects, ["From phone"]);
-    assert!(
-        env.client
-            .list_drafts(env.account)
-            .await
-            .unwrap()
-            .is_empty()
+    assert_eq!(
+        env.drafts_listed().await,
+        (vec![], vec!["From phone".into()])
     );
-    assert_eq!(env.client.count_drafts(env.account).await.unwrap(), 1);
-    assert_eq!(env.client.overview().await.unwrap()[0].drafts, 1);
 
     let id = env.draft("Local").await;
     env.replay().await;
     env.client.sync_account(env.account).await.unwrap();
-    // The uploaded copy of the local draft is represented by its editable local row, not
-    // listed again as a server message.
-    let subjects = env.client.list_server_drafts(env.account).await.unwrap();
-    let subjects: Vec<_> = subjects.into_iter().map(|m| m.subject.unwrap()).collect();
-    assert_eq!(subjects, ["From phone"]);
-    assert_eq!(env.client.list_drafts(env.account).await.unwrap().len(), 1);
-    assert_eq!(env.client.count_drafts(env.account).await.unwrap(), 2);
-    assert_eq!(env.client.overview().await.unwrap()[0].drafts, 2);
-    assert!(env.client.get_draft(id).await.unwrap().unwrap().on_server);
+    // The uploaded copy is shown by its editable local row, not listed again as a message.
+    assert!(env.on_server(id).await);
+    assert_eq!(env.messages("Drafts").await.len(), 2);
+    let both = (vec!["Local".into()], vec!["From phone".into()]);
+    assert_eq!(env.drafts_listed().await, both);
+    let overview = env.client.overview().await.unwrap();
+    assert_eq!((overview[0].drafts, overview[0].server_drafts), (1, 1));
+}
+
+/// The copy outlives its draft until the next upload pass, which offline may be long.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_draft_deleted_or_sent_is_not_listed_as_another_clients() {
+    let env = synced_env(state()).await;
+    let deleted = env.draft("deleted").await;
+    let sent = env.draft("sent").await;
+    env.replay().await;
+    env.client.sync_account(env.account).await.unwrap();
+    assert_eq!(env.messages("Drafts").await.len(), 2);
+
+    env.client.delete_draft(deleted).await.unwrap();
+    assert_eq!(env.drafts_listed().await, (vec!["sent".into()], vec![]));
+
+    env.client.send_draft(sent).await.unwrap();
+    assert_eq!(env.drafts_listed().await, (vec![], vec![]), "being sent");
+    env.flush().await;
+    assert_eq!(env.drafts_listed().await, (vec![], vec![]));
+    assert_eq!(env.messages("Drafts").await.len(), 2, "not deleted yet");
+
+    env.replay().await;
+    assert_eq!(env.drafts_listed().await, (vec![], vec![]));
+    assert!(env.messages("Drafts").await.is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -49,7 +49,8 @@ pub enum Place {
     /// Unified view combining every account's INBOX.
     Inboxes,
     Folder(FolderId),
-    /// Local drafts for an account (the server's Drafts folder holds synced copies).
+    /// An account's local drafts, and those other clients left in its server Drafts folder
+    /// (which also holds copies of the local ones).
     Drafts(AccountId),
     Outbox(AccountId),
 }
@@ -99,7 +100,7 @@ impl Place {
             })
     }
 
-    /// Returns the folders whose messages this place lists (empty for Drafts and Outbox).
+    /// Returns the folders whose messages this place lists (empty for Outbox).
     pub fn folders(self, accounts: &[AccountEntry]) -> Vec<&Folder> {
         match self {
             Place::Inboxes => accounts
@@ -111,7 +112,11 @@ impl Place {
                 .find_map(|a| a.folders.find(id)?.selectable())
                 .into_iter()
                 .collect(),
-            Place::Drafts(_) | Place::Outbox(_) => Vec::new(),
+            Place::Drafts(account) => AccountEntry::find(accounts, account)
+                .and_then(|a| a.folders.with_role(FolderRole::Drafts))
+                .into_iter()
+                .collect(),
+            Place::Outbox(_) => Vec::new(),
         }
     }
 
@@ -243,6 +248,7 @@ pub struct AccountEntry {
     /// Sender identities for this account, with the default identity first.
     pub identities: Vec<Identity>,
     pub folders: AccountFolders,
+    /// Drafts listed in [`Place::Drafts`]: local ones and those of other clients.
     pub drafts: usize,
     /// Messages waiting to be sent (sent entries are removed from the outbox).
     pub outbox: Vec<OutboxEntry>,
@@ -255,7 +261,7 @@ impl AccountEntry {
             account: overview.account,
             identities: overview.identities,
             folders: AccountFolders::new(overview.folders),
-            drafts: overview.drafts,
+            drafts: overview.drafts + overview.server_drafts,
             outbox: overview.outbox,
             status,
         }
@@ -564,6 +570,22 @@ mod tests {
         // identity's password prompt.
         entry.status.send = vec![send(1, ErrorKind::Auth), send(2, ErrorKind::Auth)];
         assert_eq!(remedy(&entry), Some(own));
+    }
+
+    #[test]
+    fn drafts_list_the_messages_of_the_drafts_folder() {
+        let drafts = folder(15, 1, "Drafts");
+        let accounts = [
+            account(1, vec![folder(11, 1, "INBOX"), drafts]),
+            standard(2),
+        ];
+        let folders = |id| -> Vec<_> {
+            let folders = Place::Drafts(AccountId(id)).folders(&accounts);
+            folders.iter().map(|f| f.id).collect()
+        };
+        assert_eq!(folders(1), [FolderId(15)]);
+        assert!(folders(2).is_empty(), "no Drafts folder on the server");
+        assert!(Place::Outbox(AccountId(1)).folders(&accounts).is_empty());
     }
 
     #[test]

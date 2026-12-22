@@ -30,4 +30,12 @@ fn server_and_local_drafts_both_appear_in_drafts() {
     app.press(&main.at("Drafts")).unwrap();
     app.wait_for_within("From another client", WAIT).unwrap();
     app.wait_for_within("Local draft", WAIT).unwrap();
+
+    // One arriving while they are shown is listed too.
+    mail.imap
+        .state()
+        .mailbox_mut("Drafts")
+        .append_text("Another one", "Written there too.\r\n");
+    pollster::block_on(mail.client.sync_account(account)).unwrap();
+    app.wait_for_within("Another one", WAIT).unwrap();
 }

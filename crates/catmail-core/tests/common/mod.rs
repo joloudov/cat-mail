@@ -393,6 +393,27 @@ impl Env {
         found.into_iter().map(|m| m.folder_id).collect()
     }
 
+    /// Subjects of the drafts listed, newest first: the local ones, and those written in
+    /// other clients. Checks that they are as many as counted.
+    #[allow(dead_code)]
+    pub async fn drafts_listed(&self) -> (Vec<String>, Vec<String>) {
+        let local = self.client.list_drafts(self.account).await.unwrap();
+        let server = self.client.list_server_drafts(self.account).await.unwrap();
+        let count = self.client.count_drafts(self.account).await.unwrap();
+        assert_eq!(count, local.len() + server.len());
+        let overview = self.client.overview().await.unwrap();
+        let account = overview.iter().find(|o| o.account.id == self.account);
+        let counted = account.map(|o| (o.drafts, o.server_drafts));
+        assert_eq!(counted, Some((local.len(), server.len())));
+        (
+            local.into_iter().map(|d| d.subject).collect(),
+            server
+                .into_iter()
+                .map(|m| m.subject.unwrap_or_default())
+                .collect(),
+        )
+    }
+
     #[allow(dead_code)]
     pub async fn folder(&self, name: &str) -> Folder {
         self.client
