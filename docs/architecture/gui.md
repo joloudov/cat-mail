@@ -250,6 +250,11 @@ Read"（对账户里的普通文件夹也一样）：取该地点匹配的所有
   无前缀），其余文件夹和搜索仍显示发件人名字；本机草稿行保持显示收件人。`Drafts::server_copy_message_ids` 按服务器位置排除本机草稿的副本，避免重复；侧栏的
   Drafts 计数（`Drafts::visible_count`，经 `overview` 和 `count_drafts`）也把两者合在一起，统一/组 Drafts
   按组内账户合并后按时间排序。
+- **智能文件夹与 Pin**：Settings › Smart folders 管理的保存搜索（`SidebarSettings::smart_folders`：名称、`SearchQuery` 文本、标记过滤、仅附件、最近 N 天）
+  作为固定虚拟文件夹列在侧栏可重排根分组之后、Pin 之前；`Place::Smart`/`Source::Smart` 只读本地
+  `MailClient::search`（支持空文本配合标记/附件/时间条件），不移动服务器邮件。**Pin** 是单独的固定文件夹，列出所有账户本地置顶的
+  邮件（`pinned_messages` 表、`MessageSummary::pinned`，与账户/邮件级联，不随设置备份保留）；读信区工具栏的 Pin/Unpin 调用
+  `MailClient::set_pinned`，列表行右侧显示书签图标，置顶/取消后由 `MessagesChanged` 刷新列表和 Pin 文件夹。
 - **Outbox 只在有待发邮件时出现**，有被拒绝或未确认的条目时带警告图标。
 - **未读数**：各处的 Inbox 文件夹行（All Inboxes 下、每个自定义分组下和账户下的 Inbox，`Item::always_count`）始终显示
   未读数，其余文件夹只在选中或悬停时显示在行尾；未读为 0 一律不显示。分组标题和账户标题不显示计数。文件夹自身的
@@ -388,8 +393,11 @@ Read"（对账户里的普通文件夹也一样）：取该地点匹配的所有
 名字、保存对话框的起始目录）在 frontend。
 
 - **头部**：发件人头像；收件人一行只列名字，"Details"展开完整的 From / To / Cc / Reply-To / Date；Gmail 用户标签。
-- **附件**：列出非内嵌部分，点击后弹系统保存对话框（文件名经 `safe_filename`），需要时先下载，写文件在另一个
-  线程。
+- **会话**：当列表里的同一会话有多封已加载邮件时，读信区顶部显示 “Message x of y” 和上一封/下一封按钮，其余邮件以折叠卡片显示在当前邮件上方（较旧）或下方（较新），点击切换并同时展开列表里的会话；读信区工具栏的位置/标记命令对整段会话生效。
+- **引文折叠**：正文 HTML 里的 `<blockquote>` 默认隐藏，前面有本地化的显示/隐藏引用按钮；纯文本正文里连续的 `>` 行渲染成关闭的 `<details>` 段落。
+- **附件**：列出非内嵌部分；点击附件条打开系统预览（macOS 用 `qlmanage -p`，其他平台打开默认应用），右侧下载按钮弹系统保存对话框（文件名经
+  `safe_filename`），需要时先下载，写文件在另一个线程；多于一个附件时有 Save all，选择文件夹后逐个保存并对重名加序号后缀。
+  macOS 上可在附件条上按下并拖动超过阈值，经 AppKit `NSDraggingSource` 把临时文件 URL 拖到 Finder 或其他应用（其他平台暂不支持系统拖出）。
 - **在浏览器打开**：清洗后的 HTML 写成独立页面（`embed_inline_images` 嵌进已加载的内嵌图片，CSP
   `default-src 'none'; img-src data:; style-src 'unsafe-inline'`，`no-referrer`），经 `MailClient::hand_off`
   写进数据目录的 `handoff/` 再交给系统浏览器。不带已下载的远程图片。
@@ -521,13 +529,15 @@ web view、图片的应答、远程图片的下载在 `web/`，写信窗口的�
   每次都在服务器换一份副本。
 - **对同一草稿的引擎调用不重叠**：发送、关闭、丢弃等正在进行的保存和附件增删结束后，再做"最后一次保存 +
   发送 / 删除 / 关窗"。
-- **地址**：只存解析得了的（`parse_addresses`，与发送时同一规则），显示用 `format_addresses`。自动保存时解析
+- **地址**：只存解析得了的（`parse_addresses`，与发送时同一规则），显示用 `format_addresses`。输入 To/Cc/Bcc 时按最后一个逗号/分号后的词经 `MailClient::suggest_recipients` 防抖查询本地联系建议（历史邮件、草稿和自己身份），下拉点击或 Enter 填入 `Name <addr>`。自动保存时解析
   不了的栏保留上次存下的值；发送时报错；关闭时有解析不了的栏就提示并不关窗。
 - **From**：`draft_senders` 给的身份，不止一个时是下拉框（原生 `popup_menu`）；选了别的账户的身份，草稿搬到那个
   账户。收到账户的增删改（或漏了事件）时重读身份和存下的草稿，已输入的内容不动。
 - **关窗**：关窗按钮、Ctrl+W、Escape 都走同一流程。GTK 的 `close-request`（macOS 的 `windowShouldClose:`）总是
   拦下，交给视图决定，视图存好后请外壳销毁窗口。
 - Ctrl+Enter 发送；附件可选文件（Ctrl+Shift+A）或拖进窗口。
+- **模板与快捷回复**：Settings › Templates 独立分区管理 `settings.json` 的 `templates`（名称、默认主题、正文）；写信窗口底栏 Templates 菜单把主题填入 Subject（非空时）并把正文插入光标处。模板和设置一起属于前端偏好，不占引擎数据库。
+- **定时发送与撤销**：发送菜单有 Send later 预设（1 小时、3 小时、明天早上、一周后）；发送后主窗口通知带 Undo，立即发送会先安排 5 秒后的 outbox 条目，Undo 取消条目并重新打开草稿（见[发信](sending.md#outbox-快照)）。
 - **正文是富文本**：nsh 的 `RichEditor`（ProseMirror 的移植，`composer/rich.rs`），starter kit 去掉任务列表
   （邮件里显示不了勾选框）。底栏有加粗、斜体、下划线、项目列表、编号列表、链接，按钮按选区的状态高亮；其余格式
   （标题、引用、代码）用 starter kit 的快捷键和 Markdown 式输入规则。窗口的快捷键（Ctrl+Enter、Escape、Ctrl+K）
@@ -581,10 +591,11 @@ From 是条目实际发出用的身份（`OutboxEntry::identity`），叫法和�
 所以总找得到。排队中可以 Send now（`flush_outbox`）或 Back to drafts
 （`cancel_outbox`）；被拒绝的可以改回草稿或重试；已发出但没存进 Sent 的可以重试保存或放弃；**发出后未确认
 （unknown）的从不自动重发**，由用户选 Mark as sent、Send again（先确认可能重复）或 Back to drafts。
+定时/撤销延迟中的 queued 条目同样可以 Send now 或 Back to drafts；详情显示 Scheduled 时间。
 
 ## 主题与设置
 
-- **设置**（界面语言、关窗后常驻、新邮件通知、外观、浅色 / 深色各自的主题、列表预览行数、单封/会话分组、远程图片缓存、MCP 服务）是这个
+- **设置**（界面语言、关窗后常驻、新邮件通知、外观、浅色 / 深色各自的主题、列表预览行数、单封/会话分组、模板与快捷回复、智能文件夹、远程图片缓存、MCP 服务）是这个
   前端的偏好，存在配置目录的 `settings.json`（`CATMAIL_CONFIG_DIR` 可换），不进引擎的数据库。读写在
   `catmail_frontend::settings`：写入经临时文件替换（rename 前 fsync），在后台按顺序进行，晚到的写不会把旧设置写回去。
   读的时候逐个值解析，解析不了的值（手改的、更新的版本写的）取默认，其余保留；这样的文件在被覆盖前先复制成
@@ -594,7 +605,7 @@ From 是条目实际发出用的身份（`OutboxEntry::identity`），叫法和�
   `catmail_frontend::settings::layout` 自己的几何类型记在这里，不让 frontend 依赖 nsh。主窗口打开时把保存的
   placement 交给 nsh（`set_placement`），移动、缩放或切换模式后（`on_bounds_change` / `on_mode_change`）以及
   关闭时写回；加载时把越界的栏宽夹到范围内，无效的窗口位置忽略而用默认大小。侧栏设置（`sidebar.groups`、
-  `all_inboxes_before`、`all_inboxes_open`、`accounts_open`、`collapsed_groups`）在 `catmail_frontend::settings::sidebar`：分组
+  `all_inboxes_before`、`all_inboxes_open`、`accounts_open`、`collapsed_groups`、`smart_folders`）在 `catmail_frontend::settings::sidebar`；模板在 `settings.templates` / `next_template_id`。分组
   列表按根顺序保存，`all_inboxes_before` 是 All Inboxes 前面的分组数，所以拖动重排只需要改这两个字段；加载账户
   列表时清掉组里已不存在的账户，分组被删或选中组的地点不再存在时侧栏回到默认起始处。
 - 配置目录（设置文件所在的目录）只由外壳持有（它的 `SettingsFile`）。别的部分要在里面放东西时（MCP 的 token、
@@ -626,6 +637,7 @@ From 是条目实际发出用的身份（`OutboxEntry::identity`），叫法和�
   - **翻译归属与注册**：所有文案归属 `catmail-gui`，`catmail-frontend` 只返回抽象的 `i18n::Text`（翻译键加参数、原样显示的文本，或按当前语言 `list.separator` 拼接的列表），本身不持有语言目录也不知道当前语言。翻译文件 `crates/catmail-gui/locales/*.json` 通过 `include_str!` 编进 `catmail-gui`，在应用根由 `Root::translations` 交给 nsh（繁体另以 `zh-TW` / `zh-HK` / `zh-MO` 登记，否则 nsh 会回退到简体 `zh`），并通过 `set_locale` 应用设置。macOS 在 `packaging/macos/Info.plist` 中声明 `CFBundleLocalizations` 供系统识别。
   - **语言选择与即时切换**：默认 `Language::System` 由 nsh 按系统语言列表匹配，未命中时回退英文；用户也可在 Settings › General 手动切换并写入 `settings.json`。`shell::i18n` 的 `t` / `tf` / `text` 与 nsh 的 `t!` 一样在视图和 `effect` 中自动订阅语言变更，使得所有打开的窗口、列表日期分组、托盘菜单以及 macOS 菜单栏（含 nsh 内置标准菜单项）无需重启即可即时切换；点击回调、异步任务、对话框与系统通知则使用不订阅的 `t_now` / `tf_now` / `text_now`。共用控件接收 `shell::i18n::Label`（可为 `Text`、原样 `String` 或读 signal 的闭包）。
 - **远程图片缓存**属于引擎的数据目录，不是偏好：Settings › Reading 显示它占多少，"Clear image cache"清空。
+- **Templates / Smart folders**：设置对话框的独立分区，分别管理保存的邮件模板和侧栏智能文件夹（名称、搜索文本、标记、附件、日期过滤、增删改）；模型与文案在 `settings::templates` / `settings::sidebar::SmartFolder`，界面在 `windows/settings/templates.rs` 与 `smart.rs`。
 - **Rules**：整理到达邮件的规则、等待审核的草稿和屏蔽的发件人，见[规则与屏蔽 / GUI](rules.md#gui)。规则和屏蔽列表是
   主窗口读到的状态（`windows/rules/`），跟着引擎的事件重读，设置页、读信区和侧栏都读它；规则的对话框也在那里，
   主窗口和设置页都能打开。

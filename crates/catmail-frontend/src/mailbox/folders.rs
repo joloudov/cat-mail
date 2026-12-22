@@ -16,6 +16,8 @@ pub enum FolderIcon {
     Folder,
     Inboxes,
     Outbox,
+    Pinned,
+    Smart,
 }
 
 /// Returns the display order for role folders at the top of an account section.

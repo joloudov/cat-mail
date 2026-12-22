@@ -37,8 +37,11 @@ impl Refresh {
             list,
             ..Self::default()
         };
-        // Search results span every folder across all accounts.
-        let search = matches!(shown, Some(Source::Search(_)));
+        // Search results and virtual folders span every folder across all accounts.
+        let search = matches!(
+            shown,
+            Some(Source::Search(_) | Source::Pinned | Source::Smart(_))
+        );
         // A unified view spans every account and adapts as accounts and folders change.
         let gathered = matches!(
             shown,
@@ -47,6 +50,8 @@ impl Refresh {
                     | Source::GroupInboxes { .. }
                     | Source::Unified(_)
                     | Source::GroupUnified { .. }
+                    | Source::Pinned
+                    | Source::Smart(_)
             )
         );
         match *event {

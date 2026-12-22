@@ -153,6 +153,7 @@ pub fn message(id: i64, account: i64, folder: i64) -> MessageSummary {
         snippet: None,
         flags: Flags::empty(),
         has_attachments: false,
+        pinned: false,
         labels: Vec::new(),
         thread: None,
     }
@@ -177,6 +178,7 @@ pub fn outbox_entry(id: i64, account: i64, status: OutboxStatus) -> OutboxEntry 
         status,
         attempts: 0,
         next_attempt_at: None,
+        scheduled_at: None,
         last_error: None,
         created_at: 0,
     }

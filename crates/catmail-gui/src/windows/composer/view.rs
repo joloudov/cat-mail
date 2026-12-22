@@ -5,7 +5,6 @@ use std::rc::Rc;
 
 use catmail_core::{DraftAttachment, format_addresses};
 use catmail_frontend::composer::{Field, Finish, Lifecycle, Opening, senders, window_title};
-use catmail_frontend::format;
 use futures_util::StreamExt as _;
 use nsh_base::rich_editor::view::rich_editor;
 use nsh_base::theme;
@@ -20,10 +19,11 @@ use crate::shell::chrome;
 use crate::shell::i18n::{self, Label};
 
 use super::{
-    Attachments, Composing, Formatting, From, LinkDialog, Shared, Shown, Typed, ask_link, attach,
-    changed, choose_sender, close_link_dialog, close_requested, composing, discard, dropped,
-    ending, field_index, follow_identities, format, formatted, formatting_moved, insert_images,
-    link_to, pasted, remove_attachment, rich, send, show_cc_bcc, text_changed,
+    Attachments, Composing, Formatting, From, LinkDialog, Shared, Shown, SuggestionState, Typed,
+    ask_link, attach, changed, choose_highlighted, choose_sender, choose_suggestion,
+    close_link_dialog, close_requested, composing, discard, dropped, ending, field_index,
+    follow_identities, format, formatted, formatting_moved, insert_images, link_to, pasted,
+    remove_attachment, rich, send, show_cc_bcc, suggest, text_changed,
 };
 use crate::shell::theme::SelectableText as _;
 
@@ -149,11 +149,11 @@ fn field_row(label: impl Label) -> View {
 /// Borderless header input that becomes read-only once sending or closing begins.
 fn header_input(
     w: Window,
-    value: String,
+    value: impl Fn() -> String + 'static,
     on_change: impl Fn(&mut Typed, String) + 'static,
 ) -> Input {
     input()
-        .default_value(value)
+        .value(value)
         .on_change(move |text: &str| {
             w.local::<Typed>().update(|t| on_change(t, text.to_owned()));
             changed(w);
@@ -227,9 +227,13 @@ fn fields(w: Window, focus_body: bool) -> impl IntoElement {
                 .border_b_1()
                 .border_color(border)
                 .child(
-                    header_input(w, typed.subject, |t, text| t.subject = text)
-                        .label(|| i18n::t("field.subject"))
-                        .placeholder(|| i18n::t("field.subject")),
+                    header_input(
+                        w,
+                        move || w.local::<Typed>().with(|t| t.subject.clone()),
+                        |t, text| t.subject = text,
+                    )
+                    .label(|| i18n::t("field.subject"))
+                    .placeholder(|| i18n::t("field.subject")),
                 ),
         )
 }
@@ -274,7 +278,7 @@ fn address_row(
     w: Window,
     label: impl Label,
     field: Field,
-    value: String,
+    _value: String,
     auto_focus: bool,
     trailing: AnyElement,
 ) -> impl IntoElement {
@@ -300,13 +304,34 @@ fn address_row(
         .child(
             field_row(label.clone())
                 .child(
-                    header_input(w, value, on_change)
+                    input()
+                        .value(move || {
+                            w.local::<Typed>().with(|t| match field {
+                                Field::To => t.to.clone(),
+                                Field::Cc => t.cc.clone(),
+                                Field::Bcc => t.bcc.clone(),
+                            })
+                        })
+                        .on_change(move |text: &str| {
+                            w.local::<Typed>().update(|t| on_change(t, text.to_owned()));
+                            suggest(w, field, text);
+                            changed(w);
+                        })
+                        .on_submit(move |_: &str| choose_highlighted(w, field))
+                        .readonly(move || ending(w))
+                        .flex_1()
+                        .text_sm()
+                        .text_color(move || theme().foreground)
                         .label(label)
                         .auto_focus(auto_focus)
                         .element_ref(&input_ref),
                 )
                 .child(trailing),
         )
+        .child(when(
+            move || suggestions_visible(w, field),
+            move || suggestions(w, field),
+        ))
         .child(when(
             move || error().is_some(),
             move || {
@@ -316,6 +341,54 @@ fn address_row(
                     .pb(px(8.0))
                     .text_xs()
                     .text_color(move || theme().destructive)
+            },
+        ))
+}
+
+fn suggestions_visible(w: Window, field: Field) -> bool {
+    w.local::<SuggestionState>()
+        .with(|s| s.field == Some(field) && !s.items.is_empty())
+}
+
+/// Renders the recipient autocomplete dropdown below the active address field.
+fn suggestions(w: Window, field: Field) -> impl IntoElement {
+    view()
+        .flex_col()
+        .ml(px(76.0))
+        .mt(px(4.0))
+        .mb(px(6.0))
+        .rounded(px(8.0))
+        .border_1()
+        .border_color(move || theme().border)
+        .bg(move || theme().popover)
+        .shadow_lg()
+        .overflow_hidden()
+        .test_id("recipient-suggestions")
+        .child(each(
+            move || w.local::<SuggestionState>().with(|s| s.items.clone()),
+            |address| address.email.clone(),
+            move |address, _| {
+                let name = move || address.with(|a| a.name.clone().unwrap_or_default());
+                let email = move || address.with(|a| a.email.clone());
+                view()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .px(px(10.0))
+                    .py(px(6.0))
+                    .hover(|s| s.bg(move || theme().accent))
+                    .on_press(move || choose_suggestion(w, field, address.get_untracked()))
+                    .child(
+                        text(name)
+                            .text_sm()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(move || theme().foreground),
+                    )
+                    .child(
+                        text(email)
+                            .text_xs()
+                            .text_color(move || theme().muted_foreground),
+                    )
             },
         ))
 }
@@ -416,6 +489,17 @@ fn footer(w: Window) -> impl IntoElement {
             move || !ending(w),
             move || send(w),
         ))
+        .child(when(
+            move || !ending(w),
+            move || {
+                crate::buttons::menu_button(
+                    Icon::Clock,
+                    i18n::key("composer.send_later"),
+                    Size::Bar,
+                    move || super::choose_send_later(w),
+                )
+            },
+        ))
         .child(icon_button(
             || Icon::PaperClip,
             i18n::key("composer.attach_files"),
@@ -457,6 +541,17 @@ fn footer(w: Window) -> impl IntoElement {
             }),
         )
         .child(view().flex_1())
+        .child(when(
+            move || !ending(w),
+            move || {
+                crate::buttons::menu_button(
+                    Icon::DocumentText,
+                    i18n::key("composer.templates"),
+                    Size::Bar,
+                    move || super::choose_template(w),
+                )
+            },
+        ))
         .child(
             text(move || status().map(|s| i18n::text(&s.text())).unwrap_or_default())
                 .text_xs()

@@ -228,6 +228,25 @@ impl Listing {
         Some(expanded)
     }
 
+    /// Returns every loaded message in the conversation containing `id`, oldest first.
+    /// Returns the message itself when it has no loaded conversation members.
+    pub fn thread_messages(&self, id: MessageId) -> Vec<MessageSummary> {
+        let row = self.messages().find(|m| m.id == id).cloned();
+        let Some(row) = row else {
+            return Vec::new();
+        };
+        let Some(&(thread, _)) = self.row_thread.get(&RowId::Message(id)) else {
+            return vec![row];
+        };
+        let mut members: Vec<MessageSummary> = self.threads[thread]
+            .members
+            .iter()
+            .filter_map(|&ix| self.rows[ix].message().cloned())
+            .collect();
+        members.sort_by_key(|m| (m.date.unwrap_or(i64::MIN), m.id.0));
+        members
+    }
+
     /// Returns the newest message in the conversation containing `id`.
     pub fn thread_head(&self, id: RowId) -> Option<RowId> {
         let &(thread, _) = self.row_thread.get(&id)?;

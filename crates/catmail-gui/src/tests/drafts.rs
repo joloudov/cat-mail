@@ -30,8 +30,9 @@ fn server_and_local_drafts_both_appear_in_drafts() {
     app.press(&main.at("Drafts")).unwrap();
     app.wait_for_within("From another client", WAIT).unwrap();
     app.wait_for_within("Local draft", WAIT).unwrap();
-    // Server drafts show their recipients instead of the account sender.
+    // Server drafts show their recipients with the recipient icon instead of the account sender.
     app.wait_for_within("bob@example.com", WAIT).unwrap();
+    assert!(app.screen().count("id:list >> id:recipient-icon").unwrap() >= 1);
     assert!(
         !app.screen().texts().contains(&"Alice"),
         "the sender appeared in the Drafts list"

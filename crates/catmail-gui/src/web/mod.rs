@@ -164,7 +164,16 @@ pub fn web_view(
         // Block in-view navigation; links open externally via `FromPage::Open`.
         .allow_navigation::<&str>([])
         .scrollable(false)
-        .injected_java_script(html::BRIDGE.to_owned())
+        .injected_java_script({
+            let show = serde_json::to_string(&i18n::t_now("reader.quotes.show"))
+                .unwrap_or_else(|_| "\"Show quoted text\"".into());
+            let hide = serde_json::to_string(&i18n::t_now("reader.quotes.hide"))
+                .unwrap_or_else(|_| "\"Hide quoted text\"".into());
+            format!(
+                "window.__catmailQuoteLabels = {{ show: {show}, hide: {hide} }};{}",
+                html::BRIDGE
+            )
+        })
         // Requests dropped after the view closes fail cleanly on drop.
         .url_scheme(html::IMAGE_SCHEME, move |request| {
             let _ = requests.unbounded_send(request);

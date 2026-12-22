@@ -109,6 +109,30 @@ pub struct Drafts<'c> {
 }
 
 impl<'c> Drafts<'c> {
+    /// Returns addresses from the newest `limit` drafts' recipient fields in arbitrary order.
+    pub fn address_book(&self, limit: u32) -> Result<Vec<catmail_types::Address>> {
+        let sql = "WITH t AS (SELECT to_json AS j FROM drafts
+                              ORDER BY updated_at DESC LIMIT ?1),
+                        c AS (SELECT cc_json AS j FROM drafts
+                              ORDER BY updated_at DESC LIMIT ?1),
+                        b AS (SELECT bcc_json AS j FROM drafts
+                              ORDER BY updated_at DESC LIMIT ?1),
+                        all_rows AS (SELECT j FROM t UNION ALL SELECT j FROM c
+                                     UNION ALL SELECT j FROM b)
+                   SELECT json_extract(value, '$.email') AS email,
+                          json_extract(value, '$.name') AS name
+                   FROM all_rows, json_each(all_rows.j)
+                   WHERE json_extract(value, '$.email') IS NOT NULL";
+        let mut stmt = self.conn.prepare_cached(sql)?;
+        let rows = stmt.query_map([limit], |r| {
+            Ok(catmail_types::Address {
+                name: r.get::<_, Option<String>>("name")?,
+                email: r.get::<_, String>("email")?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     pub(crate) fn new(conn: &'c Connection) -> Self {
         Self { conn }
     }
@@ -991,6 +1015,7 @@ mod tests {
                     subject: "s".into(),
                     envelope_from: "a@example.com".into(),
                     recipients: vec!["zhang@example.com".into()],
+                    scheduled_at: None,
                 },
                 10,
             )
@@ -1182,6 +1207,7 @@ mod tests {
             subject: "s".into(),
             envelope_from: "a@example.com".into(),
             recipients: vec!["zhang@example.com".into()],
+            scheduled_at: None,
         };
         store.write(|db| edit(db, id, &content("two"), 2)).unwrap();
         for (account, revision) in [(account, 0), (other, 1)] {

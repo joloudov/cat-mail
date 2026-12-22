@@ -274,7 +274,27 @@ fn message_row(rows: Rows, item: Memo<Option<Line>>) -> impl IntoElement {
             Some(m) => format::sender(&m.from).to_owned(),
             None => String::new(),
         });
-        text(line).text_sm()
+        view()
+            .flex_row()
+            .items_center()
+            .gap(px(4.0))
+            .min_w(px(0.0))
+            .flex_1()
+            .children(recipients.then(|| {
+                icon(|| Icon::ArrowRight, 12.0)
+                    .flex_shrink_0()
+                    .text_color(move || theme().muted_foreground)
+                    .test_id("recipient-icon")
+            }))
+            .child(
+                text(line)
+                    .number_of_lines(1)
+                    .flex_shrink(1.0)
+                    .min_w(px(0.0))
+                    .text_sm()
+                    .font_weight(weight())
+                    .text_color(move || theme().foreground),
+            )
     };
     let thread = computed(move || {
         message.with(|m| {
@@ -357,14 +377,7 @@ fn message_row(rows: Rows, item: Memo<Option<Line>>) -> impl IntoElement {
                                 .flex_row()
                                 .items_center()
                                 .gap(px(6.0))
-                                .child(
-                                    who()
-                                        .number_of_lines(1)
-                                        .flex_1()
-                                        .min_w(px(0.0))
-                                        .font_weight(weight())
-                                        .text_color(move || theme().foreground),
-                                )
+                                .child(who())
                                 .child(when(
                                     move || thread.with(|t| t.as_ref().is_some_and(|t| t.head)),
                                     move || thread_control(rows, id, thread),
@@ -504,6 +517,9 @@ fn marks(rows: Rows, message: Memo<Option<MessageSummary>>) -> View {
         .child(when(has(|m| m.has_attachments), || {
             icon(|| Icon::PaperClip, 12.0).text_color(move || theme().muted_foreground)
         }))
+        .child(when(has(|m| m.pinned), || {
+            icon(|| Icon::BookmarkSolid, 12.0).text_color(move || theme().primary)
+        }))
         .child(when(has(|m| m.flags.contains(Flags::FLAGGED)), || {
             icon(|| Icon::FlagSolid, 12.0).text_color(crate::shell::theme::flag)
         }))
@@ -594,9 +610,26 @@ fn draft_row(rows: Rows, item: Memo<Option<Line>>) -> impl IntoElement {
         _ => None,
     });
     let who = move || {
-        text(field(draft, |d| list::draft_recipients(d)))
-            .number_of_lines(1)
-            .text_sm()
+        view()
+            .flex_row()
+            .items_center()
+            .gap(px(4.0))
+            .min_w(px(0.0))
+            .flex_1()
+            .child(
+                icon(|| Icon::ArrowRight, 12.0)
+                    .flex_shrink_0()
+                    .text_color(move || theme().muted_foreground)
+                    .test_id("recipient-icon"),
+            )
+            .child(
+                text(field(draft, |d| list::draft_recipients(d)))
+                    .number_of_lines(1)
+                    .flex_shrink(1.0)
+                    .min_w(px(0.0))
+                    .text_sm()
+                    .text_color(move || theme().foreground),
+            )
     };
     let subject = move || {
         text(field(draft, |d| format::subject(Some(&d.subject))))
@@ -621,13 +654,7 @@ fn draft_row(rows: Rows, item: Memo<Option<Line>>) -> impl IntoElement {
         .px(px(8.0))
         .py(px(8.0))
         .gap(px(2.0))
-        .child(
-            view()
-                .flex_row()
-                .gap(px(8.0))
-                .child(who().flex_1().text_color(move || theme().foreground))
-                .child(time()),
-        )
+        .child(view().flex_row().gap(px(8.0)).child(who()).child(time()))
         .child(
             view()
                 .flex_row()
@@ -677,10 +704,22 @@ fn outbox_row(rows: Rows, item: Memo<Option<Line>>) -> impl IntoElement {
                 ),
         )
         .child(
-            text(field(entry, list::outbox_recipients))
-                .number_of_lines(1)
-                .text_xs()
-                .text_color(move || theme().muted_foreground),
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(4.0))
+                .child(
+                    icon(|| Icon::ArrowRight, 11.0)
+                        .flex_shrink_0()
+                        .text_color(move || theme().muted_foreground),
+                )
+                .child(
+                    text(field(entry, list::outbox_recipients))
+                        .number_of_lines(1)
+                        .flex_1()
+                        .text_xs()
+                        .text_color(move || theme().muted_foreground),
+                ),
         )
         .child(
             view().flex_row().child(

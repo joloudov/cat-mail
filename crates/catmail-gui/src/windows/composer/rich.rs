@@ -232,6 +232,25 @@ impl Rich {
         }
     }
 
+    /// Inserts plain-text template content at the cursor (as paragraphs/lines) and marks
+    /// the body edited.
+    pub fn insert_text(&self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        let state = self.session.state();
+        let sel = state.selection();
+        let html = text_to_html(text);
+        self.run(
+            "insertContentAt",
+            json!({
+                "position": { "from": sel.from(), "to": sel.to() },
+                "content": html,
+            }),
+        );
+        self.touch();
+    }
+
     /// Registers `content_id` -> `path` and inserts a `cid:` image node at the selection.
     pub fn insert_image(&self, content_id: String, path: std::path::PathBuf, name: &str) {
         let src = format!("cid:{content_id}");

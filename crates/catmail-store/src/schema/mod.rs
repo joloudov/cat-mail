@@ -16,6 +16,7 @@ use crate::Result;
 const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/0001_init.sql"),
     include_str!("../../migrations/0002_rules.sql"),
+    include_str!("../../migrations/0003_send_later_and_pins.sql"),
 ];
 
 /// Latest schema version (`PRAGMA user_version`). Backups record their schema version and

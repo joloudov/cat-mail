@@ -8,7 +8,7 @@ use crate::{Error, Result};
 
 const COLUMNS: &str =
     "id, account_id, identity_id, draft_id, subject, recipients_json, message_id_hdr, status,
-    attempts, next_attempt_at, last_error, created_at";
+    attempts, next_attempt_at, scheduled_at, last_error, created_at";
 
 /// An entry to queue in the outbox; its raw message is already stored in the blob store.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,6 +24,8 @@ pub struct NewOutboxEntry {
     pub subject: String,
     pub envelope_from: String,
     pub recipients: Vec<String>,
+    /// When the user scheduled the send for later; `None` sends as soon as possible.
+    pub scheduled_at: Option<i64>,
 }
 
 /// Data needed for an SMTP send or IMAP `APPEND` to Sent.
@@ -71,13 +73,16 @@ impl<'c> Outbox<'c> {
             }
             Some(_) => {}
         }
+        let scheduled = entry.scheduled_at.filter(|at| *at > now);
+        let next = scheduled.unwrap_or(now);
         self.conn
             .prepare_cached(
                 "INSERT INTO outbox (account_id, identity_id, draft_id, raw_blob_hash,
                                      message_id_hdr, subject, envelope_from, recipients_json,
-                                     next_attempt_at, created_at)
+                                     next_attempt_at, created_at, scheduled_at)
                  VALUES (:account, (SELECT identity_id FROM drafts WHERE id = :draft), :draft,
-                         :raw, :message_id, :subject, :from, :recipients, :now, :now)",
+                         :raw, :message_id, :subject, :from, :recipients, :next, :now,
+                         :scheduled)",
             )?
             .execute(named_params! {
                 ":account": entry.account.0,
@@ -87,7 +92,9 @@ impl<'c> Outbox<'c> {
                 ":subject": entry.subject,
                 ":from": entry.envelope_from,
                 ":recipients": to_json(&entry.recipients),
+                ":next": next,
                 ":now": now,
+                ":scheduled": scheduled,
             })?;
         Ok(OutboxId(self.conn.last_insert_rowid()))
     }
@@ -145,7 +152,8 @@ impl<'c> Outbox<'c> {
     pub fn bring_forward(&self, now: i64, max_wait: i64) -> Result<usize> {
         Ok(self.conn.execute(
             "UPDATE outbox SET next_attempt_at = ?1
-             WHERE status IN ('queued', 'accepted') AND next_attempt_at > ?1 + ?2",
+             WHERE status IN ('queued', 'accepted') AND scheduled_at IS NULL
+               AND next_attempt_at > ?1 + ?2",
             [now, max_wait],
         )?)
     }
@@ -248,7 +256,7 @@ impl<'c> Outbox<'c> {
     ) -> Result<Option<Option<MessageId>>> {
         let updated = self.conn.execute(
             "UPDATE outbox SET status = 'accepted', attempts = 0, next_attempt_at = ?2,
-                               last_error = NULL
+                               scheduled_at = NULL, last_error = NULL
              WHERE id = ?1 AND status IN ('sending', 'unknown')",
             params![id.0, now],
         )?;
@@ -346,7 +354,7 @@ impl<'c> Outbox<'c> {
     /// account's send permit.
     pub fn recover_interrupted(&self, account: Option<AccountId>, now: i64) -> Result<usize> {
         Ok(self.conn.execute(
-            "UPDATE outbox SET status = 'queued', next_attempt_at = ?1
+            "UPDATE outbox SET status = 'queued', next_attempt_at = ?1, scheduled_at = NULL
              WHERE status = 'sending' AND (?2 IS NULL OR account_id = ?2)",
             params![now, account.map(|a| a.0)],
         )?)
@@ -383,7 +391,7 @@ impl<'c> Outbox<'c> {
         };
         self.conn.execute(
             // Keep `attempts` for saves to Sent so retries still check Sent before uploading.
-            "UPDATE outbox SET status = ?2, next_attempt_at = ?3,
+            "UPDATE outbox SET status = ?2, next_attempt_at = ?3, scheduled_at = NULL,
                                attempts = CASE WHEN ?2 = 'accepted' THEN attempts ELSE 0 END
              WHERE id = ?1",
             params![id.0, to.as_str(), now],
@@ -448,7 +456,11 @@ impl<'c> Outbox<'c> {
     ) -> Result<bool> {
         let from = to_json(&from.iter().map(|s| s.as_str()).collect::<Vec<_>>());
         let updated = self.conn.execute(
-            "UPDATE outbox SET status = :to, next_attempt_at = :next, last_error = :error
+            "UPDATE outbox SET status = :to, next_attempt_at = :next, last_error = :error,
+                               scheduled_at = CASE
+                                   WHEN :to = 'queued' AND :error IS NOT NULL THEN NULL
+                                   ELSE scheduled_at
+                               END
              WHERE id = :id AND status IN (SELECT value FROM json_each(:from))",
             named_params! {
                 ":id": id.0,
@@ -486,6 +498,7 @@ fn from_row(row: &Row<'_>) -> rusqlite::Result<OutboxEntry> {
         status: parse_text(row, "status")?,
         attempts: row.get("attempts")?,
         next_attempt_at: row.get("next_attempt_at")?,
+        scheduled_at: row.get("scheduled_at")?,
         last_error: row.get("last_error")?,
         created_at: row.get("created_at")?,
     })
@@ -528,6 +541,7 @@ mod tests {
                         subject: "hi".into(),
                         envelope_from: "a@example.com".into(),
                         recipients: vec!["b@example.com".into()],
+                        scheduled_at: None,
                     },
                     10,
                 )?;

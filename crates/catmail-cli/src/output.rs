@@ -821,6 +821,7 @@ mod tests {
             snippet: None,
             flags: Flags::SEEN,
             has_attachments: false,
+            pinned: false,
             labels: labels.iter().map(|&id| FolderId(id)).collect(),
             thread: None,
         }

@@ -147,6 +147,20 @@ pub(crate) async fn fetch(
             entries.sort_by_key(|entry| std::cmp::Reverse(entry.id));
             (entries.into_iter().map(Row::Outbox).collect(), false)
         }
+        Source::Pinned => page(client.list_pinned(None, query).await?),
+        Source::Smart(folder) => {
+            let since = folder.within_days.map(|days| {
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_secs() as i64)
+                    - i64::from(days) * 86_400
+            });
+            let mut search = SearchQuery::paged(folder.query.clone(), query);
+            search.page.filter.flags = folder.flags;
+            search.has_attachments = folder.has_attachments;
+            search.since = since;
+            page(client.search(search).await?)
+        }
     })
 }
 
@@ -265,6 +279,7 @@ pub enum Severity {
 /// Returns the status label and optional severity for an outbox entry.
 pub fn outbox_status(entry: &OutboxEntry) -> (Text, Option<Severity>) {
     let text = Text::key(match entry.status {
+        OutboxStatus::Queued if entry.scheduled_at.is_some() => "outbox.status.scheduled",
         OutboxStatus::Queued if entry.attempts > 0 => "outbox.status.waiting_retry",
         OutboxStatus::Queued => "outbox.status.waiting_send",
         OutboxStatus::Sending => "outbox.status.sending",
@@ -310,6 +325,8 @@ pub fn empty_text(source: Option<&Source>, filter: FlagFilter) -> Text {
         Some(Source::Search(_)) => "list.empty.search",
         Some(Source::Drafts(_)) => "list.empty.drafts",
         Some(Source::Outbox(_)) => "list.empty.outbox",
+        Some(Source::Pinned) => "list.empty.pinned",
+        Some(Source::Smart(_)) => "list.empty.smart",
     })
 }
 

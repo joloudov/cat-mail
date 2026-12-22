@@ -673,6 +673,7 @@ mod tests {
                         subject: "s".into(),
                         envelope_from: "news@example.com".into(),
                         recipients: vec!["b@example.com".into()],
+                        scheduled_at: None,
                     },
                     1,
                 )

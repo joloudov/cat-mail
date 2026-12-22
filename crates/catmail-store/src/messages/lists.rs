@@ -4,10 +4,10 @@
 use std::sync::LazyLock;
 
 use catmail_types::{
-    AccountId, FlagFilter, Flags, FolderId, FolderKind, FolderRole, ListFilter, ListQuery, Message,
-    MessageBody, MessageCursor, MessageId, MessageSummary, SearchQuery, ThreadHeaders,
+    AccountId, Address, FlagFilter, Flags, FolderId, FolderKind, FolderRole, ListFilter, ListQuery,
+    Message, MessageBody, MessageCursor, MessageId, MessageSummary, SearchQuery, ThreadHeaders,
 };
-use rusqlite::{OptionalExtension, Row, named_params};
+use rusqlite::{OptionalExtension, Row, named_params, params};
 
 use super::attachments::Attachments;
 use super::{Messages, fts};
@@ -18,6 +18,7 @@ use crate::columns::{id_list, json, parse_opt_text, parse_text, to_json};
 const SUMMARY_COLUMNS: &str = "m.id, m.account_id, m.folder_id, m.subject, m.from_json, m.to_json,
     m.cc_json, m.date,
     m.snippet, m.flags, m.has_attachments,
+    EXISTS (SELECT 1 FROM pinned_messages p WHERE p.message_id = m.id) AS pinned,
     m.gm_thrid, m.message_id_hdr, m.in_reply_to_hdr, m.references_hdr,
     (SELECT group_concat(folder_id) FROM message_labels WHERE message_id = m.id) AS labels";
 
@@ -379,16 +380,33 @@ impl Messages<'_> {
     /// Searches messages matching `query` newest first (see [`MessageCursor`]). Searches
     /// headers always, bodies once downloaded, and server-matched IDs in `found_on_server`.
     pub fn search(&self, query: &SearchQuery) -> Result<Vec<MessageSummary>> {
-        let Some(expr) = fts::match_expression(&query.text) else {
+        let blank = query.text.trim().is_empty();
+        if blank
+            && !query.has_attachments
+            && query.since.is_none()
+            && query.page.filter.flags == FlagFilter::All
+            && query.found_on_server.is_empty()
+        {
             return Ok(Vec::new());
+        }
+        let expr = if blank {
+            None
+        } else {
+            let Some(expr) = fts::match_expression(&query.text) else {
+                return Ok(Vec::new());
+            };
+            Some(expr)
         };
         // Select matching IDs in a CTE before joining summaries and labels; sorting full
         // summaries first is ~1.6x slower on common terms.
         let sql = format!(
             "WITH page AS MATERIALIZED (
                  SELECT m.id, m.list_date FROM messages m
-                 WHERE (m.id IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH :expr)
+                 WHERE (:expr IS NULL
+                        OR m.id IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH :expr)
                         OR m.id IN (SELECT value FROM json_each(:found)))
+                   AND (:attachments = 0 OR m.has_attachments <> 0)
+                   AND (:since IS NULL OR m.list_date >= :since)
                    AND (:accounts IS NULL
                         OR m.account_id IN (SELECT value FROM json_each(:accounts)))
                    AND ({SEARCHED})
@@ -404,6 +422,8 @@ impl Messages<'_> {
         let rows = stmt.query_map(
             named_params! {
                 ":expr": expr,
+                ":attachments": query.has_attachments,
+                ":since": query.since,
                 ":mask": mask,
                 ":want": want,
                 ":also": also,
@@ -416,6 +436,115 @@ impl Messages<'_> {
             },
             summary_from_row,
         )?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Lists locally pinned messages newest first, optionally scoped to `accounts`.
+    pub fn list_pinned(
+        &self,
+        accounts: Option<&[AccountId]>,
+        query: &ListQuery,
+    ) -> Result<Vec<MessageSummary>> {
+        let sql = format!(
+            "WITH page AS MATERIALIZED (
+                 SELECT m.id, m.list_date FROM messages m
+                 JOIN pinned_messages p ON p.message_id = m.id
+                 WHERE (:accounts IS NULL
+                        OR m.account_id IN (SELECT value FROM json_each(:accounts)))
+                   AND {FILTERED}
+                   AND {AFTER}
+                 ORDER BY {NEWEST_FIRST} LIMIT :limit)
+             SELECT {SUMMARY_COLUMNS} FROM page JOIN messages m ON m.id = page.id
+             ORDER BY page.list_date DESC, page.id DESC"
+        );
+        let (after_date, after_id) = cursor_params(query.after);
+        let (mask, want, also) = filter_params(&query.filter);
+        let mut stmt = self.conn.prepare_cached(&sql)?;
+        let rows = stmt.query_map(
+            named_params! {
+                ":mask": mask,
+                ":want": want,
+                ":also": also,
+                ":accounts": accounts.map(to_json),
+                ":after_date": after_date,
+                ":after_id": after_id,
+                ":limit": query.limit,
+            },
+            summary_from_row,
+        )?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Pins or unpins `ids`, returning the `(account, folder)` of each affected message so
+    /// callers can emit message-change events.
+    pub fn set_pinned(
+        &self,
+        ids: &[MessageId],
+        pinned: bool,
+        now: i64,
+    ) -> Result<Vec<(AccountId, FolderId)>> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT id, account_id, folder_id FROM messages
+             WHERE id IN (SELECT value FROM json_each(?1))",
+        )?;
+        let affected: Vec<(MessageId, AccountId, FolderId)> = stmt
+            .query_map([to_json(ids)], |r| {
+                Ok((
+                    MessageId(r.get(0)?),
+                    AccountId(r.get(1)?),
+                    FolderId(r.get(2)?),
+                ))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        let mut pin = self.conn.prepare_cached(
+            "INSERT INTO pinned_messages (message_id, account_id, pinned_at)
+             SELECT id, account_id, ?2 FROM messages WHERE id = ?1
+             ON CONFLICT (message_id) DO NOTHING",
+        )?;
+        let mut unpin = self
+            .conn
+            .prepare_cached("DELETE FROM pinned_messages WHERE message_id = ?1")?;
+        let mut changed = Vec::new();
+        for (id, account, folder) in affected {
+            let n = if pinned {
+                pin.execute(params![id.0, now])?
+            } else {
+                unpin.execute([id.0])?
+            };
+            if n > 0 {
+                changed.push((account, folder));
+            }
+        }
+        Ok(changed)
+    }
+
+    /// Returns addresses from the newest `limit` messages' headers for recipient
+    /// autocomplete, in arbitrary order (with duplicates).
+    pub fn address_book(&self, limit: u32) -> Result<Vec<Address>> {
+        let sql = "WITH f AS (SELECT from_json AS j FROM messages
+                              ORDER BY list_date DESC LIMIT ?1),
+                        t AS (SELECT to_json AS j FROM messages
+                              ORDER BY list_date DESC LIMIT ?1),
+                        c AS (SELECT cc_json AS j FROM messages
+                              ORDER BY list_date DESC LIMIT ?1),
+                        r AS (SELECT reply_to_json AS j FROM messages
+                              ORDER BY list_date DESC LIMIT ?1),
+                        all_rows AS (SELECT j FROM f UNION ALL SELECT j FROM t
+                                     UNION ALL SELECT j FROM c UNION ALL SELECT j FROM r)
+                   SELECT json_extract(value, '$.email') AS email,
+                          json_extract(value, '$.name') AS name
+                   FROM all_rows, json_each(all_rows.j)
+                   WHERE json_extract(value, '$.email') IS NOT NULL";
+        let mut stmt = self.conn.prepare_cached(sql)?;
+        let rows = stmt.query_map([limit], |r| {
+            Ok(Address {
+                name: r.get::<_, Option<String>>("name")?,
+                email: r.get::<_, String>("email")?,
+            })
+        })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -528,6 +657,7 @@ fn summary_from_row(row: &Row<'_>) -> rusqlite::Result<MessageSummary> {
         snippet: row.get("snippet")?,
         flags: Flags::from_bits(row.get("flags")?),
         has_attachments: row.get("has_attachments")?,
+        pinned: row.get("pinned")?,
         labels: row
             .get::<_, Option<String>>("labels")?
             .map(|ids| {
@@ -1395,5 +1525,86 @@ mod tests {
             })
             .unwrap();
         assert_eq!(new, [all_mail[0]]);
+    }
+
+    #[test]
+    fn pinned_messages_and_blank_search_filters_match() {
+        let (store, account, folder) = setup();
+        let mut attached = message(1, Some(100), Flags::empty());
+        attached.has_attachments = true;
+        let old_read = message(2, Some(50), Flags::SEEN);
+        let recent_unread = message(3, Some(500), Flags::empty());
+        let added = store
+            .write(|db| {
+                db.messages()
+                    .upsert(account, folder.id, &[attached, old_read, recent_unread])
+            })
+            .unwrap()
+            .added;
+        let (attached_id, old_id, recent_id) = (added[0], added[1], added[2]);
+        let subjects = |rows: Vec<MessageSummary>| -> Vec<String> {
+            rows.into_iter().map(|m| m.subject.unwrap()).collect()
+        };
+        // Pin two messages and list them newest first.
+        let changed = store
+            .write(|db| db.messages().set_pinned(&[attached_id, old_id], true, 10))
+            .unwrap();
+        assert_eq!(changed.len(), 2);
+        let pinned = store
+            .read(|db| db.messages().list_pinned(None, &ListQuery::new(10)))
+            .unwrap();
+        assert_eq!(subjects(pinned), ["subject 1", "subject 2"]);
+        let recent = store
+            .read(|db| db.messages().list_pinned(None, &ListQuery::new(10)))
+            .unwrap()
+            .into_iter()
+            .find(|m| m.id == recent_id)
+            .is_none();
+        assert!(recent);
+        // Unpin one and keep local pin state out of other lists.
+        store
+            .write(|db| db.messages().set_pinned(&[old_id], false, 11))
+            .unwrap();
+        assert_eq!(
+            subjects(
+                store
+                    .read(|db| db.messages().list_pinned(None, &ListQuery::new(10)))
+                    .unwrap()
+            ),
+            ["subject 1"]
+        );
+        assert!(
+            store
+                .read(|db| db.messages().list(folder.id, &ListQuery::new(10)))
+                .unwrap()
+                .into_iter()
+                .all(|m| m.pinned == (m.id == attached_id))
+        );
+
+        // Blank smart-folder searches work when a flag, attachment, or date filter is set.
+        let mut unread = SearchQuery::new("");
+        unread.page.filter.flags = FlagFilter::Unread;
+        assert_eq!(
+            subjects(store.read(|db| db.messages().search(&unread)).unwrap()),
+            ["subject 3", "subject 1"]
+        );
+        let mut with_files = SearchQuery::new("");
+        with_files.has_attachments = true;
+        assert_eq!(
+            subjects(store.read(|db| db.messages().search(&with_files)).unwrap()),
+            ["subject 1"]
+        );
+        let mut recent_only = SearchQuery::new("");
+        recent_only.since = Some(60);
+        assert_eq!(
+            subjects(store.read(|db| db.messages().search(&recent_only)).unwrap()),
+            ["subject 3", "subject 1"]
+        );
+        assert!(
+            store
+                .read(|db| db.messages().search(&SearchQuery::new("")))
+                .unwrap()
+                .is_empty()
+        );
     }
 }

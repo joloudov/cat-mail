@@ -30,7 +30,7 @@ use catmail_core::{
 use crate::confirm::Confirm;
 use crate::i18n::{self, Text};
 use crate::login::PasswordOf;
-use crate::settings::sidebar::{GroupId, SidebarSettings};
+use crate::settings::sidebar::{GroupId, SidebarSettings, SmartFolder};
 use folders::{AccountFolders, FolderIcon};
 
 pub use asks::{Ask, Asks};
@@ -66,6 +66,10 @@ pub enum Place {
     UnifiedDrafts(Option<GroupId>),
     /// Combined outbox entries of every account (`None`) or of a custom group.
     UnifiedOutbox(Option<GroupId>),
+    /// Locally pinned messages across all accounts.
+    Pinned,
+    /// Saved local search shown as a virtual folder.
+    Smart(u64),
 }
 
 impl Place {
@@ -91,6 +95,8 @@ impl Place {
             Place::UnifiedOutbox(group) => {
                 Source::Outbox(scope_accounts(accounts, sidebar, *group))
             }
+            Place::Pinned => Source::Pinned,
+            Place::Smart(id) => Source::Smart(sidebar.smart(*id).cloned().unwrap_or_default()),
         }
     }
 
@@ -102,7 +108,9 @@ impl Place {
             | Place::Unified(_)
             | Place::GroupUnified { .. }
             | Place::UnifiedDrafts(_)
-            | Place::UnifiedOutbox(_) => false,
+            | Place::UnifiedOutbox(_)
+            | Place::Pinned
+            | Place::Smart(_) => false,
             Place::Folder(id) => a.folders.find(*id).is_some(),
             Place::Drafts(account) | Place::Outbox(account) => a.account.id == *account,
         })
@@ -130,6 +138,8 @@ impl Place {
             Place::UnifiedDrafts(group) | Place::UnifiedOutbox(group) => {
                 scope_has_accounts(accounts, sidebar, *group)
             }
+            Place::Pinned => !accounts.is_empty(),
+            Place::Smart(id) => sidebar.smart(*id).is_some(),
             _ => self.account_in(accounts).is_some(),
         }
     }
@@ -180,7 +190,9 @@ impl Place {
             Place::Drafts(_)
             | Place::Outbox(_)
             | Place::UnifiedDrafts(_)
-            | Place::UnifiedOutbox(_) => Vec::new(),
+            | Place::UnifiedOutbox(_)
+            | Place::Pinned
+            | Place::Smart(_) => Vec::new(),
         }
     }
 
@@ -200,6 +212,11 @@ impl Place {
             }
             Place::Drafts(_) | Place::UnifiedDrafts(_) => i18n::folder_role(FolderRole::Drafts),
             Place::Outbox(_) | Place::UnifiedOutbox(_) => Text::key("folder.outbox"),
+            Place::Pinned => Text::key("folder.pinned"),
+            Place::Smart(id) => sidebar
+                .smart(*id)
+                .map(|folder| folder.name.clone().into())
+                .unwrap_or_default(),
         })
     }
 
@@ -215,6 +232,8 @@ impl Place {
             }
             Place::Drafts(_) | Place::UnifiedDrafts(_) => FolderIcon::Role(FolderRole::Drafts),
             Place::Outbox(_) | Place::UnifiedOutbox(_) => FolderIcon::Outbox,
+            Place::Pinned => FolderIcon::Pinned,
+            Place::Smart(_) => FolderIcon::Smart,
         }
     }
 }
@@ -331,6 +350,10 @@ pub enum Source {
     Search(String),
     Drafts(Vec<AccountId>),
     Outbox(Vec<AccountId>),
+    /// Locally pinned messages across all accounts.
+    Pinned,
+    /// Saved local search shown as a virtual folder.
+    Smart(SmartFolder),
 }
 
 impl Source {
@@ -344,6 +367,8 @@ impl Source {
                 | Source::GroupUnified { .. }
                 | Source::Folder(_)
                 | Source::Search(_)
+                | Source::Pinned
+                | Source::Smart(_)
         )
     }
 
@@ -365,7 +390,11 @@ impl Source {
                 .then(|| entry.folders.unified_one(folder).map(|f| f.id))
                 .flatten(),
             Source::Folder(id) => entry.folders.get(*id).map(|f| f.id),
-            Source::Search(_) | Source::Drafts(_) | Source::Outbox(_) => None,
+            Source::Search(_)
+            | Source::Drafts(_)
+            | Source::Outbox(_)
+            | Source::Pinned
+            | Source::Smart(_) => None,
         }
     }
 
@@ -386,6 +415,7 @@ pub fn list_title(
 ) -> Text {
     match source {
         Some(Source::Search(text)) => Text::key("list.results_for").arg("query", text),
+        Some(Source::Smart(folder)) => folder.name.clone().into(),
         _ => place
             .and_then(|place| place.label(accounts, sidebar))
             .unwrap_or_default(),

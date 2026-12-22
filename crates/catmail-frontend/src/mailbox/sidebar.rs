@@ -135,6 +135,8 @@ impl Item {
                 Some(group) => format!("group-{group}-unified-outbox"),
                 None => "unified-outbox".to_owned(),
             },
+            Place::Pinned => "pinned".to_owned(),
+            Place::Smart(id) => format!("smart-{id}"),
         };
         Self {
             place: Some(place),
@@ -210,6 +212,30 @@ pub fn sidebar_groups(
                 });
             }
         }
+    }
+    // Smart folders are fixed local views listed between the reorderable roots and Pin.
+    if !sidebar.smart_folders.is_empty() && !accounts.is_empty() {
+        let items: Vec<Item> = sidebar
+            .smart_folders
+            .iter()
+            .map(|folder| Item::of(Place::Smart(folder.id), accounts, sidebar, 0))
+            .collect();
+        groups.push(Group {
+            key: "smart-folders".to_owned(),
+            heading: None,
+            items: items.into(),
+            labels: Rc::default(),
+        });
+    }
+    // A separate Pin folder for locally pinned messages.
+    if !accounts.is_empty() {
+        let pinned = Item::of(Place::Pinned, accounts, sidebar, 0);
+        groups.push(Group {
+            key: "pinned".to_owned(),
+            heading: None,
+            items: Rc::new([pinned]),
+            labels: Rc::default(),
+        });
     }
     for (ix, entry) in accounts.iter().enumerate() {
         let account = entry.account.id;
@@ -795,6 +821,7 @@ mod tests {
                 &SidebarSettings::default()
             )),
             [
+                "  [folder.pinned]",
                 "user1@example.com -",
                 "  [folder.role.inbox] 3",
                 "  [folder.role.drafts] 2",
@@ -811,14 +838,14 @@ mod tests {
             &Folds::default(),
             &SidebarSettings::default(),
         );
-        assert!(groups[0].items[0].always_count);
-        assert!(!groups[0].items[1].always_count);
+        assert!(groups[1].items[0].always_count);
+        assert!(!groups[1].items[1].always_count);
         entry.outbox.clear();
         let mut folds = Folds::default();
         folds.toggle_folder("folder-13");
         let groups = sidebar_groups(&[entry], &folds, &SidebarSettings::default());
         assert_eq!(
-            shape(&groups)[3..],
+            shape(&groups)[4..],
             [
                 "  [folder.role.sent]",
                 "  [folder.role.trash]",
@@ -826,8 +853,8 @@ mod tests {
             ]
         );
         // Children remain attached on the model so the view can toggle visibility.
-        assert_eq!(groups[0].items[4].children[0].label, "2026");
-        let drafts = &groups[0].items[1];
+        assert_eq!(groups[1].items[4].children[0].label, "2026");
+        let drafts = &groups[1].items[1];
         assert_eq!(drafts.place, Some(Place::Drafts(AccountId(1))));
         assert_eq!(drafts.icon, FolderIcon::Role(FolderRole::Drafts));
         assert_eq!((drafts.account, drafts.folder), (Some(AccountId(1)), None));
@@ -858,13 +885,14 @@ mod tests {
                 "    [folder.role.drafts]",
                 "    Work -",
                 "      Clients",
+                "  [folder.pinned]",
                 "user1@example.com +",
                 "user2@example.com +"
             ]
         );
         // Items and labels remain populated on collapsed groups for view binding.
         let folded = sidebar_groups(&accounts, &folds, &SidebarSettings::default());
-        assert_eq!((folded[2].items.len(), folded[2].labels.len()), (2, 1));
+        assert_eq!((folded[3].items.len(), folded[3].labels.len()), (2, 1));
         assert_eq!(folded[0].items[0].open, Some(true));
         assert_eq!(
             folded[0].items[0].children[0].place,
@@ -902,7 +930,7 @@ mod tests {
                 &accounts,
                 &folds,
                 &SidebarSettings::default()
-            ))[7..],
+            ))[8..],
             [
                 "  [folder.role.inbox] 5",
                 "  [folder.role.drafts]",
@@ -960,6 +988,7 @@ mod tests {
                 "      2026 2",
                 "    Lists -",
                 "      rust",
+                "  [folder.pinned]",
                 "user1@example.com +",
                 "user2@example.com +",
             ]
@@ -1000,8 +1029,13 @@ mod tests {
                 &accounts,
                 &folds,
                 &SidebarSettings::default()
-            ))[5..8],
-            ["    Projects 4 +", "    Lists +", "user1@example.com +"]
+            ))[5..9],
+            [
+                "    Projects 4 +",
+                "    Lists +",
+                "  [folder.pinned]",
+                "user1@example.com +"
+            ]
         );
     }
 
@@ -1009,7 +1043,7 @@ mod tests {
     fn a_level_the_server_didnt_list_is_keyed_by_its_path() {
         let entry = account(1, vec![folder(11, 1, "INBOX"), folder(12, 1, "Lists/rust")]);
         let groups = sidebar_groups(&[entry], &Folds::default(), &SidebarSettings::default());
-        let lists = &groups[0].items[2];
+        let lists = &groups[1].items[2];
         assert_eq!(lists.key, "level-1/Lists");
         assert_eq!((lists.place.clone(), lists.folder), (None, None));
         assert_eq!(lists.children[0].key, "folder-12");
@@ -1254,7 +1288,14 @@ mod tests {
         let groups = sidebar_groups(&accounts, &folds, &sidebar);
         assert_eq!(
             groups.iter().map(|g| g.key.as_str()).collect::<Vec<_>>(),
-            ["inboxes", "group-1", "group-2", "account-1", "account-2"]
+            [
+                "inboxes",
+                "group-1",
+                "group-2",
+                "pinned",
+                "account-1",
+                "account-2"
+            ]
         );
         // Group roots carry no counter; their children are scoped to their accounts.
         let work_group = &groups[1];
@@ -1365,7 +1406,14 @@ mod tests {
         let groups = sidebar_groups(&accounts, &folds, &moved);
         assert_eq!(
             groups.iter().map(|g| g.key.as_str()).collect::<Vec<_>>(),
-            ["group-1", "inboxes", "group-2", "account-1", "account-2"]
+            [
+                "group-1",
+                "inboxes",
+                "group-2",
+                "pinned",
+                "account-1",
+                "account-2"
+            ]
         );
     }
 

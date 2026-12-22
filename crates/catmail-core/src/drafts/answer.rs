@@ -196,6 +196,7 @@ mod tests {
                 snippet: None,
                 flags: Flags::empty(),
                 has_attachments: false,
+                pinned: false,
                 labels: Vec::new(),
                 thread: None,
             },

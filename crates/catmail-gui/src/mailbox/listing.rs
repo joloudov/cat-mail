@@ -299,6 +299,14 @@ pub fn selected_message(w: Window) -> Option<MessageSummary> {
     message(w, selected_id(w)?)
 }
 
+/// Returns every message of the selected message's conversation, oldest first (reactive).
+pub fn thread_messages(w: Window) -> Vec<MessageSummary> {
+    let Some(id) = selected_id(w) else {
+        return Vec::new();
+    };
+    w.local::<Listing>().with(|l| l.thread_messages(id))
+}
+
 /// Returns checked messages in list order (reactive).
 pub fn checked_messages(w: Window) -> Vec<MessageSummary> {
     w.local::<Checked>()

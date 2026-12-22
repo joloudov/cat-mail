@@ -82,6 +82,7 @@ touched、columns
 - 移动得到新的 UID：服务器给出 COPYUID 时同一行改为新的（文件夹, UID），否则旧行删除、同步时成为
   新的一行。本地移动过来、服务器还没移动的行 `uid` 为空。
 - 普通账户上不同文件夹里的副本不关联：`EMAILID`（RFC 8474）相同的副本 flags 仍各自独立，只能用于分组。
+- **本地置顶与智能搜索**：`pinned_messages`（迁移 `0003_send_later_and_pins.sql`，随 `messages` 级联删除，属于缓存而不进设置备份）保存消息的本地 Pin 状态，`MessageSummary::pinned` 由摘要查询的 `EXISTS` 带出；`Messages::set_pinned` / `list_pinned` 服务单独的 Pin 文件夹。`SearchQuery` 支持 `has_attachments` 与 `since`，且文本为空但带标记/附件/时间条件时仍可筛选（侧栏智能文件夹），空文本且无任何条件时仍返回空。`outbox.scheduled_at` 保留用户预约/撤销延迟时间，供 `bring_forward` 和界面显示区分。
 - **先存下、还没有用到的列**：`internal_date`（INTERNALDATE 本身；`date` 仍是 Date 头，没有时才用它）。
   同步本来就取到了它，存下只多几十个字节；不存的话，以后要用就得让每个用户把所有邮件的头重新拉一遍，加列
   本身反而便宜。列表现在按 Date 头排序，它由发件人填写，日期写在未来的邮件会一直排在最前，要改成按收信时间

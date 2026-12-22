@@ -50,10 +50,13 @@ pub use self::locals::{Scope, Window};
 /// Runs a future on the main thread's loop, from the main thread.
 pub use self::toolkit::spawn;
 
+use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError};
+use std::time::Duration;
 
-use catmail_core::MailClient;
+use catmail_core::{DraftId, MailClient, OutboxId};
+use catmail_frontend::composer::{ComposeFrom, UNDO_SEND_SECONDS};
 use catmail_frontend::i18n::Text;
 use catmail_frontend::mailbox::{Ask, Asks, Destination, Place};
 use catmail_frontend::settings::mcp;
@@ -411,4 +414,75 @@ fn reset() {
     *lock(&ASKS) = Asks::new();
     *lock(&JOBS) = None;
     MCP_STATUS.set(mcp::Status::Off);
+}
+
+thread_local! {
+    /// The main mailbox window while open, for toasts triggered from composer windows.
+    static MAIN_VIEW: RefCell<Option<Window>> = const { RefCell::new(None) };
+    /// Sent notices waiting for the main window to open.
+    static PENDING_SENT: RefCell<Vec<(DraftId, OutboxId, bool)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Records the main window view for notices shown after a composer closes.
+pub(crate) fn set_main_view(view: Option<Window>) {
+    MAIN_VIEW.with(|v| *v.borrow_mut() = view);
+}
+
+/// Shows a "sent / scheduled" toast with Undo in the main window, restoring the draft if
+/// clicked before the SMTP attempt begins.
+pub fn notify_sent(draft: DraftId, outbox: OutboxId, scheduled: bool) {
+    let shown = MAIN_VIEW.with(|view| *view.borrow());
+    match shown {
+        Some(w) => show_sent(w, draft, outbox, scheduled),
+        None => PENDING_SENT.with(|p| p.borrow_mut().push((draft, outbox, scheduled))),
+    }
+}
+
+/// Shows any sent notices queued while no main window was open.
+pub fn flush_sent_notices(w: Window) {
+    let pending: Vec<_> = PENDING_SENT.with(|p| std::mem::take(&mut *p.borrow_mut()));
+    for (draft, outbox, scheduled) in pending {
+        show_sent(w, draft, outbox, scheduled);
+    }
+}
+
+fn show_sent(w: Window, draft: DraftId, outbox: OutboxId, scheduled: bool) {
+    let key = if scheduled {
+        "toast.message_scheduled"
+    } else {
+        "toast.message_sent"
+    };
+    crate::toast::notify_offering_for(
+        w,
+        crate::toast::Level::Info,
+        i18n::key(key),
+        i18n::key("common.undo"),
+        Duration::from_secs(UNDO_SEND_SECONDS as u64),
+        move || {
+            w.spawn(async move {
+                match crate::engine::client().cancel_outbox(outbox).await {
+                    Ok(_) => {
+                        crate::mailbox::compose::open(w, ComposeFrom::Draft(draft));
+                    }
+                    Err(e) => {
+                        crate::toast::report(w, i18n::key("error.undo_send"), e);
+                    }
+                }
+            });
+        },
+    );
+}
+
+/// Starts a native drag of the local file at `path` out of the active window, if the
+/// platform supports file drag sources (macOS). Returns whether a drag was started.
+pub fn drag_file(path: &std::path::Path) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        self::appkit::drag_file(path)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = path;
+        false
+    }
 }

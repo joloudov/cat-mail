@@ -490,6 +490,7 @@ pub(crate) struct JsonOutboxEntry {
     status: &'static str,
     attempts: u32,
     next_attempt_at: Option<String>,
+    scheduled_at: Option<String>,
     last_error: Option<String>,
     created_at: Option<String>,
 }
@@ -507,6 +508,7 @@ impl From<&OutboxEntry> for JsonOutboxEntry {
             status: e.status.as_str(),
             attempts: e.attempts,
             next_attempt_at: e.next_attempt_at.and_then(time),
+            scheduled_at: e.scheduled_at.and_then(time),
             last_error: e.last_error.clone(),
             created_at: time(e.created_at),
         }
@@ -987,6 +989,7 @@ mod tests {
             snippet: Some("本周".into()),
             flags: Flags::SEEN | Flags::FLAGGED,
             has_attachments: true,
+            pinned: false,
             labels: vec![FolderId(5)],
             thread: None,
         };
@@ -1116,6 +1119,7 @@ mod tests {
             status: OutboxStatus::Unknown,
             attempts: 1,
             next_attempt_at: None,
+            scheduled_at: None,
             last_error: Some("connection lost".into()),
             created_at: 0,
         };
@@ -1172,6 +1176,7 @@ mod tests {
                 "status": "unknown",
                 "attempts": 1,
                 "next_attempt_at": null,
+                "scheduled_at": null,
                 "last_error": "connection lost",
                 "created_at": "1970-01-01T00:00:00Z",
             })

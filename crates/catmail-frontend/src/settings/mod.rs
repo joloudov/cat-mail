@@ -15,6 +15,7 @@ pub mod backup;
 pub mod layout;
 pub mod mcp;
 pub mod sidebar;
+pub mod templates;
 pub mod theme;
 pub mod watched;
 
@@ -28,6 +29,7 @@ use serde_json::{Map, Value};
 use crate::i18n::{Language, Text};
 use layout::{PaneWidths, WindowPlacement};
 use sidebar::SidebarSettings;
+pub use templates::MailTemplate;
 use theme::{DEFAULT_DARK, DEFAULT_LIGHT};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -105,6 +107,10 @@ pub struct Settings {
     pub window_placement: Option<WindowPlacement>,
     /// User-defined account groups and sidebar root ordering.
     pub sidebar: SidebarSettings,
+    /// Saved message templates and quick replies.
+    pub templates: Vec<MailTemplate>,
+    /// Next template id counter preserved across removals.
+    pub next_template_id: u64,
 }
 
 /// Settings for the app-hosted MCP server ([`mcp`]); `catmail serve` uses CLI flags
@@ -142,6 +148,8 @@ impl Default for Settings {
             panes: PaneWidths::default(),
             window_placement: None,
             sidebar: SidebarSettings::default(),
+            templates: Vec::new(),
+            next_template_id: 1,
         }
     }
 }
@@ -448,6 +456,7 @@ mod tests {
                 all_inboxes_open: false,
                 accounts_open: false,
                 collapsed_groups: vec![sidebar::GroupId(1)],
+                smart_folders: Vec::new(),
             },
             ..Settings::default()
         };
@@ -586,6 +595,21 @@ mod tests {
         file.write_pending();
         std::fs::set_permissions(file.path(), mode(0o600)).unwrap();
         assert_eq!(file.load().dark_theme, "Nord");
+    }
+
+    #[test]
+    fn templates_are_added_updated_and_removed() {
+        let mut settings = Settings::default();
+        let id = settings.add_template("Invoice".into(), "Invoice {n}".into(), "Hello".into());
+        assert_eq!(id, 1);
+        assert_eq!(settings.template(id).unwrap().body, "Hello");
+        assert!(settings.update_template(id, "Invoice".into(), "Invoice".into(), "Hi".into()));
+        assert_eq!(settings.template(id).unwrap().body, "Hi");
+        let second = settings.add_template("Reply".into(), String::new(), "Thanks".into());
+        assert_eq!(second, 2);
+        assert!(settings.remove_template(second));
+        assert!(!settings.remove_template(second));
+        assert_eq!(settings.templates.len(), 1);
     }
 
     #[test]

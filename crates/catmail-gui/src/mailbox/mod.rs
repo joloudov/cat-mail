@@ -120,6 +120,7 @@ fn failed(w: Window, failure: crate::engine::Failure) -> impl IntoElement {
 }
 
 fn mailbox(w: Window) -> impl IntoElement {
+    shell::flush_sent_notices(w);
     sidebar::load(w);
     // Report any server-refused changes that settled while no window was open.
     commands::report_refused_changes(w);

@@ -17,14 +17,16 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use catmail_core::{
-    DraftAttachment, DraftAttachmentId, DraftEditor, DraftId, Event, Identity, IdentityId, NewFile,
-    RecvError, named_as_image,
+    Address, DraftAttachment, DraftAttachmentId, DraftEditor, DraftId, Event, Identity, IdentityId,
+    NewFile, RecvError, format_addresses, named_as_image,
 };
 use catmail_frontend::composer::rich_text::link_href;
 use catmail_frontend::composer::{
     AfterAttachment, AfterSave, Closing, Field, FieldError, Fields, Finish, Lifecycle, Opening,
-    SAVE_DELAY, SaveStatus, Sender, Written, discard_confirm, error_text, senders, unsendable,
+    SAVE_DELAY, SaveStatus, Sender, UNDO_SEND_SECONDS, Written, discard_confirm, error_text,
+    senders, unsendable,
 };
+use catmail_frontend::format;
 use futures_channel::mpsc;
 use nsh_base::rich_editor::view::RichEditorPastedFiles;
 use nsh_core::element::desktop::MenuItem;
@@ -111,6 +113,21 @@ struct Shown {
     /// Field to focus automatically when the Cc and Bcc rows expand.
     cc_bcc_focus: Option<Field>,
 }
+
+/// Recipient autocomplete dropdown state for one header field.
+#[derive(Clone, Default, PartialEq)]
+struct SuggestionState {
+    field: Option<Field>,
+    token: String,
+    items: Vec<Address>,
+    chosen: usize,
+    generation: u64,
+}
+
+/// When the pending Send should go out (Unix seconds), or `None` for immediate send with
+/// undo delay.
+#[derive(Clone, Copy, Default)]
+struct Scheduled(Option<i64>);
 
 /// Non-inline attachments shown in the attachment strip (excludes inline body images).
 #[derive(Clone, Default)]
@@ -251,11 +268,167 @@ fn save(w: Window) {
 }
 
 fn send(w: Window) {
+    send_when(w, None);
+}
+
+fn send_at(w: Window, at: i64) {
+    send_when(w, Some(at));
+}
+
+fn send_when(w: Window, at: Option<i64>) {
+    if untracked(move || ending(w)) {
+        return;
+    }
     let (written, problem) = written(w);
     match unsendable(&written, problem) {
         Some(problem) => show_field_error(w, problem),
-        None => finish(w, Finish::Send),
+        None => {
+            w.local::<Scheduled>().set(Scheduled(at));
+            finish(w, Finish::Send);
+        }
     }
+}
+
+/// Fetches recipient suggestions for the trailing comma-separated token in `text`.
+fn suggest(w: Window, field: Field, text: &str) {
+    let token = text
+        .rsplit([',', ';'])
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_owned();
+    w.local::<SuggestionState>().update(|s| {
+        s.generation = s.generation.wrapping_add(1);
+        s.chosen = 0;
+        if token.is_empty() {
+            s.field = None;
+            s.token.clear();
+            s.items.clear();
+        } else {
+            s.field = Some(field);
+            s.token = token.clone();
+        }
+    });
+    let generation = w
+        .local::<SuggestionState>()
+        .with_untracked(|s| s.generation);
+    if token.is_empty() {
+        return;
+    }
+    w.spawn(async move {
+        timer(std::time::Duration::from_millis(120)).await;
+        let Ok(items) = client().suggest_recipients(&token, 8).await else {
+            return;
+        };
+        w.local::<SuggestionState>().update(|s| {
+            if s.generation == generation && s.field == Some(field) && s.token == token {
+                s.items = items;
+                s.chosen = 0;
+            }
+        });
+    });
+}
+
+fn hide_suggestions(w: Window) {
+    w.local::<SuggestionState>().update(|s| {
+        s.generation = s.generation.wrapping_add(1);
+        s.field = None;
+        s.token.clear();
+        s.items.clear();
+        s.chosen = 0;
+    });
+}
+
+/// Replaces the active token in `field` with the selected `address`.
+fn choose_suggestion(w: Window, field: Field, address: Address) {
+    let formatted = format_addresses(std::slice::from_ref(&address));
+    let typed = w.local::<Typed>();
+    typed.update(|t| {
+        let text = match field {
+            Field::To => &mut t.to,
+            Field::Cc => &mut t.cc,
+            Field::Bcc => &mut t.bcc,
+        };
+        let start = text.rfind([',', ';']).map(|i| i + 1).unwrap_or(0);
+        let prefix = text[..start].trim_end();
+        *text = if prefix.is_empty() {
+            formatted.clone()
+        } else {
+            format!("{prefix} {formatted}")
+        };
+    });
+    hide_suggestions(w);
+    changed(w);
+    focus(w, field);
+}
+
+/// Chooses the currently highlighted suggestion (Enter in an address field).
+fn choose_highlighted(w: Window, field: Field) {
+    let chosen = w.local::<SuggestionState>().with(|s| {
+        (s.field == Some(field))
+            .then(|| {
+                s.items
+                    .get(s.chosen.min(s.items.len().saturating_sub(1)))
+                    .cloned()
+            })
+            .flatten()
+    });
+    if let Some(address) = chosen {
+        choose_suggestion(w, field, address);
+    }
+}
+
+/// Applies the chosen template's subject and body to the draft.
+/// Opens the saved-templates menu and applies the chosen template to the draft.
+fn choose_template(w: Window) {
+    if untracked(move || ending(w)) {
+        return;
+    }
+    let templates = shell::settings().templates;
+    if templates.is_empty() {
+        return;
+    }
+    let items = templates
+        .into_iter()
+        .map(|template| {
+            let id = template.id;
+            MenuItem::new(template.name).on_select(move || apply_template(w, id))
+        })
+        .collect();
+    w.open_menu(items);
+}
+
+fn apply_template(w: Window, id: u64) {
+    let Some(template) = shell::settings().templates.into_iter().find(|t| t.id == id) else {
+        return;
+    };
+    let mut subject_changed = false;
+    if !template.subject.trim().is_empty() {
+        w.local::<Typed>().update(|t| {
+            if t.subject != template.subject {
+                t.subject = template.subject.clone();
+                subject_changed = true;
+            }
+        });
+    }
+    if !template.body.is_empty() {
+        rich(w).insert_text(&template.body);
+    }
+    if subject_changed || !template.body.is_empty() {
+        changed(w);
+    }
+}
+
+/// Opens the send-later menu with preset times in the user's time zone.
+fn choose_send_later(w: Window) {
+    if untracked(move || ending(w)) {
+        return;
+    }
+    let items = format::send_later_options(&crate::clock::clock(w))
+        .into_iter()
+        .map(|(label, at)| MenuItem::new(i18n::text_now(&label)).on_select(move || send_at(w, at)))
+        .collect();
+    w.open_menu(items);
 }
 
 /// Handles a window close request, saving pending edits or flagging invalid addresses first.
@@ -305,9 +478,27 @@ fn run_finish(w: Window) {
     sync(w);
     let editor = editor(w);
     w.spawn(async move {
-        let result = steps.run(&client(), &editor, written).await;
-        match with_life(w, |l| l.finish_ended(result.map_err(|e| e.to_string()))) {
-            Ok(()) => close_window(w),
+        let chosen = w.local::<Scheduled>().with_untracked(|s| s.0);
+        let send_at = steps.send.then(|| {
+            chosen.unwrap_or_else(|| {
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_secs() as i64)
+                    + UNDO_SEND_SECONDS
+            })
+        });
+        let result = steps
+            .run(&client(), &editor, written, send_at)
+            .await
+            .map_err(|e| e.to_string());
+        let sent = result.as_ref().ok().and_then(Option::clone);
+        match with_life(w, |l| l.finish_ended(result.map(drop))) {
+            Ok(()) => {
+                if let Some(entry) = sent {
+                    shell::notify_sent(editor.draft(), entry.id, chosen.is_some());
+                }
+                close_window(w);
+            }
             Err(e) => {
                 shell::stop_closing_all();
                 w.local::<Shown>().update(|s| s.error = Some(e));

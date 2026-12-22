@@ -18,6 +18,8 @@ mod appearance;
 mod reading;
 mod rule_order;
 mod rules;
+mod smart;
+mod templates;
 
 use catmail_frontend::settings::{DEFAULT_TEXT_SIZE, Settings};
 use catmail_frontend::system::autostart::{self, State};
@@ -98,6 +100,8 @@ pub fn open(w: Window) {
         Ok("accounts") => Section::Accounts,
         Ok("reading") => Section::Reading,
         Ok("rules") => Section::Rules,
+        Ok("templates") => Section::Templates,
+        Ok("smart") => Section::Smart,
         Ok("agents") => Section::Agents,
         Ok("about") => Section::About,
         _ => Section::General,
@@ -123,17 +127,25 @@ enum Section {
     Accounts,
     Reading,
     Rules,
+    Templates,
+    Smart,
     Agents,
     About,
 }
 
 impl Section {
-    const ALL: [(Section, &'static str, Icon); 7] = [
+    const ALL: [(Section, &'static str, Icon); 9] = [
         (Section::General, "settings.nav.general", Icon::Cog6Tooth),
         (Section::Appearance, "settings.nav.appearance", Icon::Swatch),
         (Section::Accounts, "settings.nav.accounts", Icon::UserCircle),
         (Section::Reading, "settings.nav.reading", Icon::EnvelopeOpen),
         (Section::Rules, "settings.nav.rules", Icon::Funnel),
+        (
+            Section::Templates,
+            "settings.nav.templates",
+            Icon::DocumentText,
+        ),
+        (Section::Smart, "settings.nav.smart", Icon::Funnel),
         (Section::Agents, "settings.nav.agents", Icon::Sparkles),
         (
             Section::About,
@@ -178,6 +190,8 @@ fn settings_dialog(w: Window) -> impl IntoElement {
             Section::Accounts => accounts_section(w).into_element(),
             Section::Reading => reading::reading(w).into_element(),
             Section::Rules => rules::rules(w).into_element(),
+            Section::Templates => templates::templates(w).into_element(),
+            Section::Smart => smart::smart_folders(w).into_element(),
             Section::Agents => agents::agents(w).into_element(),
             Section::About => about::about().into_element(),
         })

@@ -13,8 +13,11 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
 use catmail_core::html::Image;
-use catmail_core::{Attachment, MessageId, safe_filename};
+use catmail_core::{Attachment, AttachmentId, MessageId, safe_filename};
 use catmail_frontend::html::{RemoteImages, browser_page};
 use catmail_frontend::mailbox::reader::{self, Header};
 use nsh_core::element::{ElementRef, Spawned, open_path, pick_save_path};
@@ -23,9 +26,9 @@ use nsh_core::prelude::*;
 
 use crate::engine::client;
 use crate::mailbox::listing;
-use crate::shell::Window;
 use crate::shell::i18n;
 use crate::shell::tasks::off_thread;
+use crate::shell::{self, Window};
 use crate::toast::{Level, notify, report};
 use crate::web;
 
@@ -379,4 +382,316 @@ fn open_in_browser(w: Window) {
             }
         }
     });
+}
+
+/// Window-local attachment drag gesture and cached temporary files for macOS drag-out.
+#[derive(Clone, Default)]
+pub(super) struct AttachmentDrag {
+    pressed: Option<AttachmentId>,
+    start: Option<(f32, f32)>,
+    triggered: bool,
+    ready: HashMap<AttachmentId, PathBuf>,
+    suppress_click: bool,
+}
+
+#[cfg(test)]
+fn extension_for(attachment: &Attachment) -> String {
+    if let Some(name) = &attachment.filename
+        && let Some(ext) = Path::new(name).extension().and_then(|e| e.to_str())
+        && !ext.is_empty()
+        && ext.chars().all(|c| c.is_ascii_alphanumeric())
+    {
+        return ext.to_ascii_lowercase();
+    }
+    attachment
+        .mime_type
+        .split_once('/')
+        .map(|(_, sub)| sub.split([';', '+']).next().unwrap_or("bin"))
+        .filter(|sub| !sub.is_empty() && sub.chars().all(|c| c.is_ascii_alphanumeric()))
+        .unwrap_or("bin")
+        .to_ascii_lowercase()
+}
+
+/// Returns whether a click after a drag should be suppressed, clearing the flag.
+pub(super) fn take_suppressed_click(w: Window) -> bool {
+    let flag = w
+        .local::<AttachmentDrag>()
+        .with_untracked(|s| s.suppress_click);
+    if flag {
+        w.local::<AttachmentDrag>()
+            .update(|s| s.suppress_click = false);
+    }
+    flag
+}
+
+/// Opens an attachment in the OS preview (Quick Look on macOS, default app elsewhere).
+pub(super) fn preview_attachment(w: Window, attachment: Attachment) {
+    if take_suppressed_click(w) {
+        return;
+    }
+    let id = attachment.id;
+    let name = safe_filename(attachment.filename.as_deref(), "attachment");
+    w.spawn(async move {
+        let bytes = match client().attachment_content(id).await {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                report(w, i18n::key("error.preview_attachment"), e);
+                return;
+            }
+        };
+        let path = match client().hand_off_as(&name, bytes).await {
+            Ok(path) => path,
+            Err(e) => {
+                report(w, i18n::key("error.preview_attachment"), e);
+                return;
+            }
+        };
+        #[cfg(target_os = "macos")]
+        {
+            use std::process::{Command, Stdio};
+            if Command::new("qlmanage")
+                .arg("-p")
+                .arg(&path)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .is_ok()
+            {
+                return;
+            }
+        }
+        if let Err(e) = open_path(path).await {
+            notify(
+                w,
+                Level::Error,
+                i18n::key("error.preview_attachment").arg("error", e),
+            );
+        }
+    });
+}
+
+/// Prompts for a destination folder and saves all file attachments there.
+pub(super) fn save_all_attachments(w: Window) {
+    let attachments = w
+        .local::<Reading>()
+        .with_untracked(|r| r.attachments.clone());
+    if attachments.is_empty() {
+        return;
+    }
+    let picked = pick_paths(
+        nsh_core::file_dialog::OpenDialog::folders()
+            .multiple(false)
+            .button_label(i18n::t_now("reader.save_all_choose")),
+    );
+    w.spawn(async move {
+        let folder = match picked.await {
+            Ok(Some(paths)) => match paths.into_iter().next() {
+                Some(path) => path,
+                None => return,
+            },
+            Ok(None) => return,
+            Err(e) => {
+                report(w, i18n::key("error.save_attachment"), e);
+                return;
+            }
+        };
+        let mut saved = 0usize;
+        for attachment in attachments {
+            let name = safe_filename(attachment.filename.as_deref(), "attachment");
+            let bytes = match client().attachment_content(attachment.id).await {
+                Ok(bytes) => bytes,
+                Err(e) => {
+                    report(w, i18n::key("error.save_attachment").arg("name", &name), e);
+                    continue;
+                }
+            };
+            let dest = unique_path(&folder, &name);
+            let to = dest.clone();
+            let written = off_thread(move || std::fs::write(&to, bytes))
+                .await
+                .unwrap_or_else(|| Err(std::io::Error::other("the writer went away")));
+            match written {
+                Ok(()) => saved += 1,
+                Err(e) => {
+                    tracing::warn!(path = %dest.display(), error = %e, "couldn't save an attachment");
+                    crate::toast::notify(
+                        w,
+                        Level::Error,
+                        i18n::key("error.write_file")
+                            .arg("path", dest.display().to_string())
+                            .arg("error", e.to_string()),
+                    );
+                }
+            }
+        }
+        if saved > 0 {
+            notify(
+                w,
+                Level::Info,
+                i18n::key("reader.saved_attachments").arg("count", saved),
+            );
+        }
+    });
+}
+
+fn unique_path(dir: &Path, name: &str) -> PathBuf {
+    let first = dir.join(name);
+    if !first.exists() {
+        return first;
+    }
+    let path = Path::new(name);
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or(name);
+    let ext = path.extension().and_then(|s| s.to_str());
+    for n in 2..1000 {
+        let candidate = match ext {
+            Some(ext) => dir.join(format!("{stem} ({n}).{ext}")),
+            None => dir.join(format!("{stem} ({n})")),
+        };
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    dir.join(format!("{name}-new"))
+}
+
+/// Starts tracking a pointer press on an attachment for drag-out.
+pub(super) fn drag_pressed(w: Window, attachment: Attachment, event: &PressEvent) {
+    let id = attachment.id;
+    w.local::<AttachmentDrag>().update(|s| {
+        s.pressed = Some(id);
+        s.start = Some((event.page_position.x.0, event.page_position.y.0));
+        s.triggered = false;
+        s.suppress_click = false;
+    });
+    if w.local::<AttachmentDrag>()
+        .with_untracked(|s| s.ready.contains_key(&id))
+    {
+        return;
+    }
+    let name = safe_filename(attachment.filename.as_deref(), "attachment");
+    w.spawn(async move {
+        let Ok(bytes) = client().attachment_content(id).await else {
+            return;
+        };
+        let Ok(path) = client().hand_off_as(&name, bytes).await else {
+            return;
+        };
+        w.local::<AttachmentDrag>().update(|s| {
+            s.ready.insert(id, path.clone());
+        });
+        let launch = w
+            .local::<AttachmentDrag>()
+            .with_untracked(|s| s.pressed == Some(id) && s.triggered && !s.suppress_click);
+        if launch && shell::drag_file(&path) {
+            w.local::<AttachmentDrag>().update(|s| {
+                s.suppress_click = true;
+                s.pressed = None;
+                s.start = None;
+                s.triggered = false;
+            });
+        }
+    });
+}
+
+/// Tracks pointer motion while an attachment press is held; starts a native drag past a
+/// small threshold.
+pub(super) fn drag_moved(w: Window, event: &MouseEvent) {
+    if event.pressed_button.is_none() {
+        return;
+    }
+    let x = event.page_position.x.0;
+    let y = event.page_position.y.0;
+    let candidate = w.local::<AttachmentDrag>().with_untracked(|s| {
+        if s.triggered {
+            return None;
+        }
+        let (sx, sy) = s.start?;
+        if (x - sx).powi(2) + (y - sy).powi(2) < 36.0 {
+            return None;
+        }
+        let id = s.pressed?;
+        Some((id, s.ready.get(&id).cloned()))
+    });
+    let Some((id, path)) = candidate else {
+        return;
+    };
+    w.local::<AttachmentDrag>().update(|s| s.triggered = true);
+    if let Some(path) = path {
+        if shell::drag_file(&path) {
+            w.local::<AttachmentDrag>().update(|s| {
+                s.suppress_click = true;
+                s.pressed = None;
+                s.start = None;
+                s.triggered = false;
+            });
+        } else {
+            let _ = id;
+            w.local::<AttachmentDrag>().update(|s| {
+                s.pressed = None;
+                s.start = None;
+                s.triggered = false;
+            });
+        }
+    }
+}
+
+/// Clears pending attachment drag state when the pointer button is released.
+pub(super) fn drag_released(w: Window) {
+    w.local::<AttachmentDrag>().update(|s| {
+        s.pressed = None;
+        s.start = None;
+        s.triggered = false;
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn attachment_extensions_come_from_the_name_or_mime_type() {
+        let attachment = |filename: Option<&str>, mime: &str| Attachment {
+            id: AttachmentId(1),
+            message_id: MessageId(1),
+            filename: filename.map(str::to_owned),
+            mime_type: mime.into(),
+            size: None,
+            content_id: None,
+            inline: false,
+            downloaded: true,
+        };
+        assert_eq!(
+            extension_for(&attachment(Some("Report.PDF"), "application/pdf")),
+            "pdf"
+        );
+        assert_eq!(extension_for(&attachment(None, "image/png")), "png");
+        assert_eq!(
+            extension_for(&attachment(Some("noext"), "text/plain; charset=utf-8")),
+            "plain"
+        );
+        assert_eq!(
+            extension_for(&attachment(Some("../odd.file"), "application/octet-stream")),
+            "file"
+        );
+    }
+
+    #[test]
+    fn saving_all_avoids_overwriting_existing_files() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(
+            unique_path(dir.path(), "note.txt"),
+            dir.path().join("note.txt")
+        );
+        std::fs::write(dir.path().join("note.txt"), b"old").unwrap();
+        assert_eq!(
+            unique_path(dir.path(), "note.txt"),
+            dir.path().join("note (2).txt")
+        );
+        std::fs::write(dir.path().join("note (2).txt"), b"old").unwrap();
+        assert_eq!(
+            unique_path(dir.path(), "note.txt"),
+            dir.path().join("note (3).txt")
+        );
+    }
 }
