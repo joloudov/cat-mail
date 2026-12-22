@@ -431,6 +431,7 @@ mod tests {
                 }],
                 all_inboxes_before: 0,
                 all_inboxes_open: false,
+                accounts_open: false,
                 collapsed_groups: vec![sidebar::GroupId(1)],
             },
             ..Settings::default()

@@ -260,6 +260,24 @@ pub fn sidebar(w: Window) -> impl IntoElement {
             })
         })
     });
+    let roots = computed(move || {
+        groups
+            .get()
+            .into_iter()
+            .filter(|group| group.heading.is_none())
+            .collect::<Vec<_>>()
+    });
+    let accounts = computed(move || {
+        groups
+            .get()
+            .into_iter()
+            .filter(|group| group.heading.is_some())
+            .collect::<Vec<_>>()
+    });
+    let accounts_open = computed(move || {
+        w.local::<settings::Prefs>()
+            .with(|prefs| prefs.0.sidebar.accounts_open)
+    });
     let note = computed(move || {
         w.local::<Accounts>()
             .with(|a| mailbox::connection_note(a.list()))
@@ -299,11 +317,28 @@ pub fn sidebar(w: Window) -> impl IntoElement {
                 .flex_1()
                 .test_id("sidebar-scroll")
                 .on_context_menu(move |_: &ContextMenuEvent| group_menu(w, None))
-                .child(view().px(px(12.0)).py(px(12.0)).child(each(
-                    move || groups.get(),
-                    |group| group.key.clone(),
-                    move |g, _| group(w, g),
-                ))),
+                .child(
+                    view()
+                        .px(px(12.0))
+                        .py(px(12.0))
+                        .child(each(
+                            move || roots.get(),
+                            |group| group.key.clone(),
+                            move |g, _| group(w, g),
+                        ))
+                        .child(when(
+                            move || !accounts.get().is_empty(),
+                            move || {
+                                motion::fold(move || accounts_open.get())
+                                    .child(accounts_header(w))
+                                    .content(view().child(each(
+                                        move || accounts.get(),
+                                        |group| group.key.clone(),
+                                        move |g, _| group(w, g),
+                                    )))
+                            },
+                        )),
+                ),
         )
         .child(
             view()
@@ -394,6 +429,46 @@ fn title(label: impl Label) -> View {
     )
 }
 
+/// Header of the Accounts section with a fold button that hides or shows every account.
+fn accounts_header(w: Window) -> View {
+    let open = move || {
+        w.local::<settings::Prefs>()
+            .with(|prefs| prefs.0.sidebar.accounts_open)
+    };
+    let toggle = move || {
+        shell::update_settings(|settings| {
+            settings.sidebar.accounts_open = !settings.sidebar.accounts_open;
+        });
+    };
+    view()
+        .h(px(32.0))
+        .px(px(8.0))
+        .flex_row()
+        .items_center()
+        .gap(px(4.0))
+        .rounded(px(6.0))
+        .hover(|s| s.bg(menu_item_background(|| false, true)))
+        .on_press(toggle)
+        .focusable(false)
+        .child(view().w(px(20.0)).flex_shrink_0())
+        .child(
+            text(|| i18n::t("sidebar.accounts"))
+                .flex_1()
+                .text_center()
+                .text_xs()
+                .text_color(move || theme().sidebar_foreground.opacity(0.7)),
+        )
+        .child(
+            fold_button(
+                open,
+                move || fold_label(open(), &i18n::t("sidebar.accounts")),
+                Size::Row,
+                toggle,
+            )
+            .mr(px(-4.0)),
+        )
+}
+
 fn menu(w: Window, items: impl Fn() -> Vec<Item> + 'static) -> View {
     view().gap(px(8.0)).child(each(
         items,
@@ -429,7 +504,6 @@ fn heading(w: Window, group: ReadSignal<Group>) -> View {
     };
     view()
         .pt(move || px(if first() { 0.0 } else { 8.0 }))
-        .child(when(first, || title(i18n::key("sidebar.accounts"))))
         .child(
             view()
                 .h(px(32.0))

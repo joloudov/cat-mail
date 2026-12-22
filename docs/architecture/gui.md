@@ -252,7 +252,7 @@ Read"（对账户里的普通文件夹也一样）：取该地点匹配的所有
   减弱动态效果时立即收起、展开。
 - **右键菜单**新建、重命名、删除文件夹和标签，F2 重命名选中的（见[文件夹与标签的管理](folders.md#界面)）；
   文件夹行和统一文件夹还有 "Mark All as Read"。账户标题有 "New folder" 和 "Add to group" 子菜单；分组标题和
-  侧栏空白处有 "New group"，分组标题另有改名和删除。菜单是原生的 `popup_menu`，删除确认是应用的确认对话框（`form::confirmed`）。
+  侧栏空白处有 "New group"，分组标题另有改名和删除。菜单是原生的 `popup_menu`，删除确认是应用的确认对话框（`form::confirmed`）。Accounts 小节标题右侧也有同样的折叠箭头（`sidebar.accounts_open`，隐藏/显示所有账户标题及其文件夹，状态写入设置）。
 - 顶部是 Compose（Ctrl+N），底部是 Settings 和一行连接问题（登录被拒、超出下载限额、连不上、发不出去；
   发不出去时列出每个发不出的地址），截断时悬停显示全文；Flatpak 或 Windows 版有更新时，这一行最后是更新的按钮
   （见[后台运行](background.md#更新flatpak)、[Windows](background.md#更新windows)）。
@@ -555,7 +555,7 @@ From 是条目实际发出用的身份（`OutboxEntry::identity`），叫法和�
   `catmail_frontend::settings::layout` 自己的几何类型记在这里，不让 frontend 依赖 nsh。主窗口打开时把保存的
   placement 交给 nsh（`set_placement`），移动、缩放或切换模式后（`on_bounds_change` / `on_mode_change`）以及
   关闭时写回；加载时把越界的栏宽夹到范围内，无效的窗口位置忽略而用默认大小。侧栏设置（`sidebar.groups`、
-  `all_inboxes_before`、`all_inboxes_open`、`collapsed_groups`）在 `catmail_frontend::settings::sidebar`：分组
+  `all_inboxes_before`、`all_inboxes_open`、`accounts_open`、`collapsed_groups`）在 `catmail_frontend::settings::sidebar`：分组
   列表按根顺序保存，`all_inboxes_before` 是 All Inboxes 前面的分组数，所以拖动重排只需要改这两个字段；加载账户
   列表时清掉组里已不存在的账户，分组被删或选中组的地点不再存在时侧栏回到默认起始处。
 - 配置目录（设置文件所在的目录）只由外壳持有（它的 `SettingsFile`）。别的部分要在里面放东西时（MCP 的 token、

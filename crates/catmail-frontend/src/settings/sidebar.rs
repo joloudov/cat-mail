@@ -58,6 +58,8 @@ pub struct SidebarSettings {
     pub all_inboxes_before: usize,
     /// Whether All Inboxes is expanded.
     pub all_inboxes_open: bool,
+    /// Whether the Accounts section is expanded.
+    pub accounts_open: bool,
     /// Custom groups currently collapsed by the user; unlisted groups start expanded.
     pub collapsed_groups: Vec<GroupId>,
 }
@@ -68,6 +70,7 @@ impl Default for SidebarSettings {
             groups: Vec::new(),
             all_inboxes_before: 0,
             all_inboxes_open: true,
+            accounts_open: true,
             collapsed_groups: Vec::new(),
         }
     }
@@ -342,6 +345,7 @@ mod tests {
     fn sidebar_settings_default_and_round_trip_through_json() {
         let defaults = SidebarSettings::default();
         assert!(defaults.all_inboxes_open);
+        assert!(defaults.accounts_open);
         assert_eq!(
             serde_json::from_str::<SidebarSettings>("{}").unwrap(),
             defaults

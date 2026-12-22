@@ -67,7 +67,7 @@ pub struct Group {
 pub struct Heading {
     pub account: AccountId,
     pub email: String,
-    /// True for the first account, which carries the section title above it.
+    /// True for the first account, which has no top gap below the Accounts header.
     pub first: bool,
     /// Account-level warning shown even while collapsed (for example, hidden All Mail).
     pub note: Option<Text>,

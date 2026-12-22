@@ -3,6 +3,7 @@
 use catmail_testkit::{FakeMailbox, ServerState};
 
 use super::{QUESTION, TestMail, WAIT, answer, wait_until};
+use crate::shell;
 
 #[test]
 fn folders_are_made_renamed_and_deleted_from_the_sidebar() {
@@ -41,6 +42,39 @@ fn folders_are_made_renamed_and_deleted_from_the_sidebar() {
     app.wait_for_gone("Clients", WAIT).unwrap();
     wait_until("Clients is deleted on the server", || {
         !mail.has_folder("Clients")
+    });
+}
+
+#[test]
+fn accounts_section_folds_with_its_header_arrow_and_remembers_it() {
+    let mail = TestMail::start();
+    let (mut desktop, main) = mail.open();
+    let app = &mut desktop.app;
+    app.wait_for("3 unread").unwrap();
+    app.wait_for_within("label:Collapse Accounts", WAIT)
+        .unwrap();
+
+    app.press("label:Collapse Accounts").unwrap();
+    app.wait_for_within("label:Expand Accounts", WAIT).unwrap();
+    app.wait_for_gone("text:alice@example.com", WAIT).unwrap();
+    wait_until("Accounts stays collapsed", || {
+        !shell::settings().sidebar.accounts_open
+    });
+
+    // The collapsed section is restored when the main window reopens.
+    desktop.close(&main);
+    desktop.wait_closed(&main);
+    shell::show_at(None);
+    let reopened = desktop.window(shell::APP_NAME);
+    let app = &mut desktop.app;
+    app.wait_for_within(&reopened.at("label:Expand Accounts"), WAIT)
+        .unwrap();
+    assert!(!app.screen().shows("alice@example.com"));
+    app.press("label:Expand Accounts").unwrap();
+    app.wait_for_within(&reopened.at("text:alice@example.com"), WAIT)
+        .unwrap();
+    wait_until("Accounts is expanded again", || {
+        shell::settings().sidebar.accounts_open
     });
 }
 
