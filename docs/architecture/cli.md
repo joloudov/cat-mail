@@ -29,7 +29,7 @@ src/
 types 加变体会编译失败）。
 
 - 每次输出是一个 JSON 对象，带 `"schema_version": 1`。项目目前已正式发布（`0.1.0`–`0.1.3`），版本 1 的结构保持向后兼容：仅新增字段时保留版本号 1；删除字段、改名或改变现有字段含义时才将版本号加一。
-- 只执行改动、没有实体对象需要交回的命令（`draft rm`、`account password`、`identity default` / `name` / `password` / `rm` / `saves-sent`、`mcp token rm`、`ops dismiss`）在 `--json` 模式下没有任何 stdout 输出，是否成功通过退出码判断。若命令修改了某个对象且手头持有新状态，则照常输出该对象（如 `draft edit`、`draft detach` 输出改后的草稿）。列表统一放在对象的一个键下（如 `{"messages": [...]}`），方便以后并列增加分页字段。
+- 只执行改动、没有实体对象需要交回的命令（`draft rm`、`account password`、`identity default` / `name` / `password` / `rm`、`mcp token rm`、`ops dismiss`）在 `--json` 模式下没有任何 stdout 输出，是否成功通过退出码判断。若命令修改了某个对象且手头持有新状态，则照常输出该对象（如 `draft edit`、`draft detach` 输出改后的草稿）。列表统一放在对象的一个键下（如 `{"messages": [...]}`），方便以后并列增加分页字段。
 - 时间是 UTC 的 RFC 3339 字符串；标记是单词数组（`"flags": ["seen", "flagged"]`），状态和类别是
   小写单词；ID 是整数，引用别的对象用对象名作键（`"account": 1`、`"folder": 3`）。
 - `catmail sync` 失败的账户也在输出里，带 `error: {kind, message}`，`ops flush` 等回放没做完的账户
@@ -48,8 +48,7 @@ types 加变体会编译失败）。
 - 改标签：`catmail label <ids> --add Work --remove INBOX`；已删除、垃圾邮件里的邮件 `--add INBOX` 是把它
   移到 INBOX。`mv --from <标签>` 是从哪个标签移走（缺省是邮件的位置）。
 - `--json` 只增加字段：文件夹的 `kind`、`listed`，邮件的 `labels`（标签文件夹的 id，系统标签也在内），账户的
-  `mode`（第一次同步之前为 `null`）、`gmail_server`、`all_mail_hidden`，`sync` 每个账户的 `all_mail_hidden`，身份的 `server_saves_sent`
-  与 `server_saves_sent_auto`（是不是猜的）、`own_login`（有没有自己的 SMTP 密码，`identity password` 只认这种）。
+  `mode`（第一次同步之前为 `null`）、`gmail_server`、`all_mail_hidden`，`sync` 每个账户的 `all_mail_hidden`，身份的 `own_login`（有没有自己的 SMTP 密码，`identity password` 只认这种）。
 
 ## 文件夹
 
@@ -135,8 +134,8 @@ broken pipe 时记下来，之后的输出丢掉，命令照常做完（信照�
   `--json` 下不输出。
 - **发件身份**：`identity add` 给账户加一个发件身份（另一个地址，经它自己的 SMTP 服务器和登录发信，如 Resend），同样
   用 `add_identity(.., Verify::Login)` 先登录，`--no-verify` 跳过；`identity list`（默认的标 `*`、排在最前；
-  `SAVES SENT` 列是服务器会不会自动存已发送，猜的标 `(auto)`）、`identity name <id> [<name>]`（改 From 里的名字，
-  不给或空白只用地址）、`identity default`、`identity rm`（默认的不能删）、`identity saves-sent <id> yes|no|auto`
+  `identity name <id> [<name>]`（改 From 里的名字，
+  不给或空白只用地址）、`identity default`、`identity rm`（默认的不能删）
   （`auto` 放回去重新猜，见[发信 / 保存到 Sent](sending.md#保存到-sent)）。
 - **草稿与 `--from`**：`compose`、`reply`、`forward`、`draft edit` 的 `--from` 按 id 或地址（`identity_by_address`，
   几个身份地址相同时取默认的或较早的）选身份；不给时新信用默认身份，`reply` 用原信寄给的那个地址。`draft edit` 在

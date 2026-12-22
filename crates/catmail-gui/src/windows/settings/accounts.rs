@@ -21,7 +21,7 @@ use crate::windows::login;
 
 use crate::buttons::labelled_button;
 
-use super::{close, help, section_title, toggle};
+use super::{close, help, section_title};
 use crate::shell::Window;
 use crate::shell::theme::SelectableText as _;
 
@@ -67,7 +67,6 @@ fn account_rows(w: Window, account: &Account, identities: &[Identity]) -> AnyEle
         .map(|identity| {
             let id = identity.id;
             let default = identity.is_default;
-            let saves_sent = identity.server_saves_sent(account);
             view()
                 .flex_row()
                 .items_start()
@@ -91,12 +90,7 @@ fn account_rows(w: Window, account: &Account, identities: &[Identity]) -> AnyEle
                                 .selectable_text()
                                 .text_color(move || theme().foreground),
                         )
-                        .child(help(identity.smtp.host.clone()))
-                        .child(view().pt(px(4.0)).child(toggle(
-                            i18n::key("settings.accounts.server_saves_sent"),
-                            move || saves_sent,
-                            move |on| set_saves_sent(w, id, on),
-                        ))),
+                        .child(help(identity.smtp.host.clone())),
                 )
                 .child(
                     view()
@@ -187,19 +181,6 @@ fn account_rows(w: Window, account: &Account, identities: &[Identity]) -> AnyEle
                 ),
         )
         .children(identities)
-        .child(
-            view()
-                .flex_row()
-                .pl(px(28.0))
-                .pt(px(4.0))
-                .child(labelled_button(
-                    Icon::Plus,
-                    i18n::key("settings.accounts.add_address"),
-                    false,
-                    || true,
-                    move || login::add_identity(w, account_id),
-                )),
-        )
         .into_element()
 }
 
@@ -249,15 +230,6 @@ fn make_default(w: Window, id: IdentityId) {
     w.spawn(async move {
         if let Err(e) = client().set_default_identity(id).await {
             report(w, i18n::key("error.make_default_address"), e);
-        }
-    });
-}
-
-/// Sets whether the SMTP server automatically saves sent messages for identity `id`.
-fn set_saves_sent(w: Window, id: IdentityId, saves: bool) {
-    w.spawn(async move {
-        if let Err(e) = client().set_identity_saves_sent(id, Some(saves)).await {
-            report(w, i18n::key("error.change_saves_sent"), e);
         }
     });
 }

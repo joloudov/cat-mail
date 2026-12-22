@@ -108,7 +108,6 @@ pub fn identity(id: i64, account: i64, email: &str) -> Identity {
         },
         is_default: id == 1,
         own_login: id != 1,
-        saves_sent: None,
         created_at: 0,
     }
 }

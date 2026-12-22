@@ -5,7 +5,6 @@
 //!
 //! - [`sign_in_page`]: Full-window setup or "Add account" flow supporting browser OAuth
 //!   (`docs/architecture/oauth.md`) and manual IMAP/SMTP credentials.
-//! - [`identity_dialog`]: Modal dialog over Settings to add another sending address.
 //! - [`sign_in_again_dialog`]: Modal OAuth reauthorization flow in the browser.
 //! - [`enter_password`]: Modal password prompt when an account or identity needs a new password.
 
@@ -13,11 +12,9 @@ use std::rc::Rc;
 
 use catmail_core::{AccountAuth, AccountId, OAuthGrant, OAuthProvider, Security, Verify};
 use catmail_frontend::login::{
-    self, AccountValues, AddressChoice, IdentityValues, LoginValues, PasswordOf, SECURITIES,
-    ServerValues, SignInPage, Step, Submission, sign_in_with,
+    self, AccountValues, AddressChoice, LoginValues, PasswordOf, SECURITIES, ServerValues,
+    SignInPage, Step, Submission, sign_in_with,
 };
-use catmail_frontend::mailbox::AccountEntry;
-use catmail_frontend::settings::accounts;
 use nsh_base::theme;
 use nsh_core::Checked;
 use nsh_core::element::{Spawned, open_url};
@@ -682,89 +679,6 @@ fn password_form(w: Window, submission: Signal<Submission>) -> impl IntoElement 
             busy,
             move || submit(),
         ))
-}
-
-/// Account ID for which the add-identity modal dialog is currently open.
-#[derive(Clone, Copy, Default, PartialEq)]
-struct AddIdentity(Option<AccountId>);
-
-pub fn add_identity(w: Window, account: AccountId) {
-    w.local::<AddIdentity>().set(AddIdentity(Some(account)));
-}
-
-fn close_identity_form(w: Window) {
-    w.local::<AddIdentity>().set(AddIdentity(None));
-}
-
-/// Modal dialog over Settings for adding and verifying a new sending identity.
-pub fn identity_dialog(w: Window) -> impl IntoElement {
-    dynamic(move || {
-        let Some(account) = w.local::<AddIdentity>().get().0 else {
-            return view().into_element();
-        };
-        let entry = with_account(w, account, Clone::clone);
-        match entry {
-            Some(entry) => identity_form(w, account, entry).into_element(),
-            None => view().into_element(),
-        }
-    })
-}
-
-fn identity_form(w: Window, account: AccountId, entry: AccountEntry) -> impl IntoElement {
-    let login = LoginFields::new(accounts::new_identity_name(&entry));
-    let smtp = ServerFields::new(
-        "login.smtp_title",
-        "smtp.example.com",
-        Security::default_smtp_port,
-    );
-    let submission = signal(Submission::new("error.sign_in"));
-    let busy = move || submission.with(Submission::busy);
-    let add: Rc<dyn Fn()> = Rc::new(move || {
-        let values = IdentityValues {
-            login: login.values(),
-            smtp: smtp.values(),
-        };
-        let request = values.new_identity().map(|new| {
-            let password = values.login.password;
-            Box::pin(async move {
-                client()
-                    .add_identity(account, new, password, Verify::Login)
-                    .await
-            }) as futures_util::future::LocalBoxFuture<'static, _>
-        });
-        form::submit(w, submission, request, move |_| close_identity_form(w));
-    });
-    let cancel = move || {
-        if !untracked(busy) {
-            close_identity_form(w);
-        }
-    };
-    let submit = add.clone();
-    modal(
-        w,
-        512.0,
-        cancel,
-        view()
-            .gap(px(20.0))
-            .child(form::title(move || {
-                i18n::text(&accounts::new_identity_title(&entry))
-            }))
-            .child(
-                scroll().max_h(px(520.0)).child(
-                    view()
-                        .gap(px(20.0))
-                        .child(login.view(add.clone()))
-                        .child(smtp.view(add.clone())),
-                ),
-            )
-            .child(form::error(submission))
-            .child(form::actions(
-                Some(Rc::new(cancel)),
-                i18n::key("common.add"),
-                busy,
-                move || submit(),
-            )),
-    )
 }
 
 /// Account ID for which the OAuth reauthorization dialog is currently open.

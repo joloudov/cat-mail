@@ -27,7 +27,7 @@ pub struct SmtpAnnounced {
 }
 
 const COLUMNS: &str = "id, account_id, email, display_name, username,
-    smtp_host, smtp_port, smtp_security, is_default, saves_sent, created_at,
+    smtp_host, smtp_port, smtp_security, is_default, created_at,
     secret_key IS NOT NULL AS own_login";
 
 pub struct Identities<'c> {
@@ -227,19 +227,6 @@ impl<'c> Identities<'c> {
         Ok(())
     }
 
-    /// Records whether this identity's SMTP server saves sent messages automatically (`None`
-    /// resets to auto-detection). Returns the account ID, or `None` if `id` does not exist.
-    pub fn set_saves_sent(&self, id: IdentityId, saves: Option<bool>) -> Result<Option<AccountId>> {
-        Ok(self
-            .conn
-            .query_row(
-                "UPDATE identities SET saves_sent = ?2 WHERE id = ?1 RETURNING account_id",
-                (id.0, saves),
-                |r| Ok(AccountId(r.get(0)?)),
-            )
-            .optional()?)
-    }
-
     /// Updates the identity's display name (`None` clears it). Returns the account ID and
     /// whether the name changed, or `None` if `id` does not exist.
     pub(crate) fn set_display_name(
@@ -350,7 +337,6 @@ fn from_row(row: &Row<'_>) -> rusqlite::Result<Identity> {
         smtp: server(row, "smtp")?,
         is_default: row.get("is_default")?,
         own_login: row.get("own_login")?,
-        saves_sent: row.get("saves_sent")?,
         created_at: row.get("created_at")?,
     })
 }
@@ -555,37 +541,6 @@ mod tests {
         assert_eq!(
             store
                 .write(|db| db.identities().set_default(IdentityId(99)))
-                .unwrap(),
-            None
-        );
-    }
-
-    #[test]
-    fn saves_sent_is_unset_until_told_and_can_be_unset_again() {
-        let store = test_util::store();
-        let a = test_util::account(&store, "a@example.com");
-        let news = add(&store, a, "news@example.com");
-        assert_eq!(news.saves_sent, None);
-        let saves_sent = |id| {
-            store
-                .read(|db| db.identities().get(id))
-                .unwrap()
-                .unwrap()
-                .saves_sent
-        };
-        for saves in [Some(true), Some(false), None] {
-            assert_eq!(
-                store
-                    .write(|db| db.identities().set_saves_sent(news.id, saves))
-                    .unwrap(),
-                Some(a)
-            );
-            assert_eq!(saves_sent(news.id), saves);
-        }
-        assert_eq!(saves_sent(default_of(&store, a)), None, "only that one");
-        assert_eq!(
-            store
-                .write(|db| db.identities().set_saves_sent(IdentityId(99), Some(true)))
                 .unwrap(),
             None
         );

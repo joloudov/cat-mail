@@ -177,7 +177,6 @@ fn mailbox(w: Window) -> impl IntoElement {
             None => panes::panes(w).into_element(),
         }))
         .child(settings::dialog(w))
-        .child(login::identity_dialog(w))
         .child(login::sign_in_again_dialog(w))
         .child(crate::windows::rules::dialog::dialog(w))
 }

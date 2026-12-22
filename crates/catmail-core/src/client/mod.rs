@@ -414,19 +414,6 @@ impl MailClient {
         .await
     }
 
-    /// Records whether `id`'s SMTP server saves sent mail automatically so the outbox
-    /// skips `APPEND` to Sent; pass `None` to re-detect (see
-    /// [`Identity::server_saves_sent`]).
-    pub async fn set_identity_saves_sent(&self, id: IdentityId, saves: Option<bool>) -> Result<()> {
-        self.update_identity(id, move |db| {
-            Ok(db
-                .identities()
-                .set_saves_sent(id, saves)?
-                .map(|account| (account, 0)))
-        })
-        .await
-    }
-
     /// Changes the `From` display name for `id` (empty or `None` uses the bare email
     /// address).
     ///

@@ -1,5 +1,4 @@
-//! View helpers for Settings › Accounts: removal prompts, auth subtitles, and identity
-//! form defaults.
+//! View helpers for Settings › Accounts: removal prompts and auth subtitles.
 
 use catmail_core::{Account, AccountAuth, Identity, IdentityId};
 
@@ -51,17 +50,4 @@ pub fn identity(entry: &AccountEntry, id: IdentityId) -> Option<&Identity> {
 
 pub fn rename_title(identity: &Identity) -> Text {
     Text::key("settings.accounts.rename_title").arg("email", &identity.email)
-}
-
-pub fn new_identity_title(entry: &AccountEntry) -> Text {
-    Text::key("settings.accounts.new_address_title").arg("email", &entry.account.email)
-}
-
-/// Returns the default identity's display name to prefill a new identity.
-pub fn new_identity_name(entry: &AccountEntry) -> Option<String> {
-    entry
-        .identities
-        .iter()
-        .find(|i| i.is_default)
-        .and_then(|i| i.display_name.clone())
 }

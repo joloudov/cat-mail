@@ -1091,23 +1091,6 @@ async fn an_account_added_once_logged_in_is_known_to_be_gmails() {
     }));
 }
 
-/// The guess is wrong: the user says the server doesn't save it, and a copy is saved.
-#[tokio::test(flavor = "multi_thread")]
-async fn sent_mail_is_saved_once_the_user_says_gmail_does_not() {
-    let env = synced_env(gmail()).await;
-    let own = env.own_identity().await;
-    env.client
-        .set_identity_saves_sent(own.id, Some(false))
-        .await
-        .unwrap();
-    env.send("hi").await;
-    assert_eq!(env.fake.state().received("APPEND"), 1);
-    // Not guessed again by a sync.
-    env.client.sync_account(env.account).await.unwrap();
-    let own = env.own_identity().await;
-    assert_eq!(own.saves_sent, Some(false));
-}
-
 /// Out of Trash into INBOX, then deleted for good before that was made: it is deleted in
 /// Trash, without `\\Inbox` added there first, which on Gmail takes it out of Trash.
 #[tokio::test(flavor = "multi_thread")]

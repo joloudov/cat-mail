@@ -127,16 +127,11 @@ pub(crate) struct JsonIdentity {
     /// True if this identity uses its own SMTP password (`identity password`) rather than
     /// the account's credentials.
     own_login: bool,
-    /// True if the SMTP server automatically saves sent messages to Sent (no IMAP APPEND
-    /// needed).
-    server_saves_sent: bool,
-    /// True if `server_saves_sent` is inferred rather than explicitly configured.
-    server_saves_sent_auto: bool,
     created_at: Option<String>,
 }
 
 impl JsonIdentity {
-    pub(crate) fn new(i: &Identity, account: &Account) -> Self {
+    pub(crate) fn new(i: &Identity) -> Self {
         Self {
             id: i.id.0,
             account: i.account_id.0,
@@ -146,8 +141,6 @@ impl JsonIdentity {
             smtp: (&i.smtp).into(),
             is_default: i.is_default,
             own_login: i.own_login,
-            server_saves_sent: i.server_saves_sent(account),
-            server_saves_sent_auto: i.saves_sent.is_none(),
             created_at: time(i.created_at),
         }
     }

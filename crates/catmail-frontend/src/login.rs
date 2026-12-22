@@ -6,7 +6,7 @@
 
 /// Re-exported from the engine so the GUI and CLI ask for passwords the same way.
 pub use catmail_core::PasswordOf;
-use catmail_core::{NewAccount, NewIdentity, OAuthProvider, SecretString, Security, ServerConfig};
+use catmail_core::{NewAccount, OAuthProvider, SecretString, Security, ServerConfig};
 
 use crate::i18n::Text;
 
@@ -89,25 +89,6 @@ impl AccountValues {
             display_name,
             username,
             imap: self.imap.config(Security::default_imap_port)?,
-            smtp: self.smtp.config(Security::default_smtp_port)?,
-        })
-    }
-}
-
-/// Form fields entered for an additional sending identity.
-#[derive(Debug, Clone)]
-pub struct IdentityValues {
-    pub login: LoginValues,
-    pub smtp: ServerValues,
-}
-
-impl IdentityValues {
-    pub fn new_identity(&self) -> Result<NewIdentity, Text> {
-        let (email, display_name, username) = self.login.who();
-        Ok(NewIdentity {
-            email,
-            display_name,
-            username,
             smtp: self.smtp.config(Security::default_smtp_port)?,
         })
     }
@@ -476,24 +457,6 @@ mod tests {
                 Text::key("login.port_invalid")
             );
         }
-    }
-
-    #[test]
-    fn an_identitys_empty_fields_take_the_defaults() {
-        let values = IdentityValues {
-            login: LoginValues {
-                email: " news@example.org ".into(),
-                password: "key".into(),
-                name: String::new(),
-                username: String::new(),
-            },
-            smtp: server("smtp.resend.com", Security::Tls),
-        };
-        let new = values.new_identity().unwrap();
-        assert_eq!(new.email, "news@example.org");
-        assert_eq!(new.username, "news@example.org");
-        assert_eq!(new.display_name, None);
-        assert_eq!((new.smtp.port, new.smtp.security), (465, Security::Tls));
     }
 
     #[test]

@@ -227,9 +227,9 @@ XOAUTH2 的初始应答：`base64("user=" 用户名 "\x01auth=Bearer " token "\x
 
 ### 保存到已发送
 
-Exchange Online 和 Gmail 都会自动将经由自家 SMTP AUTH 发出的邮件存入"已发送邮件"（Outlook.com 个人账户实测会存入带 `\Sent` 标记的 `Sent`；Microsoft 365 待实测）。客户端将这一服务商特性记录在常量表（`Provider::saves_sent`）中，并在添加 OAuth 账户时写入 `accounts.server_saves_sent`。`Identity::server_saves_sent` 的自动判断条件为：账户是 `gmail_server` 或 `server_saves_sent` 为真，且该发件身份使用账户自身的登录凭据、经同域 SMTP 发信（无需枚举具体服务商；Gmail 账户在首次连上服务器前即可知晓）。用户手动设置仍然优先。
+Exchange Online 和 Gmail 都会自动将经由自家 SMTP AUTH 发出的邮件存入"已发送邮件"（Outlook.com 个人账户实测会存入带 `\Sent` 标记的 `Sent`；Microsoft 365 待实测）。客户端将这一服务商特性记录在常量表（`Provider::saves_sent`）中，并在添加 OAuth 账户时写入 `accounts.server_saves_sent`。`Identity::server_saves_sent` 的自动判断条件为：账户是 `gmail_server` 或 `server_saves_sent` 为真，且该发件身份使用账户自身的登录凭据、经同域 SMTP 发信（无需枚举具体服务商；Gmail 账户在首次连上服务器前即可知晓）。没有手动设置；由引擎自动判断。
 
-Outlook.com 会替换经其 SMTP 发出的邮件的 Message-ID（改为 `<…@….prod.exchangelabs.com>`），收件人收到的邮件与服务器自动存入已发送的副本使用同一个新 Message-ID（个人账户实测；365 待实测），因此回复引用和会话关联不会断开。按 Message-ID 在 Sent 中查重（见 [sending.md](sending.md#保存到-sent)）仅在 catmail 自己执行 APPEND 时触发，此处自动跳过；如果用户手动将该设置改写为"不会自动存"，catmail 额外 APPEND 的副本将保留原 Message-ID，服务器上会出现两份。
+Outlook.com 会替换经其 SMTP 发出的邮件的 Message-ID（改为 `<…@….prod.exchangelabs.com>`），收件人收到的邮件与服务器自动存入已发送的副本使用同一个新 Message-ID（个人账户实测；365 待实测），因此回复引用和会话关联不会断开。按 Message-ID 在 Sent 中查重（见 [sending.md](sending.md#保存到-sent)）仅在 catmail 自己执行 APPEND 时触发，此处自动跳过，不会产生重复副本。
 
 ## 门面 API
 

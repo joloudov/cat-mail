@@ -269,9 +269,8 @@ fn server(s: &ServerConfig) -> String {
     format!("{}:{} ({})", s.host, s.port, s.security)
 }
 
-/// Prints an account's sending identities (`SAVES SENT` indicates whether the SMTP
-/// server auto-saves sent mail, marked `(auto)` when inferred).
-pub(crate) fn print_identities(account: &Account, identities: &[Identity]) -> Result<()> {
+/// Prints an account's sending identities.
+pub(crate) fn print_identities(identities: &[Identity]) -> Result<()> {
     if identities.is_empty() {
         outln!("No identities. Add one with `catmail identity add`.")?;
         return Ok(());
@@ -280,25 +279,15 @@ pub(crate) fn print_identities(account: &Account, identities: &[Identity]) -> Re
         .iter()
         .map(|i| {
             let default = if i.is_default { "*" } else { "" };
-            let saves = if i.server_saves_sent(account) {
-                "yes"
-            } else {
-                "no"
-            };
-            let saves_sent = match i.saves_sent {
-                Some(_) => saves.to_owned(),
-                None => format!("{saves} (auto)"),
-            };
             vec![
                 i.id.to_string(),
                 i.email.clone(),
                 server(&i.smtp),
                 default.into(),
-                saves_sent,
             ]
         })
         .collect();
-    print_table(&["ID", "EMAIL", "SMTP", "DEFAULT", "SAVES SENT"], rows)
+    print_table(&["ID", "EMAIL", "SMTP", "DEFAULT"], rows)
 }
 
 pub(crate) fn print_sync_report(report: &SyncReport) -> Result<()> {

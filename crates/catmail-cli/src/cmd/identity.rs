@@ -5,7 +5,7 @@ use anyhow::{Context, Result, bail};
 use catmail_core::{
     Account, AccountId, Draft, Identity, IdentityId, MailClient, NewIdentity, SecretString,
 };
-use clap::{Args, Subcommand, ValueEnum};
+use clap::{Args, Subcommand};
 
 use crate::cmd::account::{Login, SmtpServer, login_again, read_password};
 use crate::cmd::one_account;
@@ -48,31 +48,6 @@ pub(crate) enum IdentityCommand {
         /// Identity ID, as shown by `catmail identity list`
         id: i64,
     },
-    /// Configure whether this identity's SMTP server auto-saves sent mail to Sent (e.g.
-    /// Gmail does), to avoid duplicate copies
-    SavesSent {
-        /// Identity ID, as shown by `catmail identity list`
-        id: i64,
-        /// `auto` infers this automatically (yes for Gmail's SMTP using account credentials)
-        saves: SavesSent,
-    },
-}
-
-#[derive(Clone, Copy, ValueEnum)]
-pub(crate) enum SavesSent {
-    Yes,
-    No,
-    Auto,
-}
-
-impl SavesSent {
-    fn setting(self) -> Option<bool> {
-        match self {
-            Self::Yes => Some(true),
-            Self::No => Some(false),
-            Self::Auto => None,
-        }
-    }
 }
 
 #[derive(Args)]
@@ -107,13 +82,10 @@ pub(crate) async fn identity(client: &MailClient, cmd: IdentityCommand, json: bo
             let account = one_account(client, account.as_deref()).await?;
             let identities = client.list_identities(account.id).await?;
             if json {
-                let list: Vec<_> = identities
-                    .iter()
-                    .map(|i| JsonIdentity::new(i, &account))
-                    .collect();
+                let list: Vec<_> = identities.iter().map(JsonIdentity::new).collect();
                 json::print_keyed("identities", &list)?;
             } else {
-                print_identities(&account, &identities)?;
+                print_identities(&identities)?;
             }
         }
         IdentityCommand::Default { id } => {
@@ -144,14 +116,6 @@ pub(crate) async fn identity(client: &MailClient, cmd: IdentityCommand, json: bo
                 outln!("Removed identity {id}.")?;
             }
         }
-        IdentityCommand::SavesSent { id, saves } => {
-            client
-                .set_identity_saves_sent(IdentityId(id), saves.setting())
-                .await?;
-            if !json {
-                outln!("Updated identity {id}.")?;
-            }
-        }
     }
     Ok(())
 }
@@ -175,7 +139,7 @@ async fn add(
         .await;
     let identity = args.login.added("identity", added)?;
     if json {
-        json::print_keyed("identity", &JsonIdentity::new(&identity, account))?;
+        json::print_keyed("identity", &JsonIdentity::new(&identity))?;
     } else {
         outln!(
             "Added identity {} ({}) to {}",
@@ -372,25 +336,6 @@ mod tests {
                 .await
                 .is_err()
         );
-    }
-
-    #[tokio::test(flavor = "multi_thread")]
-    async fn saves_sent_is_set_and_put_back_to_a_guess() {
-        let fake = FakeImap::start(ServerState::new("alice", "pw")).await;
-        let smtp = FakeSmtp::start(SmtpState::new("alice", "pw")).await;
-        let dir = tempfile::tempdir().unwrap();
-        let (client, account) = synced_with_smtp(&fake, smtp.port(), dir.path()).await;
-        let own = client.list_identities(account).await.unwrap()[0].id;
-        for (saves, expected) in [
-            (SavesSent::Yes, Some(true)),
-            (SavesSent::No, Some(false)),
-            (SavesSent::Auto, None),
-        ] {
-            let cmd = IdentityCommand::SavesSent { id: own.0, saves };
-            identity(&client, cmd, true).await.unwrap();
-            let identities = client.list_identities(account).await.unwrap();
-            assert_eq!(identities[0].saves_sent, expected);
-        }
     }
 
     #[tokio::test(flavor = "multi_thread")]

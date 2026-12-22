@@ -163,16 +163,16 @@ From、Date、Subject、To、Cc，有的才有）。措辞只在 `catmail-types`
 - **outbox** 入队时从草稿行复制 `identity_id`（必填，与检查 `revision` 在同一事务）。一轮发送按 SMTP 登录
   分组（见[重试](#重试)），连接失败只推迟经这条登录的条目，退避和账户状态仍按身份（`AccountStatus::send`，
   每项是身份、它的地址和问题，按身份排列）。`FlushReport::errors` 也按身份记下这一轮各台服务器连不上的原因。
-- **名字**（From 头里的显示名）只在身份上，账户本身没有：添加账户时填的名字给了它的第一个身份，GUI 加身份时
-  预填默认身份的名字。`set_identity_name` 随时可改，空白（或 `None`）表示只用地址；NUL 去掉、首尾空白去掉，
+- **名字**（From 头里的显示名）只在身份上，账户本身没有：添加账户时填的名字给了它的第一个身份。
+  `set_identity_name` 随时可改，空白（或 `None`）表示只用地址；NUL 去掉、首尾空白去掉，
   添加时也一样。From 在上传和发送时才取身份的名字，所以改名在同一事务里把用它写的草稿 `revision` 加一（不动
   `updated_at`，草稿的先后不变），Drafts 里的副本换成新名字；已在 outbox 里的信是入队时冻结的快照，照原样发出。
 - **删除身份**：默认身份拒绝（`Conflict`，先把别的设为默认）；outbox 里还有经它发的条目时也拒绝，否则
   那些信就没有服务器了。用它写的草稿在同一事务里改到默认身份（`revision` 加一，重新上传副本），再删行
   （`RETURNING secret_key`）、删它自己的密钥（如果有），并清掉内存里它的发送状态。删除账户时身份随之
   级联删除，密钥见上。
-- `add_identity` 带 `Verify::Login` 时先连它的 SMTP 并登录，失败什么都不存（两个前端都这样用）；
-  `Verify::Skip` 不连服务器（CLI 的 `--no-verify`）。
+- `add_identity` 带 `Verify::Login` 时先连它的 SMTP 并登录，失败什么都不存；`Verify::Skip` 不连服务器
+  （CLI 的 `--no-verify`）。
 
 ## 同步到服务器
 
@@ -349,22 +349,20 @@ lettre 的 `send` 不暴露这一点；自己实现还能共用 `TlsConfig`、�
 APPEND 的答复也可能丢失，所以尝试次数在每次尝试**之前**加一：第一次直接 APPEND，第二次起（包括同一
 次尝试里换新连接重来）先 EXAMINE Sent、按 Message-ID `UID SEARCH HEADER`，已经在了就不再 APPEND。
 
-有的服务器自己把经它的 SMTP 发出的邮件存进已发送（Gmail 会），再 APPEND 会多一份。所以身份记下"服务器会
-自动存已发送"（`identities.saves_sent`，`Identity::server_saves_sent`），是的跳过这一步：
+有的服务器自己把经它的 SMTP 发出的邮件存进已发送（Gmail 会），再 APPEND 会多一份。这个判断由引擎自动根据
+服务器数据推断（`Identity::server_saves_sent`），没有用户设置：
 
-- **用户说了算**：GUI 的身份设置和 CLI 的 `identity saves-sent <id> yes|no|auto` 可以改它
-  （`set_identity_saves_sent`），改过之后不再猜；`auto` 放回去重新猜。
-- **没说过时猜**：服务器是 Gmail 的（`X-GM-EXT-1`），或账户登录的服务商已知会存（`accounts.server_saves_sent`，
+- 服务器是 Gmail 的（`X-GM-EXT-1`），或账户登录的服务商已知会存（`accounts.server_saves_sent`，
   添加 OAuth 账户时按服务商记下：Exchange Online、Gmail，见 [OAuth 登录](oauth.md#保存到已发送)），而身份经
   同一个登录、同一个域（`imap.gmail.com` / `smtp.gmail.com`，`outlook.office365.com` / `smtp.office365.com`）的
-  SMTP 发信。身份经别的服务器发出的它们看不到，照常保存；
-  别的服务商一概当作不存。
+  SMTP 发信，就跳过 APPEND。身份经别的服务器发出的它们看不到，照常保存；别的服务商一概当作不存。
   看的是服务器是不是 Gmail，不是账户模式："所有邮件"在 IMAP 中隐藏的 Gmail 账户也自动存已发送。
-- **猜测不存下来**，每次保存时现猜：存一个默认值就得在添加身份、第一次认出 Gmail 时各写一次，还要另记
-  "用户改过"，而结果和现猜一样。猜的依据是记下的 `accounts.gmail_server`，每次连上 IMAP 服务器时记下
-  （`connection::connect`；带登录检查添加账户时由那次登录记下），界面显示和保存用的是同一个值。不检查登录
-  添加、还没连上过的账户记下的是 false：保存要连上服务器，拿到会话之后按它（也就是连接时记下的）再猜一次，
-  第一次同步之前从 Gmail 发出的也不会多存一份。
+- **不存用户开关**：推断依据是记下的 `accounts.gmail_server`，每次连上 IMAP 服务器时记下
+  （`connection::connect`；带登录检查添加账户时由那次登录记下）。不检查登录添加、还没连上过的账户记下的是
+  false：保存要连上服务器，拿到会话之后按它（也就是连接时记下的）再推断一次，第一次同步之前从 Gmail 发出的
+  也不会多存一份。
+- 设置里的身份不再有"Server saves to Sent"开关，CLI 也不再提供 `identity saves-sent`；旧数据库里遗留的
+  `identities.saves_sent` 列不再读取。
 
 见[位置与标签](labels.md#草稿与已发送)。
 

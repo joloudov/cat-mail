@@ -73,7 +73,7 @@ src/
     composer/      写信窗口：mod.rs 状态、保存发送关闭、附件、发件人、格式与图片；rich.rs 正文的编辑器；
                    quote.rs 引文；view.rs 窗口
     settings/      设置对话框：mod.rs 设置的跟随、对话框和 General；appearance.rs、accounts.rs、reading.rs、agents.rs、about.rs 各一节
-    login.rs       登录页（先选 Google、Microsoft 或密码）、发件身份的表单、重新登录的对话框，重新输入密码的入口
+    login.rs       登录页（先选 Google、Microsoft 或密码）、重新登录的对话框，重新输入密码的入口
   system/          窗口之外、跟着引擎的部分，有没有窗口都在
     tray/          托盘：mod.rs 在应用的根里计数、设 nsh 的托盘（何时数、图标和文字由 frontend 定），linux.rs 跟着
                    portal 的亮暗
@@ -609,7 +609,7 @@ From 是条目实际发出用的身份（`OutboxEntry::identity`），叫法和�
 - **General（备份与恢复）**：最底部一组放 Back up 与 Restore（共用[登录页](#登录页)的 Restore from a backup 流程），界面实现在 `windows/backup.rs`，文案在 `catmail_frontend::settings::backup`，架构与暂存重启机制见[备份与恢复 / 前端](backup.md#前端)。
   - **防重入**：同一时间窗口里只执行一项备份/恢复操作，进行中两个按钮变灰。设置对话框一直开着：确认框、进度框挂在窗口根上，层叠在设置之上，备份完成的提示跟着最上层的对话框显示。
   - **选项与进度**：Back up 先由 `backup::options_dialog` 询问两个 `form::toggle` 开关（均默认关闭，不记入设置）：开启“包含密码”后才展开两个口令框（由 `backup::new_passphrase` 校验非空与一致性），点 Continue 再弹保存框（默认名 `catmail-<日期>-<时间>.catmailbackup`）。对话框的回答均通过 await 获取，取消则什么都不写，任务末尾统一清掉“进行中”状态。仅完整备份在读写期间弹出 `backup::progress_dialog`（含 `form::progress` 进度条与 Cancel，跟随 `backup::Job`），取消不算错。
-- **Accounts**：账户列表、Add account；发件身份的默认、改名、删除、"Server saves to Sent"、Add sending address。
+- **Accounts**：账户列表、Add account；发件身份的默认、改名、删除（额外发件身份通过 CLI `identity` 管理）。
   密码账户和有自己登录的发件身份（`Identity::own_login`）多一个钥匙按钮（Change password），打开重新输入密码的
   对话框（见[登录页](#登录页)）。
   确认文案在 `catmail_frontend::settings::accounts`。
@@ -640,9 +640,9 @@ password；一个服务商都没有时直接是密码表单。内容在窗口里
   2. **确认与执行**：弹出确认对话框展示备份日期、账户列表、将替换的内容与密码来源（`catmail_frontend::settings::backup::restore`，区分本机是否已有账户）；确认后调用 `MailClient::stage_restore` 暂存（带邮件的备份同步弹出进度框）、停止设置写入（`shell::stop_saving_settings`）并写回配置目录，随后触发重启（`shell::restart_restored`）。若配置写回失败，先用提示框（`form::told`）说明库已暂存而配置沿用旧值，再强制重启。重启后由引擎通过 `MailClient::restored` 弹出“已从备份恢复”提示。
 - 进行中不能取消：`add_account` 一旦开始就会写入，此时离开也撤销不了。
 - 字段怎么读、端口的默认值（与 CLI 相同）、提交的状态和登录页的步骤在 `catmail_frontend::login`
-  （`AccountValues`、`IdentityValues`、`Submission`、`SignInPage`）；表单只检查端口格式，其余由引擎的校验负责。登录也检查 SMTP。
-- 登录页和发件身份的表单共用字段；任一字段按 Enter 提交。对话框的外框、按钮和只要一行字的对话框（文件夹的
-  名字、发件身份的名字、重新输入的密码）在 `form.rs`：提交时转圈，失败留在对话框里说明原因，存好才关。
+  （`AccountValues`、`Submission`、`SignInPage`）；表单只检查端口格式，其余由引擎的校验负责。登录也检查 SMTP。
+- 登录页的字段按 Enter 提交。对话框的外框、按钮和只要一行字的对话框（文件夹的名字、重新输入的密码）在
+  `form.rs`：提交时转圈，失败留在对话框里说明原因，存好才关。
 
 ## 窗口里的通知
 

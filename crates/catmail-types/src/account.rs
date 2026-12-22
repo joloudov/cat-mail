@@ -246,9 +246,6 @@ pub struct Identity {
     /// Whether this identity uses its own SMTP password in the keyring instead of the
     /// account's credentials.
     pub own_login: bool,
-    /// Explicit user override for whether the SMTP server saves sent copies to Sent;
-    /// `None` falls back to [`Self::server_saves_sent`].
-    pub saves_sent: Option<bool>,
     /// Creation time as a Unix timestamp in seconds.
     pub created_at: i64,
 }
@@ -264,10 +261,9 @@ impl Identity {
     /// Returns `true` if the SMTP server automatically saves sent messages to Sent, so
     /// catmail should skip uploading a copy.
     ///
-    /// Uses [`Self::saves_sent`] if set; otherwise infers `true` when the account
-    /// provider auto-saves sent mail ([`Account::gmail_server`] or
-    /// [`Account::server_saves_sent`]), the identity uses the account username, and the
-    /// SMTP host shares the IMAP domain.
+    /// Inferred when the account provider auto-saves sent mail ([`Account::gmail_server`]
+    /// or [`Account::server_saves_sent`]), the identity uses the account username, and
+    /// the SMTP host shares the IMAP domain.
     pub fn server_saves_sent(&self, account: &Account) -> bool {
         // Strip host prefix so `imap.gmail.com` and `smtp.gmail.com` share a domain.
         fn domain(host: &str) -> &str {
@@ -276,11 +272,9 @@ impl Identity {
                 _ => host,
             }
         }
-        self.saves_sent.unwrap_or_else(|| {
-            (account.gmail_server || account.server_saves_sent)
-                && self.username == account.username
-                && domain(&self.smtp.host).eq_ignore_ascii_case(domain(&account.imap.host))
-        })
+        (account.gmail_server || account.server_saves_sent)
+            && self.username == account.username
+            && domain(&self.smtp.host).eq_ignore_ascii_case(domain(&account.imap.host))
     }
 }
 
@@ -469,7 +463,6 @@ mod tests {
             smtp: server(smtp_host),
             is_default: true,
             own_login: false,
-            saves_sent: None,
             created_at: 0,
         }
     }
@@ -508,16 +501,6 @@ mod tests {
             ..microsoft
         };
         assert!(!own.server_saves_sent(&unknown));
-    }
-
-    #[test]
-    fn what_the_user_said_wins_over_the_guess() {
-        let mut own = identity("alice@gmail.com", "smtp.gmail.com");
-        own.saves_sent = Some(false);
-        assert!(!own.server_saves_sent(&account(true)));
-        let mut relay = identity("alice@gmail.com", "smtp-relay.example.net");
-        relay.saves_sent = Some(true);
-        assert!(relay.server_saves_sent(&account(false)));
     }
 
     #[test]
