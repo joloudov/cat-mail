@@ -275,14 +275,16 @@ nsh 的 GTK 应用跑起来后自己占用 app id（`DO_NOT_QUEUE`），不改�
 菜单（`MENU`、`Command`）和托盘在各平台的样子（`Panel::look`：图标的 SVG、旁边的文字、提示文字；`badged` 画角标，
 模板图在 `crates/catmail-frontend/assets/app-icon/catmail-menu-bar.svg`）。两种样子在每个平台上都有单测。
 
-- **未读计数**：由 `MailClient::count_unread_in_inboxes` 在单次查询中把各账户 INBOX（Gmail：INBOX 标签）的 `unread_count` 相加。凡是侧栏需要重读的事件（`Refresh::after(..).sidebar`：邮件、文件夹、账户变化或事件队列溢出）都会触发重新统计。请求通过 `Coalesce` 合并，同一时刻只运行一次查询；如果统计途中又收到新请求，就在本次结束后再补查一次。结果保存在 signal 中，仅当总数确实变化时才重绘托盘图标；首次统计完成后才显示托盘。由于 nsh 不告诉应用当前桌面是否支持托盘，应用总是维持计数——单次数据库读取开销可以忽略不计。
+- **未读计数**：由 `MailClient::count_unread_in_inboxes` 在单次查询中把各账户 INBOX（Gmail：INBOX 标签）的 `unread_count` 相加。`Event::NewMail`、需要重读侧栏的事件（`Refresh::after(..).sidebar`：邮件、文件夹、账户变化）以及事件队列溢出都会触发重新统计。请求通过 `Coalesce` 合并，同一时刻只运行一次查询；如果统计途中又收到新请求，就在本次结束后再补查一次。结果保存在 signal 中，仅当总数确实变化时才重绘托盘图标和外层应用图标；首次统计完成后才显示托盘。由于 nsh 不告诉应用当前桌面是否支持托盘，应用总是维持计数——单次数据库读取开销可以忽略不计。
 - **图标**：单色的模板图（信封和猫爪），nsh 按面板的颜色涂：macOS 由系统按菜单栏着色，Windows 按任务栏的亮暗
   （设置 › 个性化 › 颜色的"Windows 模式"）涂白或黑、变了再涂，Linux 按 portal 的 `color-scheme` 涂白或黑。都跟桌面
   的外观，不跟应用的。
-  - macOS：未读数是状态栏项的标题，写在图标右边；同一个数也作 Dock 图标的角标（nsh 的 `set_badge`，Mail.app 的做法；
-    写的是整数，不截成"99+"）。`set_badge` 在 Linux、Windows 上会设启动器和任务栏的角标，那里数字已经在托盘图标上，
-    不调。
-  - Linux、Windows：未读数挖空在图标右上角的圆角角标里（`badged`），超过 99 写"99+"，没有未读就是模板图本身。
+  - **应用图标的角标**：每次计数变化都调用 nsh 的 `set_badge`（0 清除）：macOS 是 Dock 图标的角标
+    （写的是整数，不截成"99+"，Mail.app 的做法；常驻无 Dock 图标时仍可看状态栏标题）；Windows 是任务栏按钮的
+    覆盖图标（nsh 把数字画成红底白字，超过 99 写"99+"）；Linux 是 Unity LauncherEntry 计数（支持它的启动器
+    显示，不支持的忽略）。托盘本身的数字另外显示，两处都用同一个未读数。
+  - macOS 的托盘：未读数还是状态栏项的标题，写在图标右边。
+  - Linux、Windows 的托盘：未读数挖空在图标右上角的圆角角标里（`badged`），超过 99 写"99+"，没有未读就是模板图本身。
     Windows 的通知区域不显示图标旁的文字，Linux 上只有认 `XAyatanaLabel` 的面板（GNOME 的 AppIndicator 扩展、
     Unity、MATE、Budgie）显示，KDE、Waybar 等只显示图标，所以数字放在图标上；不再另设标题，否则 GNOME 上会出现
     两次。有角标时信封缩小到左下角，角标周围挖一圈空隙，16 像素下个位数还认得出。

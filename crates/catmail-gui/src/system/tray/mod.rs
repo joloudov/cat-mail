@@ -1,17 +1,17 @@
 //! System tray icon managed from the app root (`set_tray`) so it persists without open
 //! windows.
 //!
-//! Displays the unread inbox count (as a title beside the icon and Dock badge on macOS, or
-//! badged onto the icon elsewhere) using `catmail_frontend::system::tray`. Clicking opens
-//! the main window (or the menu on macOS) with actions to compose, sync, or quit. See
-//! `docs/architecture/background.md`.
+//! Displays the unread inbox count on the tray icon (a title beside it on macOS, badged into
+//! the SVG elsewhere) and as the app icon's badge on the Dock, taskbar, and launcher using
+//! `catmail_frontend::system::tray`. Clicking opens the main window (or the menu on macOS)
+//! with actions to compose, sync, or quit. See `docs/architecture/background.md`.
 
 use std::cell::RefCell;
 
-use catmail_core::RecvError;
+use catmail_core::{Event, RecvError};
 use catmail_frontend::coalesce::Coalesce;
 use catmail_frontend::mailbox::refresh::Refresh;
-use catmail_frontend::system::tray::{Command, MENU, PANEL, Panel};
+use catmail_frontend::system::tray::{Command, MENU, PANEL};
 use nsh_core::desktop::TrayTitleRun;
 use nsh_core::element::ImageSrc;
 use nsh_core::element::desktop::{MenuItem, set_tray, tray};
@@ -48,12 +48,19 @@ pub fn start() {
                 Err(RecvError::Lagged(_)) => None,
                 Err(RecvError::Closed) => break,
             };
-            // Reuse sidebar refresh rules because the tray displays the same unread count.
-            if Refresh::after(event.as_ref(), None, &[]).sidebar {
+            if recount_after(event.as_ref()) {
                 count(unread);
             }
         }
     });
+}
+
+/// Returns whether `event` can change the unread inbox count shown in the tray and on the
+/// app icon.
+fn recount_after(event: Option<&Event>) -> bool {
+    // NewMail is paired with MessagesChanged, but count on either in case a batch only
+    // delivers one of them or events are coalesced differently.
+    matches!(event, None | Some(Event::NewMail { .. })) || Refresh::after(event, None, &[]).sidebar
 }
 
 /// Recomputes the unread inbox count into `unread`, coalescing overlapping refreshes.
@@ -95,8 +102,34 @@ fn show(unread: u32) {
         icon = icon.on_click(|_| shell::chose(Command::Open));
     }
     set_tray(icon);
-    // Mirror the badge onto the macOS Dock icon; other platforms show it on the tray icon.
-    if PANEL == Panel::MenuBar {
-        set_badge(unread);
+    // Also badge the app icon itself (Dock on macOS, taskbar on Windows, launcher on Linux).
+    set_badge(unread);
+}
+
+#[cfg(test)]
+mod tests {
+    use catmail_core::{AccountId, FolderId, MessageId};
+
+    use super::*;
+
+    #[test]
+    fn recounts_when_new_mail_or_unread_counts_change() {
+        let account = AccountId(1);
+        assert!(recount_after(Some(&Event::NewMail {
+            account,
+            messages: vec![MessageId(1)],
+        })));
+        assert!(recount_after(Some(&Event::MessagesChanged {
+            account,
+            folder: FolderId(1),
+        })));
+        assert!(recount_after(Some(&Event::FoldersChanged { account })));
+        assert!(recount_after(Some(&Event::AccountRemoved { account })));
+        assert!(recount_after(None));
+        assert!(!recount_after(Some(&Event::AccountStatusChanged {
+            account
+        })));
+        assert!(!recount_after(Some(&Event::PendingOpsChanged { account })));
+        assert!(!recount_after(Some(&Event::BlockedChanged)));
     }
 }
