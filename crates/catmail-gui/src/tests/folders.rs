@@ -3,6 +3,7 @@
 use catmail_testkit::{FakeMailbox, ServerState};
 
 use super::{QUESTION, TestMail, WAIT, answer, wait_until};
+use crate::shell;
 
 #[test]
 fn folders_are_made_renamed_and_deleted_from_the_sidebar() {

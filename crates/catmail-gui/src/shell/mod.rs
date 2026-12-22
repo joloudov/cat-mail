@@ -292,7 +292,9 @@ pub fn show_at(to: Option<Destination>) {
 }
 
 /// Opens or focuses the main window and shows the Settings dialog. Used by the macOS
-/// application menu in addition to the shared Ctrl+, / Cmd+, shortcut.
+/// application menu in addition to the shared Ctrl+, / Cmd+, shortcut (and by tests on every
+/// platform).
+#[cfg(any(target_os = "macos", test))]
 pub fn show_settings() {
     ask(Ask::Settings);
     in_app(|| app::show(None));
