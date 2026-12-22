@@ -445,9 +445,6 @@ impl Declarations {
                     ..Css::default()
                 };
                 copy_rest(p, &mut value, Context::Value).map_err(|()| ParseError::custom(()))?;
-                if value.relative_height {
-                    return Err(ParseError::custom(()));
-                }
                 self.variables |= value.variables;
                 let mut value = value.text.trim();
                 if value.is_empty() {
@@ -493,9 +490,6 @@ struct Css {
     own_dark: bool,
     /// True if recoloring saw a `var()` call.
     variables: bool,
-    /// True if a value used a viewport-height-relative unit, causing the declaration to be
-    /// dropped (see [`depends_on_viewport_height`]).
-    relative_height: bool,
 }
 
 impl Css {
@@ -525,7 +519,7 @@ fn copy<'i>(
         return Err(());
     }
     if context == Context::Value && depends_on_viewport_height(token) {
-        out.relative_height = true;
+        return Err(());
     }
     let close = match token {
         Token::Function(name) => {
