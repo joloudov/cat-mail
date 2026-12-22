@@ -18,6 +18,8 @@ use crate::client::backup::{self, StagedRestore};
 use crate::engine::Engine;
 use crate::engine::oauth::OAuthSetup;
 use crate::engine::runtime::Runtime;
+#[cfg(target_os = "macos")]
+use crate::engine::secrets::LocalKeychainSecrets;
 use crate::engine::secrets::{KeyringSecrets, SecretStore};
 use crate::engine::settings::{EngineSettings, EngineTuning, SyncSchedule};
 use crate::engine::storage::Storage;
@@ -404,18 +406,17 @@ impl MailClient {
 pub(super) const KEEP_HANDED_OFF: Duration = Duration::from_secs(10 * 60);
 
 fn default_secrets(config: &Config) -> Arc<dyn SecretStore> {
+    let _ = config;
     #[cfg(target_os = "macos")]
-    {
-        Arc::new(KeyringSecrets::with_keychain_migration(
-            "catmail",
-            config.data_dir().join("keychain-local-signing-done"),
-        ))
+    if option_env!("CATMAIL_LOCAL_KEYCHAIN").is_some_and(|v| !v.is_empty()) {
+        match LocalKeychainSecrets::open_default("catmail") {
+            Ok(secrets) => return Arc::new(secrets),
+            Err(e) => {
+                tracing::warn!(error = %e, "couldn't open the local keychain; using the login keychain");
+            }
+        }
     }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = config;
-        Arc::new(KeyringSecrets::default())
-    }
+    Arc::new(KeyringSecrets::default())
 }
 
 /// Returns keyring entries referenced by the existing database so restore can preserve

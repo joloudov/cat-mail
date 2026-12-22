@@ -85,6 +85,13 @@ if [[ -z $dev_identity && -f $local_keychain && -f $local_password_file ]]; then
 fi
 [[ -z $identity || -n $team || $local_identity == 1 ]] ||
   die "CATMAIL_SIGN_IDENTITY needs CATMAIL_TEAM_ID"
+# Locally signed builds keep account passwords in a private keychain outside
+# ~/Library/Keychains, avoiding partition_id ACLs tied to the per-build CDHash.
+if [[ $local_identity == 1 ]]; then
+  export CATMAIL_LOCAL_KEYCHAIN=1
+else
+  unset CATMAIL_LOCAL_KEYCHAIN
+fi
 if [[ -n $notary_key ]]; then
   [[ -n $dev_identity ]] || die "only a Developer ID signature can be notarized"
   [[ -n ${CATMAIL_NOTARY_KEY_ID:-} && -n ${CATMAIL_NOTARY_ISSUER:-} ]] ||
@@ -246,7 +253,13 @@ mkdir -p "$cli_dir"
 cp "$cli" "$cli_dir/catmail"
 # The CLI's identifier is the bundle's (APP_ID in catmail-core), with `.cli`.
 bundle_id=$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")
-sign --identifier "$bundle_id.cli" "$cli_dir/catmail"
+# Local builds share the app's identifier so the CLI and app can read the same private
+# local keychain without an ACL prompt; release builds keep the CLI's own identifier.
+if [[ $local_identity == 1 ]]; then
+  sign --identifier "$bundle_id" "$cli_dir/catmail"
+else
+  sign --identifier "$bundle_id.cli" "$cli_dir/catmail"
+fi
 check_signature "$cli_dir/catmail"
 cp "$repo/LICENSE-MIT" "$repo/LICENSE-APACHE" "$cli_dir/"
 
