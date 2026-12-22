@@ -103,6 +103,16 @@ fn renames_an_address_from_the_settings() {
         .unwrap();
 }
 
+#[test]
+fn the_app_menu_settings_command_opens_settings() {
+    let mail = TestMail::start();
+    let (mut desktop, main) = mail.open();
+    let app = &mut desktop.app;
+    app.wait_for_within(&main.at("id:list"), WAIT).unwrap();
+    shell::show_settings();
+    app.wait_for_within("id:settings", WAIT).unwrap();
+}
+
 /// Verifies version, copyright, and external links on the About settings tab.
 #[test]
 fn about_shows_the_version_and_opens_the_website_and_the_repository() {

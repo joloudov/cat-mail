@@ -186,6 +186,8 @@ fn on_ask(w: Window, ask: Ask) {
     match ask {
         Ask::GoTo(to) => sidebar::go_to(w, to),
         Ask::Compose => sidebar::compose(w),
+        Ask::Settings if !form::question_open(w) => settings::open(w),
+        Ask::Settings => {}
     }
 }
 

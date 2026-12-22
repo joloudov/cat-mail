@@ -106,6 +106,10 @@ pub fn menu_bar() {
     }
     app_menu.extend([
         MenuItem::separator(),
+        MenuItem::new(i18n::t("menu.settings"))
+            .shortcut("mod+,")
+            .on_select(crate::shell::show_settings),
+        MenuItem::separator(),
         MenuItem::role(MenuRole::Hide),
         MenuItem::role(MenuRole::HideOthers),
         MenuItem::separator(),

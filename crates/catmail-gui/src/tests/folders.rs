@@ -37,6 +37,12 @@ fn folders_are_made_renamed_and_deleted_from_the_sidebar() {
         !app.screen().shows("Back up"),
         "Settings opened over the question"
     );
+    shell::show_settings();
+    app.wait(std::time::Duration::from_millis(100)).unwrap();
+    assert!(
+        !app.screen().shows("Back up"),
+        "the Settings command opened over the question"
+    );
     answer(app, "Delete");
     app.wait_for_gone("Clients", WAIT).unwrap();
     wait_until("Clients is deleted on the server", || {

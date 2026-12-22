@@ -14,6 +14,8 @@ pub enum Ask {
     GoTo(Destination),
     /// Open a new compose window for the currently selected account.
     Compose,
+    /// Open the Settings dialog in the main window.
+    Settings,
 }
 
 /// Process-wide queue of [`Ask`] requests for the main window's mailbox.

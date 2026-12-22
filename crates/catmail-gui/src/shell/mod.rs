@@ -291,6 +291,13 @@ pub fn show_at(to: Option<Destination>) {
     in_app(|| app::show(None));
 }
 
+/// Opens or focuses the main window and shows the Settings dialog. Used by the macOS
+/// application menu in addition to the shared Ctrl+, / Cmd+, shortcut.
+pub fn show_settings() {
+    ask(Ask::Settings);
+    in_app(|| app::show(None));
+}
+
 /// Dispatches a tray icon or tray menu command on the app root. On Wayland, window activation
 /// uses the token provided by the tray to nsh.
 pub fn chose(command: Command) {
