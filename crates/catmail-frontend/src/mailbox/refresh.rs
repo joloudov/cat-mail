@@ -40,7 +40,15 @@ impl Refresh {
         // Search results span every folder across all accounts.
         let search = matches!(shown, Some(Source::Search(_)));
         // A unified view spans every account and adapts as accounts and folders change.
-        let gathered = matches!(shown, Some(Source::Inboxes | Source::Unified(_)));
+        let gathered = matches!(
+            shown,
+            Some(
+                Source::Inboxes
+                    | Source::GroupInboxes { .. }
+                    | Source::Unified(_)
+                    | Source::GroupUnified { .. }
+            )
+        );
         match *event {
             // Search results may include a removed account or folder; All Inboxes may gain
             // or lose an INBOX.
@@ -125,6 +133,7 @@ impl Throttle {
 
 #[cfg(test)]
 mod tests {
+    use crate::settings::sidebar::GroupId;
     use catmail_core::{AccountId, FolderId, UnifiedFolder};
 
     use super::*;
@@ -165,6 +174,15 @@ mod tests {
         let messages = Event::MessagesChanged { account, folder };
         let search = Source::Search("lunch".into());
         let unified = Source::Unified(UnifiedFolder::Path("Projects".into()));
+        let group_inboxes = Source::GroupInboxes {
+            group: GroupId(1),
+            accounts: vec![account],
+        };
+        let group_unified = Source::GroupUnified {
+            group: GroupId(1),
+            folder: UnifiedFolder::Path("Projects".into()),
+            accounts: vec![account],
+        };
         #[rustfmt::skip]
         let cases = [
             (None, None, Refresh::ALL),
@@ -194,6 +212,13 @@ mod tests {
             (Some(Event::AccountRemoved { account }), Some(unified.clone()), BOTH),
             (Some(Event::FoldersChanged { account }), Some(unified.clone()), BOTH),
             (Some(Event::DraftsChanged { account }), Some(unified.clone()), NOTHING),
+            // Group-scoped unified views refresh like their global counterparts.
+            (Some(Event::MessagesChanged { account: other, folder: inbox }), Some(group_inboxes.clone()), BOTH),
+            (Some(Event::MessagesChanged { account: other, folder: elsewhere }), Some(group_inboxes.clone()), SIDEBAR),
+            (Some(Event::AccountAdded { account: other }), Some(group_inboxes.clone()), BOTH),
+            (Some(Event::MessagesChanged { account: other, folder }), Some(group_unified.clone()), BOTH),
+            (Some(Event::MessagesChanged { account: other, folder: elsewhere }), Some(group_unified.clone()), SIDEBAR),
+            (Some(Event::FoldersChanged { account }), Some(group_unified.clone()), BOTH),
             // Draft count is fetched independently of the full sidebar reload.
             (Some(Event::DraftsChanged { account }), Some(Source::Drafts(account)), LIST),
             (Some(Event::DraftsChanged { account }), Some(Source::Drafts(other)), NOTHING),
@@ -211,7 +236,12 @@ mod tests {
         for (event, shown, expected) in cases {
             let folders = match shown {
                 Some(Source::Folder(id)) => vec![id],
-                Some(Source::Inboxes | Source::Unified(_)) => vec![folder, inbox],
+                Some(
+                    Source::Inboxes
+                    | Source::GroupInboxes { .. }
+                    | Source::Unified(_)
+                    | Source::GroupUnified { .. },
+                ) => vec![folder, inbox],
                 _ => Vec::new(),
             };
             assert_eq!(

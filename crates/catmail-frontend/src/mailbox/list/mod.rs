@@ -103,7 +103,17 @@ pub(crate) async fn fetch(
     };
     Ok(match source {
         Source::Inboxes => page(client.list_inboxes(None, query).await?),
-        Source::Unified(folder) => page(client.list_unified(folder.clone(), query).await?),
+        Source::GroupInboxes { accounts, .. } => {
+            page(client.list_inboxes(Some(accounts.clone()), query).await?)
+        }
+        Source::Unified(folder) => page(client.list_unified(folder.clone(), None, query).await?),
+        Source::GroupUnified {
+            folder, accounts, ..
+        } => page(
+            client
+                .list_unified(folder.clone(), Some(accounts.clone()), query)
+                .await?,
+        ),
         Source::Folder(folder) => page(client.list_messages(*folder, query).await?),
         Source::Search(text) => {
             let mut search = SearchQuery::paged(text.clone(), query);
@@ -301,7 +311,13 @@ pub fn dragged_label(messages: &[MessageSummary]) -> Text {
 pub fn empty_text(source: Option<&Source>, filter: FlagFilter) -> Text {
     Text::key(match source {
         None => "list.empty.no_folder",
-        Some(Source::Inboxes | Source::Unified(_) | Source::Folder(_)) => match filter {
+        Some(
+            Source::Inboxes
+            | Source::GroupInboxes { .. }
+            | Source::Unified(_)
+            | Source::GroupUnified { .. }
+            | Source::Folder(_),
+        ) => match filter {
             FlagFilter::All => "list.empty.all",
             FlagFilter::Read => "list.empty.read",
             FlagFilter::Unread => "list.empty.unread",

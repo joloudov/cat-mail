@@ -9,6 +9,7 @@ pub mod compose;
 mod draft;
 mod drag;
 mod folder_commands;
+mod group_commands;
 pub mod list;
 mod listing;
 mod outbox;
@@ -124,13 +125,41 @@ fn mailbox(w: Window) -> impl IntoElement {
     commands::report_refused_changes(w);
     crate::windows::rules::load(w);
     spawn(watch_events(w));
-    effect(move || {
+    let source = computed(move || {
         let place = w.local::<SelectedPlace>().with(|s| s.0.clone());
+        w.local::<settings::Prefs>()
+            .with(|p| place.map(|place| place.source(&p.0.sidebar)))
+    });
+    effect(move || {
+        let source = source.get();
         // Clear any active search when switching to a sidebar place.
         untracked(|| {
             listing::clear_search(w);
-            listing::show(w, place.map(Place::source));
+            listing::show(w, source);
         });
+    });
+    // Fall back when settings remove the group (or matching folder) behind the selected place.
+    let valid_place = computed(move || {
+        let Some(place) = w.local::<SelectedPlace>().with(|s| s.0.clone()) else {
+            return true;
+        };
+        w.local::<settings::Prefs>().with(|p| {
+            w.local::<Accounts>().with(|a| {
+                let Some(accounts) = a.0.as_deref() else {
+                    return true;
+                };
+                place.is_in(accounts, &p.0.sidebar)
+            })
+        })
+    });
+    effect(move || {
+        if valid_place.get() {
+            return;
+        }
+        let next = w
+            .local::<Accounts>()
+            .with_untracked(|a| a.0.as_deref().and_then(Place::start));
+        untracked(|| sidebar::select(w, next));
     });
     effect(move || reader::follow_selection(w));
     // Remember the selected place so the next main window reopens here.

@@ -1,17 +1,18 @@
 //! Sidebar context-menu commands for creating, renaming, and deleting folders.
 
+use std::collections::HashSet;
 use std::rc::Rc;
 
-use catmail_core::{AccountId, FolderId};
+use catmail_core::{AccountId, FlagFilter, Flags, FolderId, ListFilter, ListQuery};
 use catmail_frontend::mailbox::{AccountEntry, FolderMenuEntry, Place};
 use nsh_core::element::desktop::MenuItem;
 
-use crate::accounts::{self, Accounts, with_account};
+use crate::accounts::{self, Accounts, with_account, with_accounts};
 use crate::engine::client;
 use crate::form::{NameRequest, ask_name, asking_name, confirmed};
 use crate::mailbox::listing::SelectedPlace;
-use crate::shell::Window;
 use crate::shell::i18n;
+use crate::shell::{self, Window};
 use crate::toast::report;
 
 /// Opens the context menu for `folder` (or the `account` heading when `None`) using [`AccountEntry::folder_menu_entries`]; does nothing if empty.
@@ -28,6 +29,20 @@ pub fn folder_menu(w: Window, account: AccountId, folder: Option<FolderId>) {
                     .on_select(move || run(w, account, menu_entry)),
             );
         }
+        if let Some(folder) = folder {
+            if !items.is_empty() {
+                items.push(MenuItem::separator());
+            }
+            items.push(
+                MenuItem::new(i18n::t("folder.menu.mark_all_read"))
+                    .on_select(move || mark_all_read(w, Place::Folder(folder))),
+            );
+        } else {
+            if !items.is_empty() {
+                items.push(MenuItem::separator());
+            }
+            items.push(add_to_group_menu(w, account));
+        }
         items
     });
     if let Some(items) = items.filter(|items| !items.is_empty()) {
@@ -39,6 +54,86 @@ pub fn folder_menu(w: Window, account: AccountId, folder: Option<FolderId>) {
         };
         w.open_menu_while(present, items);
     }
+}
+
+/// Builds the account heading's "Add to group" submenu with a check mark for each group
+/// the account currently belongs to.
+fn add_to_group_menu(w: Window, account: AccountId) -> MenuItem {
+    let groups = shell::settings().sidebar.groups;
+    let entries: Vec<MenuItem> = if groups.is_empty() {
+        vec![MenuItem::new(i18n::t("sidebar.group.none")).disabled(true)]
+    } else {
+        groups
+            .into_iter()
+            .map(|group| {
+                let id = group.id;
+                let included = group.accounts.contains(&account);
+                MenuItem::new(group.name)
+                    .checked(included)
+                    .on_select(move || super::group_commands::toggle_account(w, id, account))
+            })
+            .collect()
+    };
+    MenuItem::submenu(i18n::t("sidebar.group.add_to"), entries)
+}
+
+/// Opens the context menu for a unified folder (under All Inboxes or a custom group).
+pub fn unified_menu(w: Window, place: Place) {
+    let present_place = place.clone();
+    let items = vec![
+        MenuItem::new(i18n::t("folder.menu.mark_all_read"))
+            .on_select(move || mark_all_read(w, place.clone())),
+    ];
+    let present = move || {
+        w.local::<Accounts>().with_untracked(|a| {
+            let Some(accounts) = a.0.as_deref() else {
+                return true;
+            };
+            present_place.is_in(accounts, &shell::settings().sidebar)
+        })
+    };
+    w.open_menu_while(present, items);
+}
+
+/// Marks every locally known unread message in `place`'s server folders as read (queued for
+/// replay like any other flag change). Drafts and Outbox have no server messages to mark.
+fn mark_all_read(w: Window, place: Place) {
+    let folders = with_accounts(w, |accounts| {
+        let sidebar = shell::settings().sidebar;
+        place
+            .folders(accounts, &sidebar)
+            .iter()
+            .map(|folder| folder.id)
+            .collect::<Vec<_>>()
+    });
+    if folders.is_empty() {
+        return;
+    }
+    w.spawn(async move {
+        let client = client();
+        let query = ListQuery {
+            limit: u32::MAX,
+            after: None,
+            filter: ListFilter::new(FlagFilter::Unread),
+        };
+        let mut ids = HashSet::new();
+        for folder in folders {
+            match client.list_messages(folder, query.clone()).await {
+                Ok(messages) => ids.extend(messages.into_iter().map(|m| m.id)),
+                Err(e) => {
+                    report(w, i18n::key("error.mark_all_read"), e);
+                    return;
+                }
+            }
+        }
+        if ids.is_empty() {
+            return;
+        }
+        let ids: Vec<_> = ids.into_iter().collect();
+        if let Err(e) = client.set_flags(ids, Flags::SEEN, Flags::empty()).await {
+            report(w, i18n::key("error.mark_all_read"), e);
+        }
+    });
 }
 
 fn run(w: Window, account: AccountId, entry: FolderMenuEntry) {

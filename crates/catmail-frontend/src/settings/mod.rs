@@ -14,6 +14,7 @@ pub mod accounts;
 pub mod backup;
 pub mod layout;
 pub mod mcp;
+pub mod sidebar;
 pub mod theme;
 pub mod watched;
 
@@ -26,6 +27,7 @@ use serde_json::{Map, Value};
 
 use crate::i18n::{Language, Text};
 use layout::{PaneWidths, WindowPlacement};
+use sidebar::SidebarSettings;
 use theme::{DEFAULT_DARK, DEFAULT_LIGHT};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -94,6 +96,8 @@ pub struct Settings {
     pub panes: PaneWidths,
     /// Last main-window mode and bounds.
     pub window_placement: Option<WindowPlacement>,
+    /// User-defined account groups and sidebar root ordering.
+    pub sidebar: SidebarSettings,
 }
 
 /// Settings for the app-hosted MCP server ([`mcp`]); `catmail serve` uses CLI flags
@@ -129,6 +133,7 @@ impl Default for Settings {
             mcp: McpSettings::default(),
             panes: PaneWidths::default(),
             window_placement: None,
+            sidebar: SidebarSettings::default(),
         }
     }
 }
@@ -418,6 +423,16 @@ mod tests {
                     },
                 },
             }),
+            sidebar: sidebar::SidebarSettings {
+                groups: vec![sidebar::AccountGroup {
+                    id: sidebar::GroupId(1),
+                    name: "Work".into(),
+                    accounts: vec![catmail_core::AccountId(1)],
+                }],
+                all_inboxes_before: 0,
+                all_inboxes_open: false,
+                collapsed_groups: vec![sidebar::GroupId(1)],
+            },
             ..Settings::default()
         };
         file.save(&settings).unwrap();
@@ -442,6 +457,7 @@ mod tests {
         assert_eq!(loaded.mcp, McpSettings::default());
         assert_eq!(loaded.panes, layout::PaneWidths::default());
         assert_eq!(loaded.window_placement, None);
+        assert_eq!(loaded.sidebar, sidebar::SidebarSettings::default());
         std::fs::write(file.path(), r#"{"mcp":{"enabled":true}}"#).unwrap();
         let loaded = file.load().mcp;
         assert!(loaded.enabled);
@@ -460,6 +476,7 @@ mod tests {
             "mcp": {"enabled": true, "port": 70000},
             "panes": {"sidebar": 280, "list": "wide"},
             "window_placement": {"mode": "maximized"},
+            "sidebar": {"groups": [{"id": 1, "name": "Work", "accounts": [1]}], "all_inboxes_open": false},
             "added_later": 1
         }"#;
         std::fs::write(file.path(), text).unwrap();
@@ -478,6 +495,15 @@ mod tests {
                 panes: layout::PaneWidths {
                     sidebar: 280.,
                     ..layout::PaneWidths::default()
+                },
+                sidebar: sidebar::SidebarSettings {
+                    groups: vec![sidebar::AccountGroup {
+                        id: sidebar::GroupId(1),
+                        name: "Work".into(),
+                        accounts: vec![catmail_core::AccountId(1)],
+                    }],
+                    all_inboxes_open: false,
+                    ..sidebar::SidebarSettings::default()
                 },
                 ..Settings::default()
             }

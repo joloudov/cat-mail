@@ -226,12 +226,14 @@ fn header(w: Window) -> impl IntoElement {
     let title = computed(move || {
         let source = w.local::<Listing>().with(|l| l.source().cloned());
         let place = w.local::<SelectedPlace>().with(|p| p.0.clone());
-        w.local::<Accounts>().with(|a| {
-            let accounts = a.list();
-            (
-                mailbox::list_title(source.as_ref(), place.clone(), accounts),
-                mailbox::list_note(source.as_ref(), place, accounts),
-            )
+        w.local::<crate::windows::settings::Prefs>().with(|p| {
+            w.local::<Accounts>().with(|a| {
+                let accounts = a.list();
+                (
+                    mailbox::list_title(source.as_ref(), place.clone(), accounts, &p.0.sidebar),
+                    mailbox::list_note(source.as_ref(), place, accounts, &p.0.sidebar),
+                )
+            })
         })
     });
     let lists_messages = move || {

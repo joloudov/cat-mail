@@ -12,6 +12,7 @@ use super::{AccountEntry, Destination, Place};
 use crate::coalesce::Coalesce;
 use crate::i18n::Text;
 use crate::mailbox::folders::{self, AccountFolders, FolderIcon, FolderNode};
+use crate::settings::sidebar::{GroupId, RootSection, SidebarSettings};
 
 /// Tracks which accounts and folder subtrees are expanded or collapsed.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -115,7 +116,11 @@ impl Item {
     fn place(place: Place, label: impl Into<Text>, icon: FolderIcon, count: usize) -> Self {
         let key = match &place {
             Place::Inboxes => "inboxes".to_owned(),
+            Place::GroupInboxes(group) => format!("group-{group}"),
             Place::Unified(unified) => format!("unified-{}", unified.key()),
+            Place::GroupUnified { group, folder } => {
+                format!("group-{group}-unified-{}", folder.key())
+            }
             Place::Folder(id) => format!("folder-{id}"),
             Place::Drafts(account) => format!("drafts-{account}"),
             Place::Outbox(account) => format!("outbox-{account}"),
@@ -128,35 +133,77 @@ impl Item {
     }
 
     /// Builds an item for a non-folder [`Place`] using its label and icon.
-    fn of(place: Place, accounts: &[AccountEntry], count: usize) -> Self {
-        let label = place.label(accounts).unwrap_or_default();
-        let icon = place.icon(accounts);
+    fn of(
+        place: Place,
+        accounts: &[AccountEntry],
+        sidebar: &SidebarSettings,
+        count: usize,
+    ) -> Self {
+        let label = place.label(accounts, sidebar).unwrap_or_default();
+        let icon = place.icon(accounts, sidebar);
         Self::place(place, label, icon, count)
     }
 }
 
-/// Builds sidebar groups in top-to-bottom order.
-pub fn sidebar_groups(accounts: &[AccountEntry], folds: &Folds) -> Vec<Group> {
+/// Builds sidebar groups in top-to-bottom order: reorderable roots (All Inboxes and custom
+/// account groups), followed by the accounts in their fixed order.
+pub fn sidebar_groups(
+    accounts: &[AccountEntry],
+    folds: &Folds,
+    sidebar: &SidebarSettings,
+) -> Vec<Group> {
     let mut groups = Vec::new();
-    if Place::Inboxes.is_in(accounts) {
-        let unread = folders::unread(Place::Inboxes.folders(accounts)) as usize;
-        let mut inbox = Item::of(Place::Inboxes, accounts, unread);
-        let unified = unified_items(accounts, folds);
-        if !unified.is_empty() {
-            inbox.open = Some(!folds.folders.contains(&inbox.key));
-            inbox.children = unified.into();
+    for root in sidebar.root_order() {
+        match root {
+            RootSection::AllInboxes => {
+                if Place::Inboxes.is_in(accounts, sidebar) {
+                    let mut inbox = Item::place(
+                        Place::Inboxes,
+                        Text::key("folder.all_inboxes"),
+                        FolderIcon::Inboxes,
+                        0,
+                    );
+                    let unified = unified_items(accounts, folds, sidebar, None);
+                    if !unified.is_empty() {
+                        inbox.open = Some(sidebar.all_inboxes_open);
+                        inbox.children = unified.into();
+                    }
+                    groups.push(Group {
+                        key: "inboxes".to_owned(),
+                        heading: None,
+                        items: Rc::new([inbox]),
+                        labels: Rc::default(),
+                    });
+                }
+            }
+            RootSection::Group(id) => {
+                let Some(group) = sidebar.group(id) else {
+                    continue;
+                };
+                let mut root = Item::place(
+                    Place::GroupInboxes(id),
+                    group.name.clone(),
+                    FolderIcon::Folder,
+                    0,
+                );
+                let unified = unified_items(accounts, folds, sidebar, Some(id));
+                if !unified.is_empty() {
+                    root.open = Some(sidebar.group_open(id));
+                    root.children = unified.into();
+                }
+                groups.push(Group {
+                    key: format!("group-{id}"),
+                    heading: None,
+                    items: Rc::new([root]),
+                    labels: Rc::default(),
+                });
+            }
         }
-        groups.push(Group {
-            key: "inboxes".to_owned(),
-            heading: None,
-            items: Rc::new([inbox]),
-            labels: Rc::default(),
-        });
     }
     for (ix, entry) in accounts.iter().enumerate() {
         let account = entry.account.id;
         let open = folds.account_open(accounts, account);
-        let (items, labels) = places(accounts, entry, folds);
+        let (items, labels) = places(accounts, entry, folds, sidebar);
         groups.push(Group {
             key: format!("account-{account}"),
             heading: Some(Heading {
@@ -176,7 +223,7 @@ pub fn sidebar_groups(accounts: &[AccountEntry], folds: &Folds) -> Vec<Group> {
     groups
 }
 
-/// One level in the unified folder hierarchy under All Inboxes.
+/// One level in the unified folder hierarchy under All Inboxes or a custom group.
 struct UnifiedLevel {
     label: String,
     /// Normalized path key up to this level, used to build placeholder keys.
@@ -185,20 +232,30 @@ struct UnifiedLevel {
     children: Vec<UnifiedLevel>,
 }
 
-/// Builds the unified folder items listed under All Inboxes: role folders first in role
-/// order, then custom folders and labels nested by their normalized paths.
-fn unified_items(accounts: &[AccountEntry], folds: &Folds) -> Vec<Item> {
+/// Builds the unified folder items listed under All Inboxes (`group = None`) or under a
+/// custom account group: role folders first in role order, then custom folders and labels
+/// nested by their normalized paths.
+fn unified_items(
+    accounts: &[AccountEntry],
+    folds: &Folds,
+    sidebar: &SidebarSettings,
+    group: Option<GroupId>,
+) -> Vec<Item> {
+    let scoped: Vec<&AccountEntry> = accounts
+        .iter()
+        .filter(|entry| group.is_none_or(|id| sidebar.includes(id, entry.account.id)))
+        .collect();
     let mut roles = Vec::new();
     let mut paths = Vec::new();
     let mut seen_roles = HashSet::new();
     let mut seen_paths = HashSet::new();
-    for entry in accounts {
+    for entry in &scoped {
         for node in entry.folders.nodes() {
             let Some(folder) = node.selectable() else {
                 continue;
             };
             match UnifiedFolder::of(folder) {
-                // Inbox is the All Inboxes item itself; Drafts stays per-account local.
+                // Inbox is the root item itself; Drafts stays per-account local.
                 UnifiedFolder::Role(FolderRole::Inbox | FolderRole::Drafts) => {}
                 UnifiedFolder::Role(role) => {
                     if seen_roles.insert(role) {
@@ -216,10 +273,10 @@ fn unified_items(accounts: &[AccountEntry], folds: &Folds) -> Vec<Item> {
     roles.sort_by_key(|role| folders::role_order(*role));
     let roles = roles
         .into_iter()
-        .map(|role| unified_item(accounts, UnifiedFolder::Role(role)));
+        .map(|role| unified_item(accounts, sidebar, group, UnifiedFolder::Role(role)));
     let levels = unified_levels(&paths);
     roles
-        .chain(unified_level_items(accounts, levels, folds))
+        .chain(unified_level_items(accounts, levels, folds, sidebar, group))
         .collect()
 }
 
@@ -274,21 +331,26 @@ fn unified_level_items(
     accounts: &[AccountEntry],
     levels: Vec<UnifiedLevel>,
     folds: &Folds,
+    sidebar: &SidebarSettings,
+    group: Option<GroupId>,
 ) -> Vec<Item> {
     levels
         .into_iter()
         .map(|level| {
             let mut item = match level.unified {
-                Some(unified) => unified_item(accounts, unified),
-                None => Item::new(
-                    format!("unified-level-{}", level.path),
-                    level.label,
-                    FolderIcon::Folder,
-                ),
+                Some(unified) => unified_item(accounts, sidebar, group, unified),
+                None => {
+                    let key = match group {
+                        Some(id) => format!("group-{id}-unified-level-{}", level.path),
+                        None => format!("unified-level-{}", level.path),
+                    };
+                    Item::new(key, level.label, FolderIcon::Folder)
+                }
             };
             if !level.children.is_empty() {
                 item.open = Some(!folds.folders.contains(&item.key));
-                item.children = unified_level_items(accounts, level.children, folds).into();
+                item.children =
+                    unified_level_items(accounts, level.children, folds, sidebar, group).into();
             }
             item
         })
@@ -296,11 +358,23 @@ fn unified_level_items(
 }
 
 /// Builds an item for a unified folder with its aggregated unread count and display icon.
-fn unified_item(accounts: &[AccountEntry], unified: UnifiedFolder) -> Item {
-    let place = Place::Unified(unified);
-    let count = folders::unread(place.folders(accounts)) as usize;
-    let label = place.label(accounts).unwrap_or_default();
-    let icon = place.icon(accounts);
+fn unified_item(
+    accounts: &[AccountEntry],
+    sidebar: &SidebarSettings,
+    group: Option<GroupId>,
+    folder: UnifiedFolder,
+) -> Item {
+    let place = match group {
+        Some(group) => Place::GroupUnified { group, folder },
+        None => Place::Unified(folder),
+    };
+    let count = place
+        .folders(accounts, sidebar)
+        .iter()
+        .map(|f| f.unread_count as usize)
+        .sum();
+    let label = place.label(accounts, sidebar).unwrap_or_default();
+    let icon = place.icon(accounts, sidebar);
     Item::place(place, label, icon, count)
 }
 
@@ -310,6 +384,7 @@ fn places(
     accounts: &[AccountEntry],
     entry: &AccountEntry,
     folds: &Folds,
+    sidebar: &SidebarSettings,
 ) -> (Rc<[Item]>, Rc<[Item]>) {
     let account = entry.account.id;
     let path = format!("{account}");
@@ -328,13 +403,18 @@ fn places(
     }
     items.push(Item {
         account: Some(account),
-        ..Item::of(Place::Drafts(account), accounts, entry.drafts)
+        ..Item::of(Place::Drafts(account), accounts, sidebar, entry.drafts)
     });
     if !entry.outbox.is_empty() {
         items.push(Item {
             account: Some(account),
             attention: entry.outbox_needs_user(),
-            ..Item::of(Place::Outbox(account), accounts, entry.outbox.len())
+            ..Item::of(
+                Place::Outbox(account),
+                accounts,
+                sidebar,
+                entry.outbox.len(),
+            )
         });
     }
     items.extend(roles.chain(&entry.folders.others).map(item));
@@ -359,7 +439,7 @@ fn folder_item(
             Place::Folder(folder.id),
             label,
             icon,
-            node.unread() as usize,
+            folder.unread_count as usize,
         ),
         None => Item::new(format!("level-{path}"), label, icon),
     };
@@ -492,6 +572,7 @@ impl SidebarModel {
         status: impl Fn(AccountId) -> AccountStatus,
         shown: Option<&[AccountEntry]>,
         place: Option<Place>,
+        sidebar: &SidebarSettings,
     ) -> Option<Loaded> {
         let accounts: Vec<_> = overviews
             .into_iter()
@@ -513,12 +594,14 @@ impl SidebarModel {
             return None;
         }
         let waiting = self.waiting.take().unwrap_or_default();
-        let going = waiting.to.and_then(|to| to.find(&accounts));
-        let still_there = place.as_ref().is_some_and(|place| place.is_in(&accounts));
+        let going = waiting.to.and_then(|to| to.find(&accounts, sidebar));
+        let still_there = place
+            .as_ref()
+            .is_some_and(|place| place.is_in(&accounts, sidebar));
         let folders = |accounts: &[AccountEntry]| -> Vec<FolderId> {
             let folders = place
                 .as_ref()
-                .map(|p| p.folders(accounts))
+                .map(|p| p.folders(accounts, sidebar))
                 .unwrap_or_default();
             folders.iter().map(|f| f.id).collect()
         };
@@ -543,12 +626,13 @@ impl SidebarModel {
         &mut self,
         to: Destination,
         shown: &[AccountEntry],
+        sidebar: &SidebarSettings,
     ) -> Option<(Place, Option<MessageId>)> {
         if let Some(waiting) = &mut self.waiting {
             waiting.to = Some(to);
             return None;
         }
-        to.find(shown)
+        to.find(shown, sidebar)
     }
 
     /// Returns true if a compose window can open now, or defers it until initial load
@@ -640,7 +724,11 @@ mod tests {
         entry.drafts = 2;
         entry.outbox = vec![outbox_entry(1, 1, OutboxStatus::Failed)];
         assert_eq!(
-            shape(&sidebar_groups(&[entry.clone()], &Folds::default())),
+            shape(&sidebar_groups(
+                &[entry.clone()],
+                &Folds::default(),
+                &SidebarSettings::default()
+            )),
             [
                 "user1@example.com -",
                 "  [folder.role.inbox] 3",
@@ -656,7 +744,7 @@ mod tests {
         entry.outbox.clear();
         let mut folds = Folds::default();
         folds.toggle_folder("folder-13");
-        let groups = sidebar_groups(&[entry], &folds);
+        let groups = sidebar_groups(&[entry], &folds, &SidebarSettings::default());
         assert_eq!(
             shape(&groups)[3..],
             [
@@ -687,9 +775,13 @@ mod tests {
         let accounts = [first, second];
         let mut folds = Folds::default();
         assert_eq!(
-            shape(&sidebar_groups(&accounts, &folds)),
+            shape(&sidebar_groups(
+                &accounts,
+                &folds,
+                &SidebarSettings::default()
+            )),
             [
-                "  [folder.all_inboxes] 7 -",
+                "  [folder.all_inboxes] -",
                 "    Work -",
                 "      Clients",
                 "user1@example.com +",
@@ -697,7 +789,7 @@ mod tests {
             ]
         );
         // Items and labels remain populated on collapsed groups for view binding.
-        let folded = sidebar_groups(&accounts, &folds);
+        let folded = sidebar_groups(&accounts, &folds, &SidebarSettings::default());
         assert_eq!((folded[2].items.len(), folded[2].labels.len()), (2, 1));
         assert_eq!(folded[0].items[0].open, Some(true));
         assert_eq!(
@@ -710,15 +802,22 @@ mod tests {
                 "Work{UNIFIED_PATH_SEP}Clients"
             ))))
         );
-        folds.toggle_folder("inboxes");
+        let mut sidebar = SidebarSettings {
+            all_inboxes_open: false,
+            ..SidebarSettings::default()
+        };
         assert_eq!(
-            shape(&sidebar_groups(&accounts, &folds))[0],
-            "  [folder.all_inboxes] 7 +"
+            shape(&sidebar_groups(&accounts, &folds, &sidebar))[0],
+            "  [folder.all_inboxes] +"
         );
-        folds.toggle_folder("inboxes");
+        sidebar.all_inboxes_open = true;
         folds.set_account_open(AccountId(2), true);
         assert_eq!(
-            shape(&sidebar_groups(&accounts, &folds))[5..],
+            shape(&sidebar_groups(
+                &accounts,
+                &folds,
+                &SidebarSettings::default()
+            ))[5..],
             [
                 "  [folder.role.inbox] 5",
                 "  [folder.role.drafts]",
@@ -763,13 +862,13 @@ mod tests {
         );
         let accounts = [first, second];
         let mut folds = Folds::default();
-        let groups = sidebar_groups(&accounts, &folds);
+        let groups = sidebar_groups(&accounts, &folds, &SidebarSettings::default());
         assert_eq!(
             shape(&groups),
             [
-                "  [folder.all_inboxes] 2 -",
+                "  [folder.all_inboxes] -",
                 "    [folder.role.sent]",
-                "    [folder.role.trash]",
+                "    [folder.role.trash] 9",
                 "    Projects 4 -",
                 "      2026 2",
                 "    Lists -",
@@ -793,7 +892,7 @@ mod tests {
         assert_eq!((unified[3].place.clone(), unified[3].folder), (None, None));
         let sent = Place::Unified(UnifiedFolder::Role(FolderRole::Sent));
         assert_eq!(
-            sent.folders(&accounts)
+            sent.folders(&accounts, &SidebarSettings::default())
                 .iter()
                 .map(|f| f.id)
                 .collect::<Vec<_>>(),
@@ -803,7 +902,11 @@ mod tests {
         folds.toggle_folder("unified-path-Projects");
         folds.toggle_folder("unified-level-Lists");
         assert_eq!(
-            shape(&sidebar_groups(&accounts, &folds))[3..6],
+            shape(&sidebar_groups(
+                &accounts,
+                &folds,
+                &SidebarSettings::default()
+            ))[3..6],
             ["    Projects 4 +", "    Lists +", "user1@example.com +"]
         );
     }
@@ -811,7 +914,7 @@ mod tests {
     #[test]
     fn a_level_the_server_didnt_list_is_keyed_by_its_path() {
         let entry = account(1, vec![folder(11, 1, "INBOX"), folder(12, 1, "Lists/rust")]);
-        let groups = sidebar_groups(&[entry], &Folds::default());
+        let groups = sidebar_groups(&[entry], &Folds::default(), &SidebarSettings::default());
         let lists = &groups[0].items[2];
         assert_eq!(lists.key, "level-1/Lists");
         assert_eq!((lists.place.clone(), lists.folder), (None, None));
@@ -830,7 +933,14 @@ mod tests {
         place: Option<Place>,
     ) -> Option<Loaded> {
         let read = model.start_read().expect("no read running");
-        let loaded = model.loaded(read, overviews, |_| AccountStatus::default(), shown, place);
+        let loaded = model.loaded(
+            read,
+            overviews,
+            |_| AccountStatus::default(),
+            shown,
+            place,
+            &SidebarSettings::default(),
+        );
         assert!(!model.finish_read());
         loaded
     }
@@ -855,7 +965,10 @@ mod tests {
             account: AccountId(2),
             message: Some(MessageId(7)),
         };
-        assert_eq!(model.go_to(to.clone(), &[]), None);
+        assert_eq!(
+            model.go_to(to.clone(), &[], &SidebarSettings::default()),
+            None
+        );
         assert!(!model.compose());
         let loaded = load(
             &mut model,
@@ -869,14 +982,18 @@ mod tests {
         assert!(loaded.compose);
         // After the initial load, requests resolve immediately.
         assert_eq!(
-            model.go_to(to.clone(), &loaded.accounts),
+            model.go_to(to.clone(), &loaded.accounts, &SidebarSettings::default()),
             Some((inbox(2), Some(MessageId(7))))
         );
         assert!(model.compose());
 
         // Missing requested destinations fall back to the default starting place.
         let mut model = SidebarModel::default();
-        model.go_to(Destination::Place(Place::Folder(FolderId(99))), &[]);
+        model.go_to(
+            Destination::Place(Place::Folder(FolderId(99))),
+            &[],
+            &SidebarSettings::default(),
+        );
         let loaded = load(&mut model, vec![standard_overview(1)], None, None).unwrap();
         assert_eq!(loaded.selection, Selection::Go(Some(inbox(1))));
     }
@@ -911,7 +1028,11 @@ mod tests {
         assert_eq!(loaded.selection, Selection::Go(Some(inbox(1))));
 
         // Queued startup requests are cleared after the initial read.
-        model.go_to(Destination::Place(Place::Folder(FolderId(11))), &shown);
+        model.go_to(
+            Destination::Place(Place::Folder(FolderId(11))),
+            &shown,
+            &SidebarSettings::default(),
+        );
         let loaded = load(&mut model, vec![standard_overview(1)], Some(&[]), None).unwrap();
         assert_eq!(loaded.selection, Selection::Go(Some(inbox(1))));
         assert!(!loaded.compose);
@@ -955,6 +1076,7 @@ mod tests {
             |_| AccountStatus::default(),
             Some(&shown),
             None,
+            &SidebarSettings::default(),
         );
         assert_eq!(loaded, None, "the count shown stays");
         assert!(!model.finish_read());
@@ -1007,5 +1129,144 @@ mod tests {
         let change = counts.changed(account);
         assert!(counts.is_latest(account, change));
         assert!(!counts.read_is_latest(&read, account));
+    }
+
+    #[test]
+    fn custom_groups_scope_unified_folders_and_follow_settings_order() {
+        let first = account(
+            1,
+            vec![
+                unread(folder(11, 1, "INBOX"), 2),
+                unread(folder(12, 1, "Projects"), 3),
+            ],
+        );
+        let second = account(
+            2,
+            vec![
+                unread(folder(21, 2, "INBOX"), 5),
+                unread(folder(22, 2, "Projects"), 7),
+                unread(folder(23, 2, "Trash"), 9),
+            ],
+        );
+        let accounts = [first, second];
+        let mut sidebar = SidebarSettings::default();
+        let work = sidebar.create_group("Work".into());
+        sidebar.toggle_account(work, AccountId(1));
+        let contacts = sidebar.create_group("Contacts".into());
+        sidebar.toggle_account(contacts, AccountId(2));
+        let folds = Folds::default();
+        let groups = sidebar_groups(&accounts, &folds, &sidebar);
+        assert_eq!(
+            groups.iter().map(|g| g.key.as_str()).collect::<Vec<_>>(),
+            ["inboxes", "group-1", "group-2", "account-1", "account-2"]
+        );
+        // Group roots carry no counter; their children are scoped to their accounts.
+        let work_group = &groups[1];
+        let root = &work_group.items[0];
+        assert_eq!(root.label.sketch(), "Work");
+        assert_eq!(root.place, Some(Place::GroupInboxes(work)));
+        assert_eq!(
+            (root.key.as_str(), root.count, root.open),
+            ("group-1", 0, Some(true))
+        );
+        assert_eq!(
+            root.children
+                .iter()
+                .map(|i| i.label.sketch())
+                .collect::<Vec<_>>(),
+            ["Projects"]
+        );
+        let project = root
+            .children
+            .iter()
+            .find(|i| i.label.sketch() == "Projects")
+            .unwrap();
+        assert_eq!(
+            project.place,
+            Some(Place::GroupUnified {
+                group: work,
+                folder: UnifiedFolder::Path("Projects".into()),
+            })
+        );
+        assert_eq!(project.count, 3);
+        assert_eq!(project.key, "group-1-unified-path-Projects");
+        let contacts_group = &groups[2];
+        let root = &contacts_group.items[0];
+        assert_eq!(root.key, "group-2");
+        assert_eq!(
+            root.children
+                .iter()
+                .find(|i| i.label.sketch() == "Projects")
+                .map(|i| (i.place.clone(), i.count)),
+            Some((
+                Some(Place::GroupUnified {
+                    group: contacts,
+                    folder: UnifiedFolder::Path("Projects".into()),
+                }),
+                7,
+            ))
+        );
+        // A folder with unread mail in Trash still counts when shown for its folder.
+        assert_eq!(
+            root.children
+                .iter()
+                .find(|i| i.label.sketch() == "[folder.role.trash]")
+                .map(|i| i.count),
+            Some(9)
+        );
+        // Collapsing a group hides its folders but keeps them on the model.
+        sidebar.set_group_open(work, false);
+        let collapsed = sidebar_groups(&accounts, &folds, &sidebar);
+        let root = &collapsed[1].items[0];
+        assert_eq!(root.open, Some(false));
+        assert_eq!(root.children.len(), 1);
+        // Reordering moves custom groups around All Inboxes.
+        let moved = sidebar
+            .dropped(RootSection::Group(work), RootSection::AllInboxes, false)
+            .unwrap();
+        let groups = sidebar_groups(&accounts, &folds, &moved);
+        assert_eq!(
+            groups.iter().map(|g| g.key.as_str()).collect::<Vec<_>>(),
+            ["group-1", "inboxes", "group-2", "account-1", "account-2"]
+        );
+    }
+
+    #[test]
+    fn a_selected_group_place_falls_back_when_the_group_is_deleted() {
+        let mut sidebar = SidebarSettings::default();
+        let work = sidebar.create_group("Work".into());
+        sidebar.toggle_account(work, AccountId(1));
+        let shown = vec![account(1, vec![folder(11, 1, "INBOX")])];
+
+        let mut model = SidebarModel::default();
+        let read = model.start_read().unwrap();
+        let loaded = model
+            .loaded(
+                read,
+                vec![standard_overview(1)],
+                |_| AccountStatus::default(),
+                Some(&shown),
+                Some(Place::GroupInboxes(work)),
+                &sidebar,
+            )
+            .unwrap();
+        assert_eq!(loaded.selection, Selection::Keep);
+        assert!(!model.finish_read());
+
+        sidebar.remove_group(work);
+        let mut model = SidebarModel::default();
+        let read = model.start_read().unwrap();
+        let loaded = model
+            .loaded(
+                read,
+                vec![standard_overview(1)],
+                |_| AccountStatus::default(),
+                Some(&shown),
+                Some(Place::GroupInboxes(work)),
+                &sidebar,
+            )
+            .unwrap();
+        assert_eq!(loaded.selection, Selection::Go(Some(inbox(1))));
+        assert!(!model.finish_read());
     }
 }

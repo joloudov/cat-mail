@@ -408,8 +408,11 @@ pub fn typed(w: Window, text: String) {
 /// Applies `text` if no newer keystroke arrived since `typed` (`ListModel::paused`).
 pub fn settle(w: Window, typed: Typed, text: &str) {
     let place = w.local::<SelectedPlace>().with_untracked(|p| p.0.clone());
+    let sidebar = w
+        .local::<crate::windows::settings::Prefs>()
+        .with_untracked(|p| p.0.sidebar.clone());
     if let Some(source) = reads(w, |model, listing| {
-        model.paused(typed, text, place, listing)
+        model.paused(typed, text, place, &sidebar, listing)
     }) {
         show(w, source);
     }

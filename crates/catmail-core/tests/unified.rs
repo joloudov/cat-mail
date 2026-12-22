@@ -1,6 +1,8 @@
 //! Tests listing a unified view of matching folders across accounts.
 
-use catmail_core::{FolderRole, ListQuery, MessageSummary, UNIFIED_PATH_SEP, UnifiedFolder};
+use catmail_core::{
+    AccountId, FolderRole, ListQuery, MessageSummary, UNIFIED_PATH_SEP, UnifiedFolder,
+};
 use catmail_testkit::{FakeMailbox, ServerState};
 
 mod common;
@@ -50,7 +52,17 @@ fn subjects(mut messages: Vec<MessageSummary>) -> Vec<String> {
 
 async fn list(env: &Env, folder: UnifiedFolder) -> Vec<String> {
     let query = ListQuery::new(50);
-    subjects(env.client.list_unified(folder, query).await.unwrap())
+    subjects(env.client.list_unified(folder, None, query).await.unwrap())
+}
+
+async fn list_in(env: &Env, folder: UnifiedFolder, accounts: Vec<AccountId>) -> Vec<String> {
+    let query = ListQuery::new(50);
+    subjects(
+        env.client
+            .list_unified(folder, Some(accounts), query)
+            .await
+            .unwrap(),
+    )
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -86,6 +98,17 @@ async fn unified_list_merges_matching_folders_across_accounts() {
     );
     assert!(
         list(&env, UnifiedFolder::Path("Missing".into()))
+            .await
+            .is_empty()
+    );
+    // A scoped list only spans the requested accounts.
+    let alice = env.client.list_accounts().await.unwrap()[0].id;
+    assert_eq!(
+        list_in(&env, UnifiedFolder::Path("Projects".into()), vec![alice]).await,
+        ["alice projects"]
+    );
+    assert!(
+        list_in(&env, UnifiedFolder::Path("Projects".into()), vec![])
             .await
             .is_empty()
     );
