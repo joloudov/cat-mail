@@ -444,6 +444,7 @@ fn accounts_header(w: Window) -> View {
         });
     };
     view()
+        .mt(px(8.0))
         .h(px(32.0))
         .px(px(8.0))
         .flex_row()
