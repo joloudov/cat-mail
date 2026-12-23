@@ -65,6 +65,19 @@ Microsoft，见下文"发件地址"）。
 自己的注册；设成空串就关掉那家。Google 的 client secret 不进仓库，只从构建环境的
 `CATMAIL_GOOGLE_CLIENT_SECRET` 来，没有它就不提供 Google。发布的包由 release workflow 从仓库的 Actions
 secret 带上它（见 [打包](packaging.md#发布)）；本地构建要用 Google 就自己设。
+
+自己从源码编译、并用自己注册的应用时，可以把这些变量写进个人的 `~/.cargo/config.toml`，不用每次在
+shell 里导出：
+
+```toml
+[env]
+CATMAIL_MICROSOFT_CLIENT_ID = "..."
+CATMAIL_GOOGLE_CLIENT_ID = "..."
+CATMAIL_GOOGLE_CLIENT_SECRET = "..."
+```
+
+`cargo` 会把它传给编译，shell 里导出的同名变量仍然优先，改值也会触发重新编译。
+
 `MailClient::oauth_providers` 给出配置齐了的服务商，前端据此显示登录按钮。
 
 ### Microsoft
