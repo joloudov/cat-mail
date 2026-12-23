@@ -134,6 +134,8 @@ struct AccountState {
     /// When the last full sync finished. Excludes syncs started before the last wake
     /// ([`Engine::since_woke`]) or before `asked`.
     synced: Mutex<Option<Instant>>,
+    /// When the full syncs under way began ([`Engine::begin_full_sync`]).
+    full_syncs: Mutex<Vec<Instant>>,
     /// When a full sync was last requested ([`Engine::ask_to_sync`]).
     asked: Cutoff,
     /// When each folder last finished syncing. Used to skip folders synced during a full
@@ -147,6 +149,28 @@ struct AccountState {
     /// Last edit time per draft, used to delay background upload while the user is typing.
     /// Entries older than `draft_upload_delay` are pruned lazily.
     draft_edits: Mutex<HashMap<DraftId, Instant>>,
+}
+
+/// Guard marking a full sync as under way ([`Engine::begin_full_sync`]) until dropped,
+/// however it ends.
+pub(crate) struct FullSync {
+    state: Arc<AccountState>,
+    began: Instant,
+}
+
+impl FullSync {
+    pub fn began(&self) -> Instant {
+        self.began
+    }
+}
+
+impl Drop for FullSync {
+    fn drop(&mut self) {
+        let mut under_way = lock(&self.state.full_syncs);
+        if let Some(at) = under_way.iter().position(|&began| began == self.began) {
+            under_way.swap_remove(at);
+        }
+    }
 }
 
 /// Guard held while syncing an account or processing its outbox.
@@ -522,6 +546,18 @@ impl Engine {
         }
     }
 
+    /// Returns whether `account` neither finished a full sync within `max_age` nor has one
+    /// under way that began within it, and isn't waiting out a rejected login or download
+    /// limit ([`waits_out`](Self::waits_out)).
+    pub fn sync_due(&self, account: AccountId, max_age: Duration) -> bool {
+        let recent = |at: Instant| at.elapsed() < max_age;
+        // Check syncs under way first: one ending in between is recorded as finished before
+        // it stops being under way.
+        !self.waits_out(account)
+            && !self.full_sync_under_way(account).is_some_and(recent)
+            && !self.synced(account).is_some_and(recent)
+    }
+
     /// Invalidates prior full syncs and marks `account` as syncing until a subsequent full
     /// sync finishes. Called before spawning background sync so newly added accounts show
     /// as syncing immediately. Returns `false` if already syncing or if login is
@@ -596,6 +632,21 @@ impl Engine {
             lock(&state.draft_edits)
                 .retain(|_, at| at.elapsed() < self.settings.draft_upload_delay);
         }
+    }
+
+    /// Marks a full sync of `account` as under way from now until the guard is dropped.
+    pub fn begin_full_sync(&self, account: AccountId) -> FullSync {
+        let state = self.account(account);
+        let began = Instant::now();
+        lock(&state.full_syncs).push(began);
+        FullSync { state, began }
+    }
+
+    /// Returns when the latest full sync under way began, if it will count once finished.
+    fn full_sync_under_way(&self, account: AccountId) -> Option<Instant> {
+        let state = self.existing(account)?;
+        let latest = lock(&state.full_syncs).iter().copied().max();
+        latest.filter(|&began| self.full_sync_counts(&state, began))
     }
 
     /// Records completion of a full sync that started at `began` and notifies waiters.
@@ -770,6 +821,7 @@ impl Engine {
                     resume: Arc::default(),
                     synced_signal: Arc::default(),
                     synced: Mutex::default(),
+                    full_syncs: Mutex::default(),
                     asked: Cutoff::default(),
                     folders_synced: Mutex::default(),
                     status: Mutex::new(Status::new()),

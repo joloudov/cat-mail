@@ -34,7 +34,8 @@ use folders::{AccountFolders, FolderIcon};
 
 pub use asks::{Ask, Asks};
 
-/// Triggers a sync when opening a folder whose last sync is older than this.
+/// Triggers a sync when opening a folder whose last sync is older than this, or a place
+/// that spans folders ([`Place::spans_folders`]) for accounts whose last full sync is.
 /// Background sync only keeps INBOX current between full syncs because the server
 /// does not push updates for other folders.
 pub const SYNC_ON_OPEN_AFTER: Duration = Duration::from_secs(60);
@@ -126,6 +127,12 @@ impl Place {
                 .collect(),
             Place::Outbox(_) => Vec::new(),
         }
+    }
+
+    /// Returns whether this place lists messages of any folder, so that bringing it up to
+    /// date takes a full sync rather than one of [`folders`](Self::folders).
+    pub fn spans_folders(&self) -> bool {
+        matches!(self, Place::Unified(unified) if unified.spans_folders())
     }
 
     /// Returns the unread count to display for this place.
@@ -229,10 +236,11 @@ impl Source {
 
     /// Returns whether this lists messages of any folder, so any folder's change may change it.
     pub fn spans_folders(&self) -> bool {
-        matches!(
-            self,
-            Source::Search(_) | Source::Unified(UnifiedFolder::FLAGGED)
-        )
+        match self {
+            Source::Search(_) => true,
+            Source::Unified(unified) => unified.spans_folders(),
+            _ => false,
+        }
     }
 
     /// Returns the folder context in which `entry`'s messages are viewed from this source.
@@ -682,11 +690,13 @@ mod tests {
             gathered(UnifiedFolder::ARCHIVE, &accounts),
             (true, vec![12, 22], 7)
         );
-        // Flagged messages may be in any folder, so opening them syncs none.
+        // Flagged messages may be in any folder, so opening them syncs every one.
         assert_eq!(
             gathered(UnifiedFolder::FLAGGED, &accounts),
             (true, vec![], 3)
         );
+        assert!(Place::Unified(UnifiedFolder::FLAGGED).spans_folders());
+        assert!(!Place::Unified(UnifiedFolder::ARCHIVE).spans_folders());
         assert_eq!(
             Source::Unified(UnifiedFolder::FLAGGED).shown_in(&accounts[0]),
             None

@@ -496,6 +496,23 @@ impl MailClient {
     /// [`Error::NoBackgroundSync`] if background sync is disabled; use
     /// [`sync_account`](Self::sync_account) instead.
     pub async fn sync_now(&self) -> Result<()> {
+        self.ask_to_sync(None).await
+    }
+
+    /// Triggers a background sync like [`sync_now`](Self::sync_now) for the accounts whose
+    /// last full sync finished longer than `max_age` ago, unless one that began since is still
+    /// under way.
+    ///
+    /// Also skips accounts over their download limit, which only an explicit `sync_now`
+    /// tries again early. Useful when opening a view that spans folders, where
+    /// [`sync_folder`](Self::sync_folder) has no single folder to sync.
+    pub async fn sync_if_older(&self, max_age: Duration) -> Result<()> {
+        self.ask_to_sync(Some(max_age)).await
+    }
+
+    /// Asks background sync for a full sync of every account, or of those due one given
+    /// `max_age` ([`Engine::sync_due`]).
+    async fn ask_to_sync(&self, max_age: Option<Duration>) -> Result<()> {
         let engine = self.engine()?;
         if engine.settings().sync_in_background.is_none() {
             return Err(Error::NoBackgroundSync);
@@ -504,7 +521,9 @@ impl MailClient {
             .rt
             .run(async move {
                 for account in engine.read(|db| db.accounts().list()).await? {
-                    engine.ask_to_sync(account.id);
+                    if max_age.is_none_or(|age| engine.sync_due(account.id, age)) {
+                        engine.ask_to_sync(account.id);
+                    }
                 }
                 Ok(())
             })
@@ -515,8 +534,10 @@ impl MailClient {
     /// within `max_age`.
     ///
     /// Waits at most one folder step behind a running account sync. Returns `None` if the
-    /// folder is already fresh enough or cannot hold messages. Useful when opening folders
-    /// other than `INBOX`, which background sync keeps current.
+    /// folder is already fresh enough or cannot hold messages, or if the account waits out a
+    /// rejected login or download limit
+    /// ([`ServerProblem::waited_out`](catmail_types::ServerProblem::waited_out)). Useful
+    /// when opening folders other than `INBOX`, which background sync keeps current.
     pub async fn sync_folder(
         &self,
         folder: FolderId,

@@ -167,7 +167,7 @@ fn update_account(w: Window, account: AccountId, change: impl FnOnce(&mut Accoun
     });
 }
 
-/// Selects `place`, expands its owning account or unified row, and triggers an on-demand sync for stale non-INBOX folders.
+/// Selects `place`, expands its owning account or unified row, and syncs what it lists if that is stale.
 pub fn select(w: Window, place: Option<Place>) {
     let selected = w.local::<SelectedPlace>();
     if place.is_some() && selected.with_untracked(|p| p.0 == place) {
@@ -186,6 +186,13 @@ pub fn select(w: Window, place: Option<Place>) {
         if shown.with_untracked(|shown| *shown != folds) {
             shown.set(folds);
         }
+    }
+    if place.as_ref().is_some_and(Place::spans_folders) {
+        w.spawn(async move {
+            if let Err(error) = client().sync_if_older(SYNC_ON_OPEN_AFTER).await {
+                tracing::warn!(%error, "couldn't sync for the opened place");
+            }
+        });
     }
     selected.set(SelectedPlace(place));
     for folder in shown_folders(w) {

@@ -110,29 +110,39 @@ async fn add_replayed(
 /// Replays queued local ops and settled drafts, syncs `folder` if it is selectable and
 /// older than `max_age`, and replays any ops created by rules on arriving mail.
 ///
-/// Returns `None` if the folder is fresh or non-selectable. On Gmail, syncs all three
-/// message locations and aggregates label reports across them. Only syncs that reach the
-/// server update account status.
+/// Returns `None` if the folder is fresh or non-selectable, or if the account waits out a
+/// rejected login or download limit ([`Engine::waits_out`]), which opening a folder must
+/// not try early. On Gmail, syncs all three message locations and aggregates label reports
+/// across them. Only syncs that reach the server update account status.
 pub(crate) async fn sync_one(
     engine: Arc<Engine>,
     folder: FolderId,
     max_age: Duration,
 ) -> Result<Option<FolderSyncReport>> {
+    let account = account_of(&engine, folder).await?;
+    if engine.waits_out(account) {
+        return Ok(None);
+    }
     let synced = sync_one_replayed(engine, folder, max_age).await?;
     Ok(synced.map(|(report, _)| report))
 }
 
+async fn account_of(engine: &Engine, folder: FolderId) -> Result<AccountId> {
+    engine
+        .read(move |db| db.folders().account_of(folder))
+        .await?
+        .ok_or(Error::FolderNotFound(folder))
+}
+
 /// Variant of [`sync_one`] that also returns total account-wide replay counts
-/// ([`ReplayCounts`]), since replay flushes every folder's pending ops, not only `folder`.
+/// ([`ReplayCounts`]), since replay flushes every folder's pending ops, not only `folder`,
+/// and that tries the server even if the account waits out a failure.
 pub(crate) async fn sync_one_replayed(
     engine: Arc<Engine>,
     folder: FolderId,
     max_age: Duration,
 ) -> Result<Option<(FolderSyncReport, ReplayCounts)>> {
-    let account = engine
-        .read(move |db| db.folders().account_of(folder))
-        .await?
-        .ok_or(Error::FolderNotFound(folder))?;
+    let account = account_of(&engine, folder).await?;
     let permit = engine.sync_permit(account).await;
     permit
         .run(async {
@@ -246,11 +256,11 @@ pub(crate) async fn run(
     uploads: Uploads,
 ) -> Result<SyncReport> {
     let permit = engine.sync_permit(account_id).await;
-    let (start, replayed, ids, mode) = permit
+    let (full_sync, replayed, ids, mode) = permit
         .run(async {
-            // Capture `start` under the permit so folders completed later belong to this
-            // or a newer server view, whereas earlier completions may predate the request.
-            let start = Instant::now();
+            // Begin under the permit so folders completed later belong to this or a newer
+            // server view, whereas earlier completions may predate the request.
+            let full_sync = engine.begin_full_sync(account_id);
             let mode =
                 store_folders(engine, session, account_id, |_| Ok(Reconciled::default())).await?;
 
@@ -261,9 +271,10 @@ pub(crate) async fn run(
             let ids = engine
                 .read(move |db| db.folders().location_ids(account_id))
                 .await?;
-            Ok((start, replayed, ids, mode))
+            Ok((full_sync, replayed, ids, mode))
         })
         .await?;
+    let start = full_sync.began();
 
     let mut report = SyncReport {
         account: account_id,

@@ -223,7 +223,9 @@ src/
   （见[标签 / 存储](labels.md#存储)），仍认得出。
 - **Flagged** 按 `\Flagged` 列每个账户的邮件（`UnifiedPart::Flagged`），不管在哪个文件夹，因为少有服务器为它设文件夹；
   和 Gmail 的"已加星标"一样不含 Trash 和 Junk。服务器上带 `\Flagged` 的虚拟文件夹里是同样的邮件，不再列。它不对应
-  任何文件夹，所以选中时不触发同步，靠后台同步更新；任何文件夹变了都重读（`Source::spans_folders`，和搜索一样）。
+  任何文件夹，加了旗标的邮件可能在任何一个里，所以选中时请求一次完整同步（`Place::spans_folders`、
+  `MailClient::sync_if_older`，见[同步 / 打开的文件夹](sync.md#打开的文件夹)）；任何文件夹变了都重读
+  （`Source::spans_folders`，和搜索一样）。
 
 两者的未读数没有触发器维护，读侧栏时现数（`AccountOverview::gathered_unread`）；只有一个账户时不列
 统一文件夹，也就不数。
