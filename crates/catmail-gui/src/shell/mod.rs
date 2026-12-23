@@ -266,7 +266,8 @@ fn stop_serving_agents() {
     }
 }
 
-/// Pending UI requests from the tray or notifications, plus the last viewed mailbox location.
+/// Pending UI requests from the tray, notifications or the macOS application menu, plus the last
+/// viewed mailbox location.
 static ASKS: Mutex<Asks> = Mutex::new(Asks::new());
 
 fn ask(ask: Ask) {

@@ -91,7 +91,12 @@ impl Default for Shown {
     }
 }
 
+/// Opens Settings on its first tab. If it is already open, leaves it as it is: switching tabs
+/// would discard what the current one holds, such as a new token's secret, shown only once.
 pub fn open(w: Window) {
+    if w.local::<SettingsOpen>().with_untracked(|s| s.0) {
+        return;
+    }
     // Allow `CATMAIL_GUI_SETTINGS` to select the initial tab for automated screenshots.
     let first = match std::env::var("CATMAIL_GUI_SETTINGS").as_deref() {
         Ok("appearance") => Section::Appearance,

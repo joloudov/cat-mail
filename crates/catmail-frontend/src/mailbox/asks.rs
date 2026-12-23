@@ -1,4 +1,5 @@
-//! Pending actions requested by the tray or notifications for the main window's mailbox.
+//! Pending actions requested by the tray, notifications or the macOS application menu for the
+//! main window's mailbox.
 //!
 //! If no main window is open, requests wait in a queue and replay when the next window
 //! opens, along with the place the last window left off.
@@ -7,7 +8,8 @@ use futures_channel::mpsc;
 
 use super::{Destination, Place};
 
-/// Action requested of the main window's mailbox by the tray or a notification.
+/// Action requested of the main window's mailbox by the tray, a notification or the macOS
+/// application menu.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Ask {
     /// Navigate to this destination once folders finish loading.

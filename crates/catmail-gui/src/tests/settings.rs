@@ -113,6 +113,38 @@ fn the_app_menu_settings_command_opens_settings() {
     app.wait_for_within("id:settings", WAIT).unwrap();
 }
 
+#[test]
+fn the_app_menu_settings_command_reopens_a_closed_main_window() {
+    let mail = TestMail::start();
+    let (mut desktop, main) = mail.open();
+    desktop.close(&main);
+    desktop.wait_closed(&main);
+    shell::show_settings();
+    let _main = desktop.window(shell::APP_NAME);
+    desktop.app.wait_for_within("id:settings", WAIT).unwrap();
+}
+
+/// Verifies that asking for Settings again leaves the open tab, and what it holds, alone.
+#[test]
+fn settings_asked_for_again_stay_on_their_tab() {
+    let mail = TestMail::start();
+    let (mut desktop, _main) = mail.open();
+    let app = &mut desktop.app;
+    app.press_key("mod+,").unwrap();
+    app.press("Appearance").unwrap();
+    app.wait_for_within("label:Dark", WAIT).unwrap();
+
+    app.press_key("mod+,").unwrap();
+    app.wait(std::time::Duration::from_millis(100)).unwrap();
+    app.wait_for_within("label:Dark", std::time::Duration::from_secs(1))
+        .expect("the shortcut left the tab");
+
+    shell::show_settings();
+    app.wait(std::time::Duration::from_millis(100)).unwrap();
+    app.wait_for_within("label:Dark", std::time::Duration::from_secs(1))
+        .expect("the menu command left the tab");
+}
+
 /// Verifies version, copyright, and external links on the About settings tab.
 #[test]
 fn about_shows_the_version_and_opens_the_website_and_the_repository() {
