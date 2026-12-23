@@ -197,6 +197,7 @@ mod tests {
                 flags: Flags::empty(),
                 has_attachments: false,
                 labels: Vec::new(),
+                thread: None,
             },
             reply_to: Vec::new(),
             message_id: Some("m1@example.com".into()),

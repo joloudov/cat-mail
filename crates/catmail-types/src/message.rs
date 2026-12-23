@@ -178,6 +178,23 @@ pub struct MessageSummary {
     /// Gmail label folder IDs on this message (including unlisted labels, excluding
     /// Starred which maps to `\Flagged`). Empty on standard accounts.
     pub labels: Vec<FolderId>,
+    /// Threading headers used to group messages into conversations; omitted from
+    /// serialized summaries because the CLI and MCP outputs predate this metadata.
+    #[serde(skip)]
+    pub thread: Option<Box<ThreadHeaders>>,
+}
+
+/// Headers used to group messages into conversations.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ThreadHeaders {
+    /// Gmail `X-GM-THRID`; `None` on standard accounts.
+    pub gm_thrid: Option<u64>,
+    /// `Message-ID` header without angle brackets.
+    pub message_id: Option<String>,
+    /// `In-Reply-To` header Message-IDs.
+    pub in_reply_to: Vec<String>,
+    /// `References` header Message-IDs in thread order, oldest first.
+    pub references: Vec<String>,
 }
 
 impl MessageSummary {

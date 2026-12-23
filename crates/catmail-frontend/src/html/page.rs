@@ -38,7 +38,15 @@ fn image_base(number: u64) -> String {
 const BASE_STYLE: &str = "html, body { margin: 0; } \
                           body { padding: 16px; overflow-wrap: break-word; \
                           font-family: sans-serif; } \
-                          body::-webkit-scrollbar { display: none !important; }";
+                          body::-webkit-scrollbar { display: none !important; } \
+                          button.catmail-quote-toggle { display: block !important; \
+                          margin: 8px 0 !important; padding: 4px 10px !important; \
+                          border: 1px solid currentColor !important; border-radius: 6px !important; \
+                          background: transparent !important; color: inherit !important; \
+                          font: 12px sans-serif !important; cursor: pointer !important; } \
+                          details.catmail-quote > summary { cursor: pointer; font: 12px sans-serif; \
+                          margin: 8px 0; } \
+                          blockquote[hidden], details.catmail-quote[hidden] { display: none !important; }";
 
 /// Inline style overrides for `<html>` and `<body>` so message stylesheets cannot
 /// override sizing, even with `!important`.
@@ -125,6 +133,45 @@ pub const BRIDGE: &str = r#"(function () {
   document.addEventListener("load", soon, true);
   window.addEventListener("load", soon);
   sideways();
+  var quoteLabels = window.__catmailQuoteLabels || { show: "Show quoted text", hide: "Hide quoted text" };
+  function collapseQuotes() {
+    var quotes = document.querySelectorAll("blockquote");
+    for (var i = 0; i < quotes.length; i++) {
+      var q = quotes[i];
+      if (q.getAttribute("data-catmail-quote")) continue;
+      q.setAttribute("data-catmail-quote", "1");
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "catmail-quote-toggle";
+      btn.textContent = quoteLabels.show;
+      btn.setAttribute("aria-expanded", "false");
+      (function (block, button) {
+        button.addEventListener("click", function (e) {
+          e.preventDefault();
+          e.stopPropagation();
+          block.hidden = !block.hidden;
+          button.setAttribute("aria-expanded", block.hidden ? "false" : "true");
+          button.textContent = block.hidden ? quoteLabels.show : quoteLabels.hide;
+        });
+      })(q, btn);
+      if (q.parentNode) q.parentNode.insertBefore(btn, q);
+      q.hidden = true;
+    }
+    var details = document.querySelectorAll("details.catmail-quote");
+    for (var j = 0; j < details.length; j++) {
+      var d = details[j];
+      var summary = d.querySelector("summary");
+      if (summary) summary.textContent = d.open ? quoteLabels.hide : quoteLabels.show;
+    }
+  }
+  document.addEventListener("toggle", function (e) {
+    var el = e.target;
+    if (!el || !el.matches || !el.matches("details.catmail-quote")) return;
+    var summary = el.querySelector("summary");
+    if (summary) summary.textContent = el.open ? quoteLabels.hide : quoteLabels.show;
+  }, true);
+  collapseQuotes();
+  document.addEventListener("DOMContentLoaded", collapseQuotes);
   function link(e) {
     return e.target.closest ? e.target.closest("a[href]") : null;
   }
@@ -232,6 +279,34 @@ pub fn tall_enough(height: f32, page_height: f32) -> bool {
     height + 1.0 >= page_height.max(MIN_HEIGHT)
 }
 
+/// Renders plain-text message content, turning contiguous `>` quoted lines into closed
+/// `<details>` sections so replies can be expanded inline.
+fn plain_text_html(text: &str) -> String {
+    const PRE: &str = "<pre style=\"white-space: pre-wrap; font-family: inherit; margin: 0\">";
+    let lines: Vec<&str> = text.split('\n').collect();
+    let mut out = String::new();
+    let mut ix = 0;
+    while ix < lines.len() {
+        let quoted = lines[ix].trim_start().starts_with('>');
+        let start = ix;
+        while ix < lines.len() && lines[ix].trim_start().starts_with('>') == quoted {
+            ix += 1;
+        }
+        let chunk = lines[start..ix].join("\n");
+        if quoted {
+            out.push_str("<details class=\"catmail-quote\"><summary></summary>");
+            out.push_str(PRE);
+            out.push_str(&escape(&chunk));
+            out.push_str("</pre></details>");
+        } else {
+            out.push_str(PRE);
+            out.push_str(&escape(&chunk));
+            out.push_str("</pre>");
+        }
+    }
+    out
+}
+
 /// Builds the HTML document for a message body (sanitized HTML or escaped plain text) and
 /// returns its [`Served`] metadata.
 ///
@@ -248,10 +323,7 @@ pub(super) fn body_page(
     let served = match html {
         Some(html) => serve_images(html, &image_base(number), palette),
         None => Served {
-            html: format!(
-                "<pre style=\"white-space: pre-wrap; font-family: inherit; margin: 0\">{}</pre>",
-                escape(text.unwrap_or_default())
-            ),
+            html: plain_text_html(text.unwrap_or_default()),
             remote_urls: Vec::new(),
             dark: palette.is_some(),
         },
@@ -429,6 +501,27 @@ pub(super) mod tests {
         for event in ["contextmenu", "dragover", "drop"] {
             assert!(BRIDGE.contains(&format!("\"{event}\"")), "{event}");
         }
+    }
+
+    #[test]
+    fn plain_text_quotes_collapse_into_details() {
+        let html = plain_text_html("Hello\n> old line\n> more\nBye");
+        assert!(
+            html.contains("<details class=\"catmail-quote\"><summary></summary><pre"),
+            "{html}"
+        );
+        assert!(html.contains("&gt; old line\n&gt; more"), "{html}");
+        assert!(html.contains("Hello"), "{html}");
+        assert!(html.contains("Bye"), "{html}");
+        assert!(BRIDGE.contains("details.catmail-quote"), "{BRIDGE}");
+        assert!(BRIDGE.contains("blockquote"), "{BRIDGE}");
+        let quotes = body_page(
+            1,
+            Some("<blockquote><p>quoted</p></blockquote>"),
+            None,
+            &light(),
+        );
+        assert!(quotes.html.contains("<blockquote>"), "{}", quotes.html);
     }
 
     #[test]

@@ -1,5 +1,6 @@
 //! Headless tests for reading messages, scrolling/layout transitions, search, and message commands.
 
+use catmail_core::{Flags, ListQuery};
 use catmail_frontend::new_mail::Target;
 use catmail_testkit::{FakeHttp, Reply, response};
 use nsh_core::geometry::{Point, Points, point};
@@ -338,4 +339,81 @@ fn clearing_the_search_shows_the_place_again() {
     app.wait_for_gone("Lunch on Friday", WAIT).unwrap();
     app.press("label:Clear search").unwrap();
     app.wait_for_within("Lunch on Friday", WAIT).unwrap();
+}
+
+fn thread_raw(subject: &str, message_id: &str, references: &str, time: &str) -> String {
+    format!(
+        "From: Bob <bob@example.com>\r\nTo: alice@example.com\r\nSubject: {subject}\r\n\
+         Date: {time} +0800\r\nMessage-ID: <{message_id}>\r\n\
+         In-Reply-To: <{references}>\r\nReferences: <{references}>\r\n\
+         \r\nBody of {subject}.\r\n"
+    )
+}
+
+#[test]
+fn thread_reader_shows_collapsed_messages_and_navigates() {
+    let root = thread_raw(
+        "Root subject",
+        "root@example.com",
+        "root@example.com",
+        "Sat, 17 Oct 2026 10:00:00",
+    );
+    let reply = thread_raw(
+        "Reply subject",
+        "reply@example.com",
+        "root@example.com",
+        "Sat, 17 Oct 2026 10:05:00",
+    );
+    let mail = TestMail::start_with_messages(&[&root, &reply]);
+    let (mut desktop, main) = mail.open();
+    let app = &mut desktop.app;
+    open_message(app, "Reply subject");
+    app.wait_for_within("id:reader >> text:Message 2 of 2", WAIT)
+        .unwrap();
+    app.wait_for_within("id:reader >> id:thread-collapsed", WAIT)
+        .unwrap();
+    assert!(
+        app.screen()
+            .texts()
+            .iter()
+            .any(|t| t.contains("Root subject"))
+    );
+
+    app.press("id:reader >> id:thread-collapsed").unwrap();
+    app.wait_for_within("id:reader >> text:Message 1 of 2", WAIT)
+        .unwrap();
+    app.press("id:reader >> label:Next message").unwrap();
+    app.wait_for_within("id:reader >> text:Message 2 of 2", WAIT)
+        .unwrap();
+
+    app.wait_for_within(&main.at("label:Mark as unread"), WAIT)
+        .unwrap();
+    app.press(&main.at("label:Mark as unread")).unwrap();
+    let account = mail.account.expect("an account");
+    let thread_flags = || {
+        let messages = pollster::block_on(
+            mail.client
+                .list_inboxes(Some(vec![account]), ListQuery::new(100)),
+        )
+        .unwrap();
+        messages
+            .into_iter()
+            .filter(|m| {
+                m.subject.as_deref() == Some("Root subject")
+                    || m.subject.as_deref() == Some("Reply subject")
+            })
+            .map(|m| m.flags)
+            .collect::<Vec<_>>()
+    };
+    wait_until("every message in the thread is unread", || {
+        let flags = thread_flags();
+        flags.len() == 2 && flags.iter().all(|f| !f.contains(Flags::SEEN))
+    });
+    app.wait_for_within(&main.at("label:Mark as read"), WAIT)
+        .unwrap();
+    app.press(&main.at("label:Mark as read")).unwrap();
+    wait_until("every message in the thread is read", || {
+        let flags = thread_flags();
+        flags.len() == 2 && flags.iter().all(|f| f.contains(Flags::SEEN))
+    });
 }

@@ -256,6 +256,12 @@
   "reader.sender_blocked": "You blocked this sender",
   "reader.domain_blocked": "You blocked everyone at %{domain}",
   "reader.several_blocked": "You blocked %{entries}",
+  "reader.thread.position": "Message %{index} of %{count}",
+  "reader.thread.previous": "Previous message",
+  "reader.thread.next": "Next message",
+  "reader.thread.open_message": "Open %{sender}: %{subject}",
+  "reader.quotes.show": "Show quoted text",
+  "reader.quotes.hide": "Hide quoted text",
 
   "draft.delete_button": "Delete draft",
   "draft.delete_title": "Delete the draft “%{subject}”?",

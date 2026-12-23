@@ -256,6 +256,12 @@
   "reader.sender_blocked": "你已封鎖此寄件人",
   "reader.domain_blocked": "你已封鎖 %{domain} 的所有寄件人",
   "reader.several_blocked": "你已封鎖 %{entries}",
+  "reader.thread.position": "第 %{index} 封，共 %{count} 封",
+  "reader.thread.previous": "上一封",
+  "reader.thread.next": "下一封",
+  "reader.thread.open_message": "開啟 %{sender}：%{subject}",
+  "reader.quotes.show": "顯示引用內容",
+  "reader.quotes.hide": "隱藏引用內容",
 
   "draft.delete_button": "刪除草稿",
   "draft.delete_title": "要刪除草稿「%{subject}」嗎？",

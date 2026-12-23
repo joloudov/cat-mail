@@ -12,6 +12,7 @@ use catmail_core::{
 use jiff::civil::Date;
 
 use super::selection::{Removal, Reveal, Select};
+use super::threads;
 use super::{Days, PAGE, Row, RowId, fetch};
 use crate::coalesce::Coalesce;
 use crate::format::Calendar;
@@ -87,6 +88,24 @@ impl Listing {
 
     pub fn message(&self, id: MessageId) -> Option<&MessageSummary> {
         self.messages().find(|m| m.id == id)
+    }
+
+    /// Returns every loaded message in the conversation containing `id`, oldest first.
+    /// Returns the message itself when it has no loaded conversation members.
+    pub fn thread_messages(&self, id: MessageId) -> Vec<MessageSummary> {
+        let Some(index) = self
+            .rows
+            .iter()
+            .position(|row| row.id() == RowId::Message(id))
+        else {
+            return Vec::new();
+        };
+        let mut members: Vec<MessageSummary> = threads::members(&self.rows, index)
+            .into_iter()
+            .filter_map(|ix| self.rows[ix].message().cloned())
+            .collect();
+        members.sort_by_key(|m| (m.date.unwrap_or(i64::MIN), m.id.0));
+        members
     }
 
     /// Returns checked messages in list order (top to bottom).

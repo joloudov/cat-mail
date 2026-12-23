@@ -4,6 +4,7 @@
 
 mod model;
 mod selection;
+mod threads;
 
 use std::collections::HashMap;
 use std::hash::Hash;

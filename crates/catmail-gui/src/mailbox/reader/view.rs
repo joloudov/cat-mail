@@ -1,8 +1,9 @@
 //! UI layout for the reading pane: command toolbar, message header, WebView body, and attachments.
 
+use catmail_core::MessageSummary;
 use catmail_frontend::format;
 use catmail_frontend::mailbox::commands::MessageCommand;
-use catmail_frontend::mailbox::list as rows;
+use catmail_frontend::mailbox::list::{self as rows, RowId};
 use catmail_frontend::mailbox::reader::{self, Header};
 use nsh_base::theme;
 use nsh_core::prelude::*;
@@ -90,8 +91,10 @@ fn failed(w: Window, error: String) -> impl IntoElement {
 /// Builds the reading pane toolbar with place, mark, content, reply/forward, and rule action groups.
 fn toolbar(w: Window) -> impl IntoElement {
     // Share one selected-message memo and command applicability memo across all toolbar buttons.
+    // Place and mark commands apply to the whole conversation when it has several messages.
     let message = computed(move || listing::selected_message(w));
-    let selected = move || message.get().into_iter().collect::<Vec<_>>();
+    let thread = computed(move || listing::thread_messages(w));
+    let selected = move || thread.get();
     let applies = computed(move || commands::applies(w, &selected()));
     let can_edit_labels = move || {
         message.with(|m| {
@@ -219,11 +222,187 @@ fn blocked_sender(w: Window, entries: Memo<Vec<String>>) -> impl IntoElement {
         ))
 }
 
+/// Navigates the reader to message `id` in the conversation.
+fn open_thread_message(w: Window, id: catmail_core::MessageId) {
+    crate::mailbox::listing::open(w, RowId::Message(id));
+}
+
+/// Builds the conversation header: message count, position, and previous/next buttons.
+fn thread_navigation(
+    w: Window,
+    thread: Memo<Vec<MessageSummary>>,
+    position: Memo<(usize, usize)>,
+) -> impl IntoElement {
+    let ids = computed(move || {
+        let list = thread.get();
+        let (index, len) = position.get();
+        (
+            index.checked_sub(1).and_then(|i| list.get(i)).map(|m| m.id),
+            (index + 1 < len)
+                .then(|| list.get(index + 1).map(|m| m.id))
+                .flatten(),
+        )
+    });
+    let older_id = move || ids.get().0;
+    let newer_id = move || ids.get().1;
+    let count = move || thread.with(Vec::len);
+    let index = move || position.get().0;
+    let len = move || position.get().1;
+    view()
+        .flex_row()
+        .items_center()
+        .gap(px(8.0))
+        .test_id("thread-navigation")
+        .child(
+            text(move || {
+                i18n::tf(
+                    "reader.thread.position",
+                    &[("index", &(index() + 1)), ("count", &len().max(count()))],
+                )
+            })
+            .text_xs()
+            .text_color(move || theme().muted_foreground),
+        )
+        .child(view().flex_1())
+        .child(icon_button(
+            || Icon::ArrowLeft,
+            i18n::key("reader.thread.previous"),
+            move || older_id().is_some(),
+            Size::Row,
+            move || {
+                if let Some(id) = older_id() {
+                    open_thread_message(w, id);
+                }
+            },
+        ))
+        .child(icon_button(
+            || Icon::ArrowRight,
+            i18n::key("reader.thread.next"),
+            move || newer_id().is_some(),
+            Size::Row,
+            move || {
+                if let Some(id) = newer_id() {
+                    open_thread_message(w, id);
+                }
+            },
+        ))
+}
+
+/// Renders collapsed conversation messages as clickable cards that open that message.
+fn collapsed_messages(w: Window, messages: Memo<Vec<MessageSummary>>) -> impl IntoElement {
+    view().gap(px(6.0)).child(each(
+        move || messages.get(),
+        |m| m.id,
+        move |message, _| {
+            let sender = move || message.with(|m| format::sender(&m.from).to_owned());
+            let subject =
+                move || message.with(|m| i18n::text(&format::subject(m.subject.as_deref())));
+            let date = move || {
+                message.with(|m| {
+                    format::date(m.date, &clock(w))
+                        .map(|d| i18n::text(&d))
+                        .unwrap_or_default()
+                })
+            };
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(8.0))
+                .px(px(10.0))
+                .py(px(8.0))
+                .rounded(px(8.0))
+                .border_1()
+                .border_color(move || theme().border)
+                .bg(move || theme().muted)
+                .hover(|s| s.bg(move || theme().accent))
+                .test_id("thread-collapsed")
+                .label(move || {
+                    i18n::tf(
+                        "reader.thread.open_message",
+                        &[("sender", &sender()), ("subject", &subject())],
+                    )
+                })
+                .on_press(move || open_thread_message(w, message.get_untracked().id))
+                .child(
+                    text(move || rows::initial(&sender()))
+                        .w(px(22.0))
+                        .h(px(22.0))
+                        .flex_shrink_0()
+                        .rounded(px(11.0))
+                        .justify_center()
+                        .bg(move || {
+                            list::avatar_color(&message.with(|m| {
+                                m.from.first().map(|a| a.email.clone()).unwrap_or_default()
+                            }))
+                        })
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(move || theme().foreground),
+                )
+                .child(
+                    text(sender)
+                        .text_sm()
+                        .font_weight(FontWeight::MEDIUM)
+                        .flex_shrink_0()
+                        .text_color(move || theme().foreground),
+                )
+                .child(
+                    text(subject)
+                        .text_sm()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .number_of_lines(1)
+                        .text_color(move || theme().muted_foreground),
+                )
+                .child(
+                    text(date)
+                        .text_xs()
+                        .flex_shrink_0()
+                        .text_color(move || theme().muted_foreground),
+                )
+        },
+    ))
+}
+
 /// Renders the scrollable message content: subject, labels, sender header, body WebView, and attachments.
 fn message(w: Window) -> impl IntoElement {
     let reading = w.local::<Reading>();
     let header = computed(move || reading.with(|r| r.header.clone()));
     let field = move |f: fn(&Header) -> String| move || header.with(f);
+    let thread = computed(move || listing::thread_messages(w));
+    let position = computed(move || {
+        let current = listing::selected_id(w);
+        let len = thread.with(Vec::len);
+        let index = thread.with(|list| {
+            current
+                .and_then(|id| list.iter().position(|m| m.id == id))
+                .unwrap_or(0)
+        });
+        (index, len)
+    });
+    let other = computed(move || {
+        let (index, _) = position.get();
+        let current = listing::selected_id(w);
+        thread.with(|list| {
+            let mut older = Vec::new();
+            let mut newer = Vec::new();
+            if list.len() > 1 {
+                for (ix, message) in list.iter().enumerate() {
+                    if Some(message.id) == current {
+                        continue;
+                    }
+                    if ix < index {
+                        older.push(message.clone());
+                    } else {
+                        newer.push(message.clone());
+                    }
+                }
+            }
+            (older, newer)
+        })
+    });
+    let older = computed(move || other.with(|(older, _)| older.clone()));
+    let newer = computed(move || other.with(|(_, newer)| newer.clone()));
     let labels = computed(move || {
         listing::selected_message(w)
             .map(|m| list::user_label_names(w, &m))
@@ -391,12 +570,18 @@ fn message(w: Window) -> impl IntoElement {
     let header_shown = move || opacity(reading.with(|r| r.header_hidden));
     // Keep the WebView opaque (using [`body`]'s overlay to hide it) because zero-opacity WebViews may skip painting.
     let shown = move || opacity(reading.with(|r| r.hidden));
+    let multi = move || thread.with(Vec::len) > 1;
     let pane = scroll().flex_1().element_ref(&scroll_ref).child(
         view()
             .px(px(24.0))
             .pt(px(20.0))
             .pb(px(32.0))
             .gap(px(16.0))
+            .child(when(multi, move || thread_navigation(w, thread, position)))
+            .child(when(
+                move || multi() && older.with(|o| !o.is_empty()),
+                move || collapsed_messages(w, older),
+            ))
             .child(
                 view()
                     .gap(px(16.0))
@@ -407,7 +592,11 @@ fn message(w: Window) -> impl IntoElement {
                     .child(blocked),
             )
             .child(body(w, sideways))
-            .child(view().opacity(shown).child(attachments(w))),
+            .child(view().opacity(shown).child(attachments(w)))
+            .child(when(
+                move || multi() && newer.with(|n| !n.is_empty()),
+                move || collapsed_messages(w, newer),
+            )),
     );
     // Wrap the scroll area so horizontal overflow gets a pane-bottom scrollbar.
     sideways.around(pane)

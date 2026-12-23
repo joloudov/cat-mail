@@ -988,6 +988,7 @@ mod tests {
             flags: Flags::SEEN | Flags::FLAGGED,
             has_attachments: true,
             labels: vec![FolderId(5)],
+            thread: None,
         };
         let message = Message {
             summary: summary.clone(),

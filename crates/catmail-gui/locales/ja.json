@@ -256,6 +256,12 @@
   "reader.sender_blocked": "この差出人をブロックしています",
   "reader.domain_blocked": "%{domain} の差出人をすべてブロックしています",
   "reader.several_blocked": "%{entries} をブロックしています",
+  "reader.thread.position": "%{count} 件中 %{index} 件目",
+  "reader.thread.previous": "前のメッセージ",
+  "reader.thread.next": "次のメッセージ",
+  "reader.thread.open_message": "%{sender}: %{subject} を開く",
+  "reader.quotes.show": "引用文を表示",
+  "reader.quotes.hide": "引用文を隠す",
 
   "draft.delete_button": "下書きを削除",
   "draft.delete_title": "下書き「%{subject}」を削除しますか？",
