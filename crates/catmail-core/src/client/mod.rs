@@ -179,8 +179,11 @@ impl MailClient {
     pub async fn overview(&self) -> Result<Vec<AccountOverview>> {
         self.read(|db| {
             let mut outbox = db.outbox().list(None)?;
+            let stored = db.accounts().list()?;
+            // Counting these reads through the messages, and only unified folders show them.
+            let unified = stored.len() > 1;
             let mut accounts = Vec::new();
-            for account in db.accounts().list()? {
+            for account in stored {
                 let (own, rest) = outbox.into_iter().partition(|e| e.account_id == account.id);
                 outbox = rest;
                 let folders = db.folders().list(account.id)?;
@@ -188,7 +191,10 @@ impl MailClient {
                     identities: db.identities().list(account.id)?,
                     drafts: db.drafts().count(account.id)?,
                     server_drafts: server_drafts(db, &folders)?,
-                    gathered_unread: gathered_unread(db, &folders)?,
+                    gathered_unread: match unified {
+                        true => gathered_unread(db, &folders)?,
+                        false => GatheredUnread::default(),
+                    },
                     folders,
                     outbox: own,
                     account,

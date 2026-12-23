@@ -689,6 +689,13 @@ async fn archived_and_flagged_messages_of_every_account_are_listed_together() {
     let sent = state.all_mail().append_simple("sent");
     state.all_mail().set_labels(sent, &["\\Sent"]);
     let env = synced_env(state).await;
+    let unread = async || {
+        let accounts = env.client.overview().await.unwrap();
+        let unread = accounts.iter().map(|a| a.gathered_unread);
+        unread.map(|u| (u.archived, u.flagged)).collect::<Vec<_>>()
+    };
+    // An only account has no unified folders to count for.
+    assert_eq!(unread().await, [(0, 0)]);
     let mut state = ServerState::new("bob", "pw");
     state.inbox().append_simple("three");
     let mut archive = FakeMailbox::new("Archive").with_attribute("\\Archive");
@@ -703,11 +710,6 @@ async fn archived_and_flagged_messages_of_every_account_are_listed_together() {
             .collect();
         subjects.sort();
         subjects
-    };
-    let unread = async || {
-        let accounts = env.client.overview().await.unwrap();
-        let unread = accounts.iter().map(|a| a.gathered_unread);
-        unread.map(|u| (u.archived, u.flagged)).collect::<Vec<_>>()
     };
     let (archive, flagged) = (UnifiedFolder::ARCHIVE, UnifiedFolder::FLAGGED);
     assert_eq!(listed(archive.clone()).await, ["four", "two"]);

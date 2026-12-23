@@ -326,7 +326,8 @@ pub struct AccountOverview {
     /// Number of drafts written in other clients: messages in the server's Drafts folder that
     /// aren't copies of local drafts.
     pub server_drafts: usize,
-    /// Unread messages archived on Gmail, and flagged ones.
+    /// Unread messages archived on Gmail, and flagged ones. Not counted (zero) for an only
+    /// account, which has no unified folders.
     pub gathered_unread: GatheredUnread,
     /// Unsent outbox entries in creation order.
     pub outbox: Vec<OutboxEntry>,

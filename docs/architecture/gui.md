@@ -219,13 +219,14 @@ src/
 
 - **Archive** 除了各账户的归档文件夹，还有 Gmail 已归档的邮件（`UnifiedPart::Archived`）。Gmail 归档只是去掉 `\Inbox`
   （见[标签](labels.md)），没有对应的文件夹，所以取 All Mail 里不带 INBOX、Sent、Drafts 标签的。All Mail 本身还包含收件箱
-  和已发送的邮件，不能并进来，单独一行。用户在 Gmail 设置里对 IMAP 隐藏了 Sent 或 Drafts 时，本机不知道哪些邮件带这个标签，
-  它们会被当成已归档的。
+  和已发送的邮件，不能并进来，单独一行。Sent 或 Drafts 在 Gmail 设置里对 IMAP 隐藏、本机又没有存下这个标签时（添加账户前就已
+  隐藏，或隐藏时没有邮件带着它），这些邮件会被当成已归档的；同步过之后才隐藏的仍认得出。
 - **Flagged** 按 `\Flagged` 列每个账户的邮件（`UnifiedPart::Flagged`），不管在哪个文件夹，因为少有服务器为它设文件夹；
   和 Gmail 的"已加星标"一样不含 Trash 和 Junk。服务器上带 `\Flagged` 的虚拟文件夹里是同样的邮件，不再列。它不对应
   任何文件夹，所以选中时不触发同步，靠后台同步更新；任何文件夹变了都重读（`Source::spans_folders`，和搜索一样）。
 
-两者的未读数没有触发器维护，读侧栏时现数（`AccountOverview::gathered_unread`）。
+两者的未读数没有触发器维护，读侧栏时现数（`AccountOverview::gathered_unread`）；只有一个账户时不列
+统一文件夹，也就不数。
 
 统一文件夹的身份由 `catmail-types` 的 `UnifiedFolder` 决定：有角色的文件夹按角色合并（`Role`），其余文件夹（`Path`）
 和 Gmail 用户标签（`Label`）按层级路径的各段合并，不管服务器用什么分隔符，所以用 `/` 和用
