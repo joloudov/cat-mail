@@ -25,11 +25,13 @@ Issue #529。多账户侧栏顶部的 Flagged 按 `\Flagged` 标记列邮件，�
 ## 方案
 
 - `catmail-core`：`MailClient::sync_if_older(max_age)` 与 `sync_now` 共用 `ask_to_sync`，由 `Engine::sync_due` 决定哪些账户
-  要同步（上次完整同步的单调时刻、是否在退避、`Engine::begin_full_sync` 记下的正在进行的完整同步）。`sync::sync_one` 查 `waits_out`。
+  要同步（上次完整同步的单调时刻、是否在退避、`Engine::begin_full_sync` 记下的正在进行的完整同步）。`sync::sync_one_replayed` 拿到同步锁之后查 `waits_out`
+  （同时打开的几个文件夹排着队，拿锁前查会各登录一次），`max_age` 为 `None`（应用规则）时不查。
 - `catmail-types`：`UnifiedFolder::spans_folders`，列表重读（`Source`）和打开时同步（`Place`）都用它。`catmail-frontend`：
   `Place::spans_folders`。`catmail-gui` 的 `sidebar::select` 选中这样的位置时调用，失败只记日志。
 - 测试：`tests/watch.rs` 的 `syncing_if_older_syncs_every_folder_unless_just_synced`、
   `syncing_if_older_is_answered_by_a_full_sync_under_way`、`syncing_if_older_leaves_an_account_over_its_limit_alone`；
-  `tests/sync/main.rs` 的 `sync_folder_leaves_an_account_waiting_out_a_failure_alone`；GUI 的
+  `tests/sync/main.rs` 的 `sync_folder_leaves_an_account_waiting_out_a_failure_alone`、
+  `folder_syncs_queued_behind_a_rejected_login_dont_log_in_again`；GUI 的
   `opening_flagged_syncs_an_account_not_synced_lately`（去掉调用时失败）。
 - 文档：`docs/architecture/sync.md`、`gui.md`。

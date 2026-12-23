@@ -1087,6 +1087,37 @@ async fn sync_folder_leaves_an_account_waiting_out_a_failure_alone() {
     }
 }
 
+/// Folders opened together, as those of a unified folder are, before the first finds out.
+#[tokio::test(flavor = "multi_thread")]
+async fn folder_syncs_queued_behind_a_rejected_login_dont_log_in_again() {
+    let mut state = state_with(&["one"]);
+    state.mailboxes.push(FakeMailbox::new("Archive"));
+    let env = env(state).await;
+    env.sync().await;
+    let (inbox, archive) = (env.folder("INBOX").await.id, env.folder("Archive").await.id);
+    let logins = {
+        let mut st = env.fake.state();
+        st.faults.reject_login = true;
+        st.drop_open_connections();
+        st.received("LOGIN")
+    };
+
+    let first = env
+        .while_held("LOGIN", move |client| async move {
+            client.sync_folder(inbox, Duration::ZERO).await
+        })
+        .await;
+    let second = env
+        .queued_for_sync(
+            move |client| async move { client.sync_folder(archive, Duration::ZERO).await },
+        )
+        .await;
+    let error = first.finish().await.unwrap_err();
+    assert!(matches!(error, Error::AuthFailed(_)), "{error:?}");
+    assert_eq!(second.await.unwrap().unwrap(), None);
+    assert_eq!(env.fake.state().received("LOGIN"), logins + 1);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_password_gone_from_the_keyring_is_asked_for_again_not_tried() {
     use catmail_core::SecretStore as _;

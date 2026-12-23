@@ -119,30 +119,23 @@ pub(crate) async fn sync_one(
     folder: FolderId,
     max_age: Duration,
 ) -> Result<Option<FolderSyncReport>> {
-    let account = account_of(&engine, folder).await?;
-    if engine.waits_out(account) {
-        return Ok(None);
-    }
-    let synced = sync_one_replayed(engine, folder, max_age).await?;
+    let synced = sync_one_replayed(engine, folder, Some(max_age)).await?;
     Ok(synced.map(|(report, _)| report))
 }
 
-async fn account_of(engine: &Engine, folder: FolderId) -> Result<AccountId> {
-    engine
-        .read(move |db| db.folders().account_of(folder))
-        .await?
-        .ok_or(Error::FolderNotFound(folder))
-}
-
 /// Variant of [`sync_one`] that also returns total account-wide replay counts
-/// ([`ReplayCounts`]), since replay flushes every folder's pending ops, not only `folder`,
-/// and that tries the server even if the account waits out a failure.
+/// ([`ReplayCounts`]), since replay flushes every folder's pending ops, not only `folder`.
+/// With no `max_age`, syncs however fresh the folder is and even if the account waits out a
+/// failure, for what the user asked for explicitly.
 pub(crate) async fn sync_one_replayed(
     engine: Arc<Engine>,
     folder: FolderId,
-    max_age: Duration,
+    max_age: Option<Duration>,
 ) -> Result<Option<(FolderSyncReport, ReplayCounts)>> {
-    let account = account_of(&engine, folder).await?;
+    let account = engine
+        .read(move |db| db.folders().account_of(folder))
+        .await?
+        .ok_or(Error::FolderNotFound(folder))?;
     let permit = engine.sync_permit(account).await;
     permit
         .run(async {
@@ -158,16 +151,23 @@ pub(crate) async fn sync_one_replayed(
                 return Ok(None);
             }
             let gmail = mode == Some(AccountMode::Gmail);
-            // Check freshness under the permit because a concurrent full sync may have
-            // just finished it. Timestamps live in memory only so opening after restart
-            // syncs once; on Gmail, a folder's freshness depends on all three locations.
-            let fresh = |id| {
-                engine
-                    .folder_synced(account, id)
-                    .is_some_and(|t| t.elapsed() < max_age)
-            };
-            if (gmail && locations.iter().copied().all(fresh)) || (!gmail && fresh(folder)) {
-                return Ok(None);
+            // Check under the permit because a concurrent sync may have just finished the
+            // folder, or failed in a way to wait out: several folders opened at once would
+            // otherwise each log in again. Timestamps live in memory only so opening after
+            // restart syncs once; on Gmail, a folder's freshness depends on all three
+            // locations.
+            if let Some(max_age) = max_age {
+                let fresh = |id| {
+                    engine
+                        .folder_synced(account, id)
+                        .is_some_and(|t| t.elapsed() < max_age)
+                };
+                if engine.waits_out(account)
+                    || (gmail && locations.iter().copied().all(fresh))
+                    || (!gmail && fresh(folder))
+                {
+                    return Ok(None);
+                }
             }
             // Safe to retry on a new connection if the pooled session is dead: completed
             // ops are already removed and sync resumes from stored batches. Accumulate
