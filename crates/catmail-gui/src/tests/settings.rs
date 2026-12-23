@@ -4,7 +4,7 @@ use catmail_frontend::i18n::{Language, Locale};
 use catmail_frontend::settings::{Appearance, DEFAULT_TEXT_SIZE};
 use catmail_frontend::system::tray::Command;
 
-use super::{TestMail, WAIT, wait_until};
+use super::{TestMail, WAIT, compose, wait_until};
 use crate::shell;
 
 #[test]
@@ -176,6 +176,52 @@ fn about_shows_the_version_and_opens_the_website_and_the_repository() {
             .any(|url| url == env!("CARGO_PKG_REPOSITORY"))
     })
     .unwrap();
+}
+
+#[test]
+fn templates_are_managed_in_settings_and_inserted_in_the_composer() {
+    let mail = TestMail::start();
+    let (mut desktop, main) = mail.open();
+    {
+        let app = &mut desktop.app;
+        app.press_key("mod+,").unwrap();
+        app.wait_for_within("id:settings", WAIT).unwrap();
+        app.press("Templates").unwrap();
+        app.wait_for_within("Add template", WAIT).unwrap();
+        app.press("Add template").unwrap();
+        app.wait_for_within("label:Name", WAIT).unwrap();
+        app.type_text("label:Name", "Invoice").unwrap();
+        app.type_text("label:Default subject", "Your invoice")
+            .unwrap();
+        app.type_text("label:Message text", "Hello from template")
+            .unwrap();
+        app.press("Save").unwrap();
+        app.wait_for_gone("label:Name", WAIT).unwrap();
+        wait_until("the template is saved", || {
+            shell::settings()
+                .templates
+                .iter()
+                .any(|t| t.name == "Invoice" && t.subject == "Your invoice")
+        });
+        assert!(app.screen().shows("Invoice"));
+        app.press("Close").unwrap();
+        app.wait_for_gone("id:settings", WAIT).unwrap();
+    }
+
+    let composer = compose(&mut desktop, &main);
+    let app = &mut desktop.app;
+    app.press(&composer.at("label:Templates")).unwrap();
+    app.choose_menu_item("Invoice").unwrap();
+    app.wait_for_within(&composer.at("label:Subject"), WAIT)
+        .unwrap();
+    wait_until("the template subject is applied", || {
+        app.screen()
+            .input_text(&composer.at("label:Subject"))
+            .unwrap()
+            == Some("Your invoice")
+    });
+    app.wait_for_within(&composer.at("text:Hello from template"), WAIT)
+        .unwrap();
 }
 
 #[test]

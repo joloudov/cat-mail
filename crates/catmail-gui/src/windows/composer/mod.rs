@@ -303,6 +303,47 @@ fn choose_highlighted(w: Window, field: Field) {
     }
 }
 
+/// Opens the saved-templates menu and applies the chosen template to the draft.
+fn choose_template(w: Window) {
+    if untracked(move || ending(w)) {
+        return;
+    }
+    let templates = shell::settings().templates;
+    if templates.is_empty() {
+        return;
+    }
+    let items = templates
+        .into_iter()
+        .map(|template| {
+            let id = template.id;
+            MenuItem::new(template.name).on_select(move || apply_template(w, id))
+        })
+        .collect();
+    w.open_menu(items);
+}
+
+/// Applies the chosen template's subject and body to the draft.
+fn apply_template(w: Window, id: u64) {
+    let Some(template) = shell::settings().templates.into_iter().find(|t| t.id == id) else {
+        return;
+    };
+    let mut subject_changed = false;
+    if !template.subject.trim().is_empty() {
+        w.local::<Typed>().update(|t| {
+            if t.subject != template.subject {
+                t.subject = template.subject.clone();
+                subject_changed = true;
+            }
+        });
+    }
+    if !template.body.is_empty() {
+        rich(w).insert_text(&template.body);
+    }
+    if subject_changed || !template.body.is_empty() {
+        changed(w);
+    }
+}
+
 /// Handles a window close request, saving pending edits or flagging invalid addresses first.
 fn close_requested(w: Window) {
     let (_, problem) = written(w);

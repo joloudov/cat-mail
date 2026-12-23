@@ -163,7 +163,6 @@ fn header_input(w: Window, on_change: impl Fn(String) + 'static) -> Input {
 }
 
 fn fields(w: Window, focus_body: bool) -> impl IntoElement {
-    let subject = w.local::<Typed>().with_untracked(|t| t.subject.clone());
     let border = move || theme().border;
     let cc_bcc = move || w.local::<Shown>().with(|s| s.cc_bcc);
     view()
@@ -224,7 +223,7 @@ fn fields(w: Window, focus_body: bool) -> impl IntoElement {
                     header_input(w, move |text| {
                         w.local::<Typed>().update(|t| t.subject = text)
                     })
-                    .default_value(subject)
+                    .value(move || w.local::<Typed>().with(|t| t.subject.clone()))
                     .label(|| i18n::t("field.subject"))
                     .placeholder(|| i18n::t("field.subject")),
                 ),
@@ -535,6 +534,17 @@ fn footer(w: Window) -> impl IntoElement {
             }),
         )
         .child(view().flex_1())
+        .child(when(
+            move || !ending(w),
+            move || {
+                crate::buttons::menu_button(
+                    Icon::DocumentText,
+                    i18n::key("composer.templates"),
+                    Size::Bar,
+                    move || super::choose_template(w),
+                )
+            },
+        ))
         .child(
             text(move || status().map(|s| i18n::text(&s.text())).unwrap_or_default())
                 .text_xs()
