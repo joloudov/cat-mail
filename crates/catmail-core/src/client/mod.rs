@@ -8,10 +8,10 @@ use catmail_types::{
     Account, AccountAuth, AccountId, AccountOverview, AccountStatus, Answer, AttachmentId,
     BackupManifest, ChangeReport, DeleteMode, Draft, DraftAttachment, DraftAttachmentId,
     DraftChanges, DraftContent, DraftId, DraftSummary, Event, Flags, FlushReport, Folder, FolderId,
-    FolderRole, FolderSyncReport, Forwarding, GcReport, Identity, IdentityId, ListQuery, Message,
-    MessageId, MessageSummary, NewAccount, NewFile, NewIdentity, OAuthProvider, OutboxEntry,
-    OutboxId, PasswordOf, PendingOp, PendingOpId, ReplayReport, SearchQuery, SyncReport,
-    UnifiedFolder, special_folder,
+    FolderRole, FolderSyncReport, Forwarding, GatheredUnread, GcReport, Identity, IdentityId,
+    ListQuery, Message, MessageId, MessageSummary, NewAccount, NewFile, NewIdentity, OAuthProvider,
+    OutboxEntry, OutboxId, PasswordOf, PendingOp, PendingOpId, ReplayReport, SearchQuery,
+    SyncReport, UnifiedFolder, UnifiedPart, special_folder,
 };
 use secrecy::SecretString;
 use tokio::sync::broadcast;
@@ -188,6 +188,7 @@ impl MailClient {
                     identities: db.identities().list(account.id)?,
                     drafts: db.drafts().count(account.id)?,
                     server_drafts: server_drafts(db, &folders)?,
+                    gathered_unread: gathered_unread(db, &folders)?,
                     folders,
                     outbox: own,
                     account,
@@ -603,30 +604,29 @@ impl MailClient {
         query: ListQuery,
     ) -> Result<Vec<MessageSummary>> {
         self.read(move |db| {
-            let inboxes: Vec<FolderId> = inboxes(db)?
-                .iter()
+            let inboxes = inboxes(db)?;
+            let listed = (inboxes.iter())
                 .filter(|f| accounts.as_ref().is_none_or(|a| a.contains(&f.account_id)))
-                .map(|f| f.id)
-                .collect();
-            db.messages().list_merged(&inboxes, &query)
+                .map(UnifiedPart::Folder);
+            db.messages().list_merged(listed, &query)
         })
         .await
     }
 
-    /// Lists a merged page of messages in every account's folders that merge into `folder`
-    /// ([`UnifiedFolder::folders_in`]), paged like [`list_messages`](Self::list_messages).
+    /// Lists a merged page of what `folder` lists of every account
+    /// ([`UnifiedFolder::parts_in`]), paged like [`list_messages`](Self::list_messages).
     pub async fn list_unified(
         &self,
         folder: UnifiedFolder,
         query: ListQuery,
     ) -> Result<Vec<MessageSummary>> {
         self.read(move |db| {
-            let mut folders = Vec::new();
+            let mut accounts = Vec::new();
             for account in db.accounts().list()? {
-                let all = db.folders().list(account.id)?;
-                folders.extend(folder.folders_in(&all).map(|f| f.id));
+                accounts.push(db.folders().list(account.id)?);
             }
-            db.messages().list_merged(&folders, &query)
+            let listed = accounts.iter().flat_map(|folders| folder.parts_in(folders));
+            db.messages().list_merged(listed, &query)
         })
         .await
     }
@@ -1375,6 +1375,20 @@ fn server_drafts(db: &Db<'_>, folders: &[Folder]) -> catmail_store::Result<usize
         Some(folder) => db.drafts().count_from_elsewhere(folder),
         None => Ok(0),
     }
+}
+
+fn gathered_unread(db: &Db<'_>, folders: &[Folder]) -> catmail_store::Result<GatheredUnread> {
+    let mut unread = GatheredUnread::default();
+    for unified in [UnifiedFolder::ARCHIVE, UnifiedFolder::FLAGGED] {
+        for part in unified.parts_in(folders) {
+            match part {
+                UnifiedPart::Folder(_) => {}
+                UnifiedPart::Archived(_) => unread.archived = db.messages().count_unread(part)?,
+                UnifiedPart::Flagged(_) => unread.flagged = db.messages().count_unread(part)?,
+            }
+        }
+    }
+    Ok(unread)
 }
 
 fn inbox_ids(db: &Db<'_>) -> catmail_store::Result<Vec<FolderId>> {

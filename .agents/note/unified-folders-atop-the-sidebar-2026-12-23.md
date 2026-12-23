@@ -14,7 +14,11 @@
   最初的做法是把统一文件夹挂在 All Inboxes 下面，放弃了：All Inboxes 是收件箱，挂上子项后成了文件夹树的根。
   `Place::Inboxes` / `Source::Inboxes` 也随之去掉，Inbox 就是按角色合并的一个统一文件夹。
 - Gmail 的 All Mail 不并进 Archive：它包含收件箱和已发送的邮件，归档只是去掉 `\Inbox`，所以单独一行。Gmail 上
-  “已归档”没有对应的文件夹，要列出来得按标签排除着查询，这次没做。
+  “已归档”没有对应的文件夹，Archive 里列的是 All Mail 中不带 INBOX、Sent、Drafts 标签的邮件。
+- Flagged 按 `\Flagged` 标记列所有账户的邮件，而不是合并带 Flagged 角色的文件夹：普通 IMAP 服务器几乎都没有这种文件夹，
+  只合并文件夹等于只列 Gmail 的星标。不含 Trash 和 Junk，和 Gmail 的星标一致。
+- 这两样的未读数在读侧栏时现数，不加触发器和计数列：那要一次迁移，还让每次改标签多做事。10 万封都在收件箱、一半未读
+  的最坏情况下，数一次约 14 ms，取一页约 38 ms，都不在界面线程上。
 - Drafts 列所有账户的草稿（`Place::Drafts(None)`），和账户里的一样合并本机草稿和其他客户端留在服务器上的；Outbox 同样合并各账户的
   （`Place::Outbox(None)`），账户折叠时也看得到发送失败的提示。
 - 统一身份放在 `catmail-types` 的 `UnifiedFolder`：`Role` 按角色合并；`Path` 用“最近的角色祖先 + 相对路径”合并，
@@ -26,10 +30,14 @@
 
 ## 方案
 
-- `catmail-types/src/folder.rs`：`UnifiedFolder::{each,folders_in,parent,leaf,key}` 及单元测试。
+- `catmail-types/src/folder.rs`：`UnifiedFolder::{each,parts_in,parent,leaf,key}`、`UnifiedPart`（整个文件夹、Gmail 已归档的、
+  带旗标的）及单元测试。
+- `catmail-store/src/messages/lists.rs`：`list_part`、`count_unread`，`list_merged` 改收 `UnifiedPart`；测试核对各种过滤下
+  逐页与整页一致。
 - `catmail-core/src/client/mod.rs`：`list_unified`（复用 store 的 `list_merged`）；`list_drafts`、
   `list_server_drafts` 和 `list_outbox` 一样收 `Option<AccountId>`；`tests/folders.rs`
-  用两个分隔符不同的假服务器验证合并，`tests/drafts.rs` 验证所有账户的草稿排在一起。
+  用两个分隔符不同的假服务器验证合并，`tests/drafts.rs` 验证所有账户的草稿排在一起，
+  `tests/gmail.rs` 验证归档、加旗标之后两行的内容、未读数和事件。
 - `catmail-frontend`：`mailbox/sidebar.rs` 的 `Merged` 把所有账户的文件夹扫描一遍、按身份分组，`row_above` 一处决定
   每个统一文件夹列在哪一行下面，建树和 `Folds::reveal`（跳转时展开所在的账户或各级行）都用它；`refresh.rs` 让统一
   文件夹和所有草稿在账户增删时重读。

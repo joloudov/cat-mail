@@ -2,8 +2,8 @@
 
 use catmail_core::{
     Account, AccountAuth, AccountId, AccountMode, AccountOverview, AccountStatus, Flags, Folder,
-    FolderId, FolderKind, FolderRole, Identity, IdentityId, MessageId, MessageSummary, OutboxEntry,
-    OutboxId, OutboxStatus, Security, ServerConfig,
+    FolderId, FolderKind, FolderRole, GatheredUnread, Identity, IdentityId, MessageId,
+    MessageSummary, OutboxEntry, OutboxId, OutboxStatus, Security, ServerConfig,
 };
 
 use crate::mailbox::AccountEntry;
@@ -87,6 +87,7 @@ pub fn overview(id: i64, folders: Vec<Folder>) -> AccountOverview {
         identities: Vec::new(),
         drafts: 0,
         server_drafts: 0,
+        gathered_unread: GatheredUnread::default(),
         outbox: Vec::new(),
     }
 }

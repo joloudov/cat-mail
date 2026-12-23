@@ -139,18 +139,55 @@ pub enum UnifiedFolder {
     Label(Vec<String>),
 }
 
+/// What a unified folder lists of one account.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnifiedPart<'a> {
+    /// All of a folder's messages.
+    Folder(&'a Folder),
+    /// Gmail's archived messages, which have no mailbox of their own: those in this All Mail
+    /// that aren't in INBOX, Sent or Drafts too.
+    Archived(&'a Folder),
+    /// The account's messages with `\Flagged`, wherever they are except Trash and Junk.
+    Flagged(AccountId),
+}
+
+impl<'a> UnifiedPart<'a> {
+    /// Returns the folder whose messages this lists, or `None` if they are in any folder.
+    pub fn folder(self) -> Option<&'a Folder> {
+        match self {
+            Self::Folder(folder) | Self::Archived(folder) => Some(folder),
+            Self::Flagged(_) => None,
+        }
+    }
+}
+
+/// Unread counts of what an account's unified folders list besides whole folders, which carry
+/// their own ([`Folder::unread_count`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GatheredUnread {
+    /// Those of [`UnifiedPart::Archived`].
+    pub archived: u32,
+    /// Those of [`UnifiedPart::Flagged`].
+    pub flagged: u32,
+}
+
 impl UnifiedFolder {
     pub const INBOX: Self = Self::Role(FolderRole::Inbox);
+    pub const ARCHIVE: Self = Self::Role(FolderRole::Archive);
+    /// Lists messages by their flag: few servers have a folder for them.
+    pub const FLAGGED: Self = Self::Role(FolderRole::Flagged);
 
-    /// Pairs the folders of one account that can be listed with their identities, in the
-    /// order of `folders`, which must hold all of the account's folders.
-    pub fn each(folders: &[Folder]) -> impl Iterator<Item = (Self, &Folder)> {
+    /// Pairs what can be listed of one account with the unified folder it is in, folders in
+    /// the order of `folders`, which must hold all of the account's folders.
+    pub fn each(folders: &[Folder]) -> impl Iterator<Item = (Self, UnifiedPart<'_>)> {
         let roles = role_folders(folders);
-        listable(folders).map(move |folder| (Self::of(folder, &roles), folder))
+        whole_folders(folders)
+            .map(move |folder| (Self::of(folder, &roles), UnifiedPart::Folder(folder)))
+            .chain(Self::gathered(folders))
     }
 
-    /// Returns the folders of one account that merge into this one (see [`each`](Self::each)).
-    pub fn folders_in<'a>(&self, folders: &'a [Folder]) -> impl Iterator<Item = &'a Folder> {
+    /// Returns what this lists of one account (see [`each`](Self::each)).
+    pub fn parts_in<'a>(&self, folders: &'a [Folder]) -> impl Iterator<Item = UnifiedPart<'a>> {
         let roles = role_folders(folders);
         let role = match self {
             Self::Role(role) => Some(*role),
@@ -158,8 +195,22 @@ impl UnifiedFolder {
         };
         // Compares the role first: a role folder is looked up on every engine event, and the
         // other identities are costlier to build.
-        listable(folders)
-            .filter(move |folder| folder.role == role && Self::of(folder, &roles) == *self)
+        whole_folders(folders)
+            .filter(move |folder| folder.role == role)
+            .map(move |folder| (Self::of(folder, &roles), UnifiedPart::Folder(folder)))
+            .chain(Self::gathered(folders))
+            .filter(move |(unified, _)| unified == self)
+            .map(|(_, part)| part)
+    }
+
+    /// Returns the parts that aren't a whole folder.
+    fn gathered(folders: &[Folder]) -> impl Iterator<Item = (Self, UnifiedPart<'_>)> {
+        let all_mail = special_folder(folders, FolderRole::All);
+        let archived = all_mail.filter(|_| is_gmail(folders));
+        let account = folders.first().map(|f| f.account_id);
+        (archived.map(|folder| (Self::ARCHIVE, UnifiedPart::Archived(folder))))
+            .into_iter()
+            .chain(account.map(|account| (Self::FLAGGED, UnifiedPart::Flagged(account))))
     }
 
     /// Returns the identity of `folder` in an account with these `roles` folders.
@@ -235,6 +286,12 @@ impl UnifiedFolder {
 /// Returns the folders whose messages can be listed.
 fn listable(folders: &[Folder]) -> impl Iterator<Item = &Folder> {
     folders.iter().filter(|f| f.listed && f.selectable)
+}
+
+/// Returns the folders that unified folders list whole. Leaves out those some servers have for
+/// `\Flagged`: their messages are among the account's flagged ones ([`UnifiedPart::Flagged`]).
+fn whole_folders(folders: &[Folder]) -> impl Iterator<Item = &Folder> {
+    listable(folders).filter(|f| f.role != Some(FolderRole::Flagged))
 }
 
 fn role_folders(folders: &[Folder]) -> Vec<&Folder> {
@@ -494,7 +551,7 @@ fn taken_off_in(folders: &[Folder], location: &Folder) -> Vec<FolderId> {
         .collect()
 }
 
-pub(crate) fn inbox_label(folders: &[Folder]) -> Option<FolderId> {
+fn inbox_label(folders: &[Folder]) -> Option<FolderId> {
     special_folder(folders, FolderRole::Inbox)
         .filter(|f| f.kind == FolderKind::Label)
         .map(|f| f.id)
@@ -502,10 +559,16 @@ pub(crate) fn inbox_label(folders: &[Folder]) -> Option<FolderId> {
 
 /// Returns Gmail's All Mail location folder, which holds all messages not in Trash or
 /// Spam.
-pub(crate) fn all_mail(folders: &[Folder]) -> Option<FolderId> {
+fn all_mail(folders: &[Folder]) -> Option<FolderId> {
     special_folder(folders, FolderRole::All)
         .filter(|f| f.kind == FolderKind::Location)
         .map(|f| f.id)
+}
+
+/// Returns `true` if `folders` represents a Gmail account (both INBOX label and All Mail
+/// location exist).
+pub fn is_gmail(folders: &[Folder]) -> bool {
+    inbox_label(folders).is_some() && all_mail(folders).is_some()
 }
 
 fn role_of(folders: &[Folder], id: FolderId) -> Option<FolderRole> {
@@ -792,6 +855,48 @@ mod tests {
     }
 
     #[test]
+    fn archived_and_flagged_messages_are_gathered_without_a_folder_for_them() {
+        let account = AccountId(1);
+        let parts = |unified: UnifiedFolder, folders: &[Folder]| -> Vec<String> {
+            let part = |part: UnifiedPart<'_>| match part {
+                UnifiedPart::Folder(f) => f.id.to_string(),
+                UnifiedPart::Archived(f) => format!("archived in {}", f.id),
+                UnifiedPart::Flagged(of) => format!("flagged in {}", of == account),
+            };
+            unified.parts_in(folders).map(part).collect()
+        };
+        let gmail = gmail();
+        assert_eq!(parts(UnifiedFolder::ARCHIVE, &gmail), ["archived in 5"]);
+        assert_eq!(parts(UnifiedFolder::FLAGGED, &gmail), ["flagged in true"]);
+        assert_eq!(parts(UnifiedFolder::Role(FolderRole::All), &gmail), ["5"]);
+        // A folder for `\Flagged` would list the same messages again.
+        let standard = [
+            named(1, "INBOX", Some(FolderRole::Inbox)),
+            named(2, "Archive", Some(FolderRole::Archive)),
+            named(3, "Virtual/All", Some(FolderRole::All)),
+            named(4, "Virtual/Flagged", Some(FolderRole::Flagged)),
+        ];
+        assert_eq!(parts(UnifiedFolder::ARCHIVE, &standard), ["2"]);
+        assert_eq!(
+            parts(UnifiedFolder::FLAGGED, &standard),
+            ["flagged in true"]
+        );
+        // Before the first sync there is nothing to list.
+        assert!(parts(UnifiedFolder::FLAGGED, &[]).is_empty());
+        let each: Vec<_> = UnifiedFolder::each(&standard).map(|(u, _)| u).collect();
+        let role = UnifiedFolder::Role;
+        assert_eq!(
+            each,
+            [
+                UnifiedFolder::INBOX,
+                UnifiedFolder::ARCHIVE,
+                role(FolderRole::All),
+                UnifiedFolder::FLAGGED
+            ]
+        );
+    }
+
+    #[test]
     fn unified_folders_merge_by_role_or_path_below_the_nearest_role() {
         let dotted = |id, name, role| Folder {
             delimiter: Some('.'),
@@ -831,7 +936,10 @@ mod tests {
         ];
         let keys = |folders: &[Folder]| -> Vec<(i64, String)> {
             UnifiedFolder::each(folders)
-                .map(|(unified, f)| (f.id.0, unified.key().replace('\u{1f}', "|")))
+                .filter_map(|(unified, part)| match part {
+                    UnifiedPart::Folder(f) => Some((f.id.0, unified.key().replace('\u{1f}', "|"))),
+                    UnifiedPart::Archived(_) | UnifiedPart::Flagged(_) => None,
+                })
                 .collect()
         };
         let expected = |keys: &[(i64, &str)]| -> Vec<(i64, String)> {
@@ -871,11 +979,11 @@ mod tests {
             Some(UnifiedFolder::Role(FolderRole::Archive))
         );
         assert_eq!(UnifiedFolder::Label(vec!["Work".into()]).parent(), None);
-        let inbox: Vec<_> = UnifiedFolder::INBOX.folders_in(&prefixed).collect();
-        assert_eq!(inbox, [&prefixed[0]]);
+        let inbox: Vec<_> = UnifiedFolder::INBOX.parts_in(&prefixed).collect();
+        assert_eq!(inbox, [UnifiedPart::Folder(&prefixed[0])]);
         assert_eq!(may.leaf(), Some("May"));
-        let ids: Vec<_> = may.folders_in(&folders).map(|f| f.id.0).collect();
-        assert_eq!(ids, [4]);
+        let parts: Vec<_> = may.parts_in(&folders).collect();
+        assert_eq!(parts, [UnifiedPart::Folder(&folders[3])]);
         assert_eq!(UnifiedFolder::Role(FolderRole::Sent).leaf(), None);
     }
 }

@@ -3,7 +3,7 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{AccountId, Address, Folder, IdentityId, OutboxEntry, ReportedError};
+use crate::{AccountId, Address, Folder, GatheredUnread, IdentityId, OutboxEntry, ReportedError};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -326,6 +326,8 @@ pub struct AccountOverview {
     /// Number of drafts written in other clients: messages in the server's Drafts folder that
     /// aren't copies of local drafts.
     pub server_drafts: usize,
+    /// Unread messages archived on Gmail, and flagged ones.
+    pub gathered_unread: GatheredUnread,
     /// Unsent outbox entries in creation order.
     pub outbox: Vec<OutboxEntry>,
 }

@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 
 use catmail_types::{
     AccountId, FlagFilter, Flags, FolderId, FolderKind, FolderRole, ListFilter, ListQuery, Message,
-    MessageBody, MessageCursor, MessageId, MessageSummary, SearchQuery,
+    MessageBody, MessageCursor, MessageId, MessageSummary, SearchQuery, UnifiedPart,
 };
 use rusqlite::{OptionalExtension, Row, named_params};
 
@@ -207,6 +207,38 @@ static LIST_STARRED: LazyLock<Page> = LazyLock::new(|| {
     )
 });
 
+/// Matches the messages `m` of account `:key` that are flagged ([`UnifiedPart::Flagged`]).
+/// Trash and Junk are left out, as Gmail's `Starred` does.
+const FLAGGED: &str = "m.account_id = :key AND m.flags & 2 <> 0
+    AND m.folder_id NOT IN gathering
+    AND m.folder_id NOT IN (SELECT id FROM folders WHERE role IN ('trash', 'junk'))";
+
+/// Paging queries for the flagged messages of an account using `messages_flagged`.
+static LIST_FLAGGED: LazyLock<Page> =
+    LazyLock::new(|| Page::new("messages m", FLAGGED, "m.list_date", "m.id"));
+
+/// Matches the messages `m` of Gmail's `All Mail` (`:key`) that are archived
+/// ([`UnifiedPart::Archived`]).
+const ARCHIVED: &str = "m.folder_id = :key
+    AND NOT EXISTS (SELECT 1 FROM message_labels l JOIN folders f ON f.id = l.folder_id
+                    WHERE l.message_id = m.id AND f.role IN ('inbox', 'sent', 'drafts'))";
+
+/// Paging queries for the archived messages in `All Mail` using `messages_folder_date`.
+static LIST_ARCHIVED: LazyLock<Page> =
+    LazyLock::new(|| Page::new("messages m", ARCHIVED, "m.list_date", "m.id"));
+
+/// Paging queries for the unread ones using `messages_unread`.
+static UNREAD_ARCHIVED: LazyLock<Page> =
+    LazyLock::new(|| Page::sparse(&format!("{ARCHIVED} AND m.flags & 1 = 0"), ARCHIVED));
+
+/// Paging queries for the flagged ones using `messages_flagged`.
+static FLAGGED_ARCHIVED: LazyLock<Page> = LazyLock::new(|| {
+    Page::sparse(
+        &format!("m.account_id = {KEY_ACCOUNT} AND m.flags & 2 <> 0 AND +{ARCHIVED}"),
+        ARCHIVED,
+    )
+});
+
 /// Scope filter for [`Messages::search`]. On standard accounts, skips virtual gathering
 /// folders (`\All`, `\Flagged`) unless `:folder` targets them directly. On Gmail, `All Mail`
 /// is a real location while labels and `Starred` filter against `All Mail`.
@@ -320,6 +352,43 @@ impl Messages<'_> {
             (FolderKind::Label, _, FlagFilter::Flagged) => (&*FLAGGED_IN_LABEL, folder.0),
             (FolderKind::Label, _, _) => (&*LIST_LABEL, folder.0),
         };
+        self.page(sql, key, query)
+    }
+
+    /// Returns a page of what `part` lists, ordered like [`list`](Self::list).
+    pub fn list_part(
+        &self,
+        part: UnifiedPart<'_>,
+        query: &ListQuery,
+    ) -> Result<Vec<MessageSummary>> {
+        match part {
+            UnifiedPart::Folder(folder) => self.list(folder.id, query),
+            UnifiedPart::Archived(all_mail) => {
+                let sql = match query.filter.flags {
+                    FlagFilter::Unread => &*UNREAD_ARCHIVED,
+                    FlagFilter::Flagged => &*FLAGGED_ARCHIVED,
+                    _ => &*LIST_ARCHIVED,
+                };
+                self.page(sql, all_mail.id.0, query)
+            }
+            UnifiedPart::Flagged(account) => self.page(&LIST_FLAGGED, account.0, query),
+        }
+    }
+
+    /// Counts the unread messages `part` lists.
+    pub fn count_unread(&self, part: UnifiedPart<'_>) -> Result<u32> {
+        let (matches, key) = match part {
+            UnifiedPart::Folder(folder) => return Ok(folder.unread_count),
+            UnifiedPart::Archived(all_mail) => (ARCHIVED, all_mail.id.0),
+            UnifiedPart::Flagged(account) => (FLAGGED, account.0),
+        };
+        let sql = format!("SELECT count(*) FROM messages m WHERE {matches} AND m.flags & 1 = 0");
+        let mut stmt = self.conn.prepare_cached(&sql)?;
+        Ok(stmt.query_row(named_params! {":key": key}, |r| r.get(0))?)
+    }
+
+    /// Runs the paging queries `sql` with `key`.
+    fn page(&self, sql: &Page, key: i64, query: &ListQuery) -> Result<Vec<MessageSummary>> {
         let (after_date, after_id) = cursor_params(query.after);
         let (mask, want, also) = filter_params(&query.filter);
         let mut same_date = self.conn.prepare_cached(&sql.same_date)?;
@@ -356,20 +425,20 @@ impl Messages<'_> {
         Ok(page)
     }
 
-    /// Merges pages across `folders`, deduplicating shared messages and keeping the top
+    /// Merges pages across `parts`, deduplicating shared messages and keeping the top
     /// `query.limit` entries.
-    pub fn list_merged(
+    pub fn list_merged<'a>(
         &self,
-        folders: &[FolderId],
+        parts: impl IntoIterator<Item = UnifiedPart<'a>>,
         query: &ListQuery,
     ) -> Result<Vec<MessageSummary>> {
         let mut merged = Vec::new();
-        for &folder in folders {
-            merged.extend(self.list(folder, query)?);
+        for part in parts {
+            merged.extend(self.list_part(part, query)?);
         }
         // Sort in `NEWEST_FIRST` order matching the cursor.
         merged.sort_unstable_by_key(|m| std::cmp::Reverse(cursor_params(Some(m.cursor()))));
-        // Equal dates are sorted by ID, so messages listed in multiple folders deduplicate cleanly.
+        // Equal dates are sorted by ID, so messages listed in multiple parts deduplicate cleanly.
         merged.dedup_by_key(|m| m.id);
         merged.truncate(query.limit as usize);
         Ok(merged)
@@ -612,6 +681,19 @@ mod tests {
         assert_eq!(ids(list(10, None)), [7, 4, 1, 6, 5, 2]);
     }
 
+    fn merged(store: &Store, folders: &[FolderId], query: &ListQuery) -> Vec<MessageSummary> {
+        store
+            .read(|db| {
+                let mut listed = Vec::new();
+                for &id in folders {
+                    listed.extend(db.folders().get(id)?);
+                }
+                db.messages()
+                    .list_merged(listed.iter().map(UnifiedPart::Folder), query)
+            })
+            .unwrap()
+    }
+
     #[test]
     fn folders_listed_together_page_as_one_list() {
         let (store, account, folder) = setup();
@@ -641,15 +723,12 @@ mod tests {
                 )
             })
             .unwrap();
-        let folders = [folder.id, other_folder];
         let list = |limit, after| {
             let query = ListQuery {
                 after,
                 ..ListQuery::new(limit)
             };
-            store
-                .read(|db| db.messages().list_merged(&folders, &query))
-                .unwrap()
+            merged(&store, &[folder.id, other_folder], &query)
         };
         let ids = |rows: &[MessageSummary]| rows.iter().map(|m| m.id.0).collect::<Vec<_>>();
 
@@ -662,12 +741,7 @@ mod tests {
             assert_eq!(ids(&page), expected, "after {}", m.id.0);
         }
         // Duplicate folder IDs only list each message once.
-        let twice = store
-            .read(|db| {
-                db.messages()
-                    .list_merged(&[folder.id, folder.id], &ListQuery::new(10))
-            })
-            .unwrap();
+        let twice = merged(&store, &[folder.id, folder.id], &ListQuery::new(10));
         assert_eq!(ids(&twice), [1, 3, 2]);
     }
 
@@ -790,10 +864,7 @@ mod tests {
             filter: kept,
             ..ListQuery::new(10)
         };
-        let merged = store
-            .read(|db| db.messages().list_merged(&[folder.id], &query))
-            .unwrap();
-        assert_eq!(subjects(merged).len(), 3);
+        assert_eq!(subjects(merged(&store, &[folder.id], &query)).len(), 3);
 
         let mut query = SearchQuery::new("alice");
         query.page.filter = ListFilter::new(FlagFilter::Flagged);
@@ -919,6 +990,104 @@ mod tests {
             subjects(g["Work"], FlagFilter::Flagged),
             ["subject 24", "subject 21"]
         );
+    }
+
+    #[test]
+    fn flagged_and_archived_messages_are_listed_and_counted_wherever_they_are() {
+        let store = test_util::store();
+        let standard = test_util::account(&store, "b@example.com");
+        let o = folders(
+            &store,
+            standard,
+            &[
+                ("INBOX", Some(FolderRole::Inbox)),
+                ("Kept", None),
+                ("Trash", Some(FolderRole::Trash)),
+                ("Flagged", Some(FolderRole::Flagged)),
+            ],
+        );
+        let (gmail, g) = gmail(&store);
+        store
+            .write(|db| db.accounts().set_mode(gmail, AccountMode::Gmail))
+            .unwrap();
+        let put = |account, folder: FolderId, messages: &[NewMessage]| {
+            store
+                .write(|db| db.messages().upsert(account, folder, messages))
+                .unwrap();
+        };
+        let (unread, read, flagged) = (Flags::empty(), Flags::SEEN, Flags::FLAGGED);
+        put(
+            standard,
+            o["INBOX"],
+            &[
+                message(1, Some(100), flagged),
+                message(2, Some(200), unread),
+                message(3, Some(300), read | flagged),
+            ],
+        );
+        put(standard, o["Kept"], &[message(4, Some(200), flagged)]);
+        for folder in ["Trash", "Flagged"] {
+            put(standard, o[folder], &[message(5, Some(500), flagged)]);
+        }
+        let inbox = || vec![GmailLabel::System(FolderRole::Inbox)];
+        put(
+            gmail,
+            g["[Gmail]/All Mail"],
+            &[
+                labelled(20, unread | flagged, inbox()),
+                labelled(21, unread, vec![]),
+                labelled(22, read, vec![user("Work")]),
+                labelled(23, read | flagged, vec![]),
+                labelled(24, read, [inbox(), vec![user("Work")]].concat()),
+            ],
+        );
+        put(
+            gmail,
+            g["[Gmail]/Trash"],
+            &[labelled(40, unread | flagged, vec![])],
+        );
+
+        let all_mail = store
+            .read(|db| db.folders().get(g["[Gmail]/All Mail"]))
+            .unwrap()
+            .unwrap();
+        // Lists by pages of one, which must match a single page of everything.
+        let listed = |part, flags| -> Vec<String> {
+            let page = |limit, after| {
+                let query = ListQuery {
+                    limit,
+                    after,
+                    filter: ListFilter::new(flags),
+                };
+                store
+                    .read(|db| db.messages().list_part(part, &query))
+                    .unwrap()
+            };
+            let mut paged = Vec::new();
+            while let [next] = &page(1, paged.last().map(MessageSummary::cursor))[..] {
+                paged.push(next.clone());
+            }
+            assert_eq!(paged, page(50, None), "{part:?} {flags:?}");
+            let uid = |m: MessageSummary| m.subject.unwrap().replace("subject ", "");
+            paged.into_iter().map(uid).collect()
+        };
+        let archived = UnifiedPart::Archived(&all_mail);
+        let (mine, starred) = (UnifiedPart::Flagged(standard), UnifiedPart::Flagged(gmail));
+        #[rustfmt::skip]
+        let cases: [(_, _, &[&str]); 7] = [
+            (mine, FlagFilter::All, &["3", "4", "1"]),
+            (mine, FlagFilter::Unread, &["4", "1"]),
+            (starred, FlagFilter::All, &["23", "20"]),
+            (archived, FlagFilter::All, &["23", "22", "21"]),
+            (archived, FlagFilter::Read, &["23", "22"]),
+            (archived, FlagFilter::Unread, &["21"]),
+            (archived, FlagFilter::Flagged, &["23"]),
+        ];
+        for (part, flags, expected) in cases {
+            assert_eq!(listed(part, flags), expected, "{part:?} {flags:?}");
+        }
+        let count = |part| store.read(|db| db.messages().count_unread(part)).unwrap();
+        assert_eq!([count(mine), count(starred), count(archived)], [2, 1, 1]);
     }
 
     #[test]

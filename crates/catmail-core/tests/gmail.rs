@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use catmail_core::{
     AccountMode, DeleteMode, Event, Flags, FolderKind, ListQuery, MessageId, OpStatus, SearchQuery,
-    SyncReport, SyncSchedule, Verify,
+    SyncReport, SyncSchedule, UnifiedFolder, Verify,
 };
 use catmail_testkit::{FakeMailbox, ServerState, SmtpState};
 use tokio::sync::Semaphore;
@@ -679,6 +679,61 @@ async fn every_accounts_inbox_is_listed_together() {
         .await
         .unwrap();
     assert_eq!(subjects(&all), ["four", "three"]);
+}
+
+/// Archive gathers what Gmail has archived with other accounts' Archive folders, and Flagged
+/// the flagged messages of every folder.
+#[tokio::test(flavor = "multi_thread")]
+async fn archived_and_flagged_messages_of_every_account_are_listed_together() {
+    let mut state = gmail();
+    let sent = state.all_mail().append_simple("sent");
+    state.all_mail().set_labels(sent, &["\\Sent"]);
+    let env = synced_env(state).await;
+    let mut state = ServerState::new("bob", "pw");
+    state.inbox().append_simple("three");
+    let mut archive = FakeMailbox::new("Archive").with_attribute("\\Archive");
+    archive.append_simple("four");
+    state.mailboxes.push(archive);
+    let (_other, _) = env.add_fake_account(state, "bob@example.com").await;
+
+    let listed = async |unified| {
+        let page = env.client.list_unified(unified, ListQuery::new(10)).await;
+        let mut subjects: Vec<_> = (page.unwrap().into_iter())
+            .filter_map(|m| m.subject)
+            .collect();
+        subjects.sort();
+        subjects
+    };
+    let unread = async || {
+        let accounts = env.client.overview().await.unwrap();
+        let unread = accounts.iter().map(|a| a.gathered_unread);
+        unread.map(|u| (u.archived, u.flagged)).collect::<Vec<_>>()
+    };
+    let (archive, flagged) = (UnifiedFolder::ARCHIVE, UnifiedFolder::FLAGGED);
+    assert_eq!(listed(archive.clone()).await, ["four", "two"]);
+    assert!(listed(flagged.clone()).await.is_empty());
+    assert_eq!(unread().await, [(1, 0), (0, 0)]);
+
+    let all_mail = env.folder(ALL_MAIL).await;
+    let mut events = env.client.subscribe();
+    let one = env.id_of("INBOX", "one").await;
+    env.client.archive_messages(vec![one]).await.unwrap();
+    let changed = drain(&mut events);
+    assert!(
+        changed
+            .iter()
+            .any(|e| matches!(e, Event::MessagesChanged { folder, .. } if *folder == all_mail.id))
+    );
+    assert_eq!(listed(archive).await, ["four", "one", "two"]);
+
+    let inboxes = env.client.list_inboxes(None, ListQuery::new(10)).await;
+    let three = inboxes.unwrap()[0].id;
+    env.client
+        .set_flags(vec![one, three], Flags::FLAGGED, Flags::empty())
+        .await
+        .unwrap();
+    assert_eq!(listed(flagged).await, ["one", "three"]);
+    assert_eq!(unread().await, [(2, 1), (0, 1)]);
 }
 
 /// To Trash and back to INBOX, the message keeps its row (and body), as it does when

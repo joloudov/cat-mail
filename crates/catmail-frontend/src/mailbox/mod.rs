@@ -83,7 +83,10 @@ impl Place {
             Place::Unified(UnifiedFolder::INBOX) | Place::Drafts(None) | Place::Outbox(None) => {
                 accounts.len() > 1
             }
-            Place::Unified(_) => accounts.len() > 1 && !self.folders(accounts).is_empty(),
+            Place::Unified(unified) => {
+                let listed = |a: &AccountEntry| a.folders.unified_unread(unified).is_some();
+                accounts.len() > 1 && accounts.iter().any(listed)
+            }
             _ => self.account_in(accounts).is_some(),
         }
     }
@@ -103,7 +106,8 @@ impl Place {
             })
     }
 
-    /// Returns the folders whose messages this place lists (empty for Outbox).
+    /// Returns the folders whose messages this place lists. Empty for the outbox, and for the
+    /// flagged messages of every account, which may be in any folder.
     pub fn folders<'a>(&self, accounts: &'a [AccountEntry]) -> Vec<&'a Folder> {
         match self {
             Place::Unified(unified) => accounts
@@ -121,6 +125,17 @@ impl Place {
                 .filter_map(|a| a.folders.with_role(FolderRole::Drafts))
                 .collect(),
             Place::Outbox(_) => Vec::new(),
+        }
+    }
+
+    /// Returns the unread count to display for this place.
+    fn unread(&self, accounts: &[AccountEntry]) -> u32 {
+        match self {
+            Place::Unified(unified) => accounts
+                .iter()
+                .filter_map(|a| a.folders.unified_unread(unified))
+                .sum(),
+            _ => folders::unread(self.folders(accounts)),
         }
     }
 
@@ -212,9 +227,18 @@ impl Source {
         }
     }
 
+    /// Returns whether this lists messages of any folder, so any folder's change may change it.
+    pub fn spans_folders(&self) -> bool {
+        matches!(
+            self,
+            Source::Search(_) | Source::Unified(UnifiedFolder::FLAGGED)
+        )
+    }
+
     /// Returns the folder context in which `entry`'s messages are viewed from this source.
     /// On Gmail, moving a message to another label removes this label, and message rows
-    /// omit it from their label pills. Returns `None` for searches and the outbox.
+    /// omit it from their label pills. Returns `None` for searches, the outbox, and the
+    /// flagged messages of every account.
     pub fn shown_in(&self, entry: &AccountEntry) -> Option<FolderId> {
         match self {
             Source::Unified(unified) => entry.folders.unified_folders(unified).next().map(|f| f.id),
@@ -258,7 +282,7 @@ pub fn list_note(
 ) -> Option<Text> {
     match source? {
         Source::Unified(_) | Source::Folder(_) => {
-            let unread = crate::mailbox::folders::unread(place?.folders(accounts));
+            let unread = place?.unread(accounts);
             (unread > 0).then(|| Text::key("list.unread_count").arg("count", unread))
         }
         Source::Outbox(of) => accounts
@@ -292,7 +316,7 @@ impl AccountEntry {
         Self {
             account: overview.account,
             identities: overview.identities,
-            folders: AccountFolders::new(overview.folders),
+            folders: AccountFolders::new(overview.folders, overview.gathered_unread),
             drafts: overview.drafts + overview.server_drafts,
             outbox: overview.outbox,
             status,
@@ -497,10 +521,10 @@ pub fn connection_note(accounts: &[AccountEntry]) -> Option<ConnectionNote> {
 
 #[cfg(test)]
 mod tests {
-    use catmail_core::FolderRole;
+    use catmail_core::GatheredUnread;
 
     use super::*;
-    use crate::fixtures::{account, folder, gmail, gmail_folder, identity, standard};
+    use crate::fixtures::{account, folder, gmail, gmail_folder, identity, standard, unread};
 
     fn problem(kind: ErrorKind) -> catmail_core::ServerProblem {
         catmail_core::ServerProblem {
@@ -627,6 +651,47 @@ mod tests {
                 .folders(&accounts)
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn archived_and_flagged_messages_gather_from_every_account() {
+        let mut accounts = [standard(1), standard(2)];
+        accounts[0].folders = AccountFolders::new(
+            vec![
+                gmail_folder(11, 1, "INBOX"),
+                unread(gmail_folder(12, 1, "[Gmail]/All Mail"), 9),
+            ],
+            GatheredUnread {
+                archived: 3,
+                flagged: 1,
+            },
+        );
+        accounts[1].folders = AccountFolders::new(
+            vec![folder(21, 2, "INBOX"), unread(folder(22, 2, "Archive"), 4)],
+            GatheredUnread {
+                archived: 0,
+                flagged: 2,
+            },
+        );
+        let gathered = |unified, accounts: &[AccountEntry]| {
+            let place = Place::Unified(unified);
+            let ids: Vec<_> = place.folders(accounts).iter().map(|f| f.id.0).collect();
+            (place.is_in(accounts), ids, place.unread(accounts))
+        };
+        assert_eq!(
+            gathered(UnifiedFolder::ARCHIVE, &accounts),
+            (true, vec![12, 22], 7)
+        );
+        // Flagged messages may be in any folder, so opening them syncs none.
+        assert_eq!(
+            gathered(UnifiedFolder::FLAGGED, &accounts),
+            (true, vec![], 3)
+        );
+        assert_eq!(
+            Source::Unified(UnifiedFolder::FLAGGED).shown_in(&accounts[0]),
+            None
+        );
+        assert!(!gathered(UnifiedFolder::FLAGGED, &accounts[..1]).0);
     }
 
     #[test]

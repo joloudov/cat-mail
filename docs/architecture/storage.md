@@ -89,7 +89,9 @@ touched、columns
   头排序，它由发件人填写，日期写在未来的邮件会一直排在最前，要改成按收信时间或拿它修正，靠的是
   `internal_date`。现在没有查询读这三列，也没有为它们建索引。
 - 索引只为现有查询而建：每条索引都让同步的每次插入、删除多一棵 B 树要改。按账户整体列出邮件的索引已
-  删除，多账户合并视图（`list_inboxes` 与统一文件夹的 `list_unified`）复用各文件夹 / 标签索引分页。
+  删除，多账户合并视图（`list_inboxes` 与统一文件夹的 `list_unified`）复用各文件夹 / 标签索引分页；
+  统一的 Flagged 用 `messages_flagged`，Gmail 已归档的邮件沿 All Mail 的 `messages_folder_date` 逐封排除带 INBOX、Sent、
+  Drafts 标签的，几乎没有归档邮件时会扫完 All Mail。
 
 **计数。** `folders.unread_count` / `total_count` 由 `messages` 上的触发器维护（插入、删除、
 `\Seen` 变化各 O(1)），不论变化来自同步、本地操作还是级联删除，写入方都不用记得刷新。标签的计数由

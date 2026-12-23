@@ -1,9 +1,9 @@
 //! Hierarchical folder tree for the sidebar, built from the engine's flat folder list.
 
 use catmail_core::{
-    DeleteOutcome, Folder, FolderId, FolderRole, MessageSummary, MovePlan, Rule, RuleActions,
-    RuleProblem, RuleSpec, UnifiedFolder, can_change_folder, can_create_in, is_gmail, rule_folders,
-    special_folder,
+    DeleteOutcome, Folder, FolderId, FolderRole, GatheredUnread, MessageSummary, MovePlan, Rule,
+    RuleActions, RuleProblem, RuleSpec, UnifiedFolder, UnifiedPart, can_change_folder,
+    can_create_in, is_gmail, rule_folders, special_folder,
 };
 
 use crate::i18n::{self, Text};
@@ -50,6 +50,8 @@ pub fn icon(folder: Option<&Folder>) -> FolderIcon {
 pub struct AccountFolders {
     /// Flat folder list from the engine, used when evaluating special-folder rules.
     folders: Vec<Folder>,
+    /// Unread counts of what unified folders list besides whole folders.
+    gathered_unread: GatheredUnread,
     /// Special-role folders in `role_order`, with their subfolders.
     /// On Gmail, this includes system labels such as INBOX, Sent, and Important.
     pub roles: Vec<FolderNode>,
@@ -63,7 +65,7 @@ pub struct AccountFolders {
 }
 
 impl AccountFolders {
-    pub fn new(folders: Vec<Folder>) -> Self {
+    pub fn new(folders: Vec<Folder>, gathered_unread: GatheredUnread) -> Self {
         let (labels, rest): (Vec<_>, Vec<_>) = folders
             .iter()
             .filter(|f| f.listed)
@@ -97,6 +99,7 @@ impl AccountFolders {
         }
         Self {
             folders,
+            gathered_unread,
             roles: kept,
             others,
             labels,
@@ -239,14 +242,35 @@ impl AccountFolders {
             .find(|node| node.selectable().is_some_and(|f| f.id == id))
     }
 
-    /// Returns the account's folders that merge into `unified`.
-    pub fn unified_folders(&self, unified: &UnifiedFolder) -> impl Iterator<Item = &Folder> {
-        unified.folders_in(&self.folders)
+    /// Returns the unread count of what `unified` lists of the account, or `None` if nothing
+    /// of it is in `unified`.
+    pub fn unified_unread(&self, unified: &UnifiedFolder) -> Option<u32> {
+        let parts = unified.parts_in(&self.folders);
+        parts
+            .map(|part| self.part_unread(part))
+            .reduce(|a, b| a + b)
     }
 
-    /// Pairs the account's folders with their unified identities ([`UnifiedFolder::each`]).
-    pub(crate) fn unified(&self) -> impl Iterator<Item = (UnifiedFolder, &Folder)> {
-        UnifiedFolder::each(&self.folders)
+    /// Returns the account's folders with messages in `unified`. None for the flagged messages,
+    /// which may be in any folder.
+    pub fn unified_folders(&self, unified: &UnifiedFolder) -> impl Iterator<Item = &Folder> {
+        unified
+            .parts_in(&self.folders)
+            .filter_map(UnifiedPart::folder)
+    }
+
+    /// Pairs the unified folders the account has something in ([`UnifiedFolder::each`]) with the
+    /// unread count of each part.
+    pub(crate) fn unified(&self) -> impl Iterator<Item = (UnifiedFolder, u32)> {
+        UnifiedFolder::each(&self.folders).map(|(unified, part)| (unified, self.part_unread(part)))
+    }
+
+    fn part_unread(&self, part: UnifiedPart<'_>) -> u32 {
+        match part {
+            UnifiedPart::Folder(folder) => unread([folder]),
+            UnifiedPart::Archived(_) => self.gathered_unread.archived,
+            UnifiedPart::Flagged(_) => self.gathered_unread.flagged,
+        }
     }
 }
 
@@ -444,16 +468,19 @@ mod tests {
 
     #[test]
     fn role_folders_come_first_wherever_they_are() {
-        let account = AccountFolders::new(vec![
-            with_role(1, "INBOX", FolderRole::Inbox),
-            with_role(2, "INBOX.Trash", FolderRole::Trash),
-            folder(3, "INBOX.Projects", Some('.')),
-            with_role(4, "INBOX.已发送", FolderRole::Sent),
-            with_role(5, "INBOX.Drafts", FolderRole::Drafts),
-            folder(6, "INBOX.Drafts.Templates", Some('.')),
-            folder(7, "Lists.rust", Some('.')),
-            with_role(8, "Lists.Junk", FolderRole::Junk),
-        ]);
+        let account = AccountFolders::new(
+            vec![
+                with_role(1, "INBOX", FolderRole::Inbox),
+                with_role(2, "INBOX.Trash", FolderRole::Trash),
+                folder(3, "INBOX.Projects", Some('.')),
+                with_role(4, "INBOX.已发送", FolderRole::Sent),
+                with_role(5, "INBOX.Drafts", FolderRole::Drafts),
+                folder(6, "INBOX.Drafts.Templates", Some('.')),
+                folder(7, "Lists.rust", Some('.')),
+                with_role(8, "Lists.Junk", FolderRole::Junk),
+            ],
+            GatheredUnread::default(),
+        );
         assert_eq!(
             shape(&account.roles),
             [
@@ -502,18 +529,21 @@ mod tests {
         (gmail_node.kind, gmail_node.selectable) = (FolderKind::Location, false);
         let mut hidden = gmail(10, "Hidden", None);
         hidden.listed = false;
-        let account = AccountFolders::new(vec![
-            gmail(1, "INBOX", Some(FolderRole::Inbox)),
-            gmail_node,
-            gmail(3, "[Gmail]/All Mail", Some(FolderRole::All)),
-            gmail(4, "[Gmail]/Drafts", Some(FolderRole::Drafts)),
-            gmail(5, "[Gmail]/Important", Some(FolderRole::Important)),
-            gmail(6, "[Gmail]/Starred", Some(FolderRole::Flagged)),
-            gmail(7, "[Gmail]/Trash", Some(FolderRole::Trash)),
-            gmail(8, "Work", None),
-            gmail(9, "Work/Clients", None),
-            hidden,
-        ]);
+        let account = AccountFolders::new(
+            vec![
+                gmail(1, "INBOX", Some(FolderRole::Inbox)),
+                gmail_node,
+                gmail(3, "[Gmail]/All Mail", Some(FolderRole::All)),
+                gmail(4, "[Gmail]/Drafts", Some(FolderRole::Drafts)),
+                gmail(5, "[Gmail]/Important", Some(FolderRole::Important)),
+                gmail(6, "[Gmail]/Starred", Some(FolderRole::Flagged)),
+                gmail(7, "[Gmail]/Trash", Some(FolderRole::Trash)),
+                gmail(8, "Work", None),
+                gmail(9, "Work/Clients", None),
+                hidden,
+            ],
+            GatheredUnread::default(),
+        );
         // System labels and locations are ordered and named by role.
         assert_eq!(
             shown(&account, &account.roles),
@@ -558,18 +588,21 @@ mod tests {
     fn paths_tell_folders_of_the_same_name_apart() {
         let mut lists = folder(4, "Lists", Some('.'));
         lists.selectable = false;
-        let account = AccountFolders::new(vec![
-            with_role(1, "INBOX", FolderRole::Inbox),
-            folder(2, "Clients.Invoices", Some('.')),
-            folder(3, "Personal.Invoices", Some('.')),
-            lists,
-            folder(5, "Lists.rust", Some('.')),
-            with_role(6, "Drafts", FolderRole::Drafts),
-            folder(7, "Drafts.Templates", Some('.')),
-            folder(8, "Templates", Some('.')),
-            with_role(9, "INBOX.Trash", FolderRole::Trash),
-            with_role(10, "Old.Trash", FolderRole::Trash),
-        ]);
+        let account = AccountFolders::new(
+            vec![
+                with_role(1, "INBOX", FolderRole::Inbox),
+                folder(2, "Clients.Invoices", Some('.')),
+                folder(3, "Personal.Invoices", Some('.')),
+                lists,
+                folder(5, "Lists.rust", Some('.')),
+                with_role(6, "Drafts", FolderRole::Drafts),
+                folder(7, "Drafts.Templates", Some('.')),
+                folder(8, "Templates", Some('.')),
+                with_role(9, "INBOX.Trash", FolderRole::Trash),
+                with_role(10, "Old.Trash", FolderRole::Trash),
+            ],
+            GatheredUnread::default(),
+        );
         let paths: Vec<_> = account
             .paths()
             .into_iter()

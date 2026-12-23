@@ -8,10 +8,9 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::folder::{all_mail, inbox_label};
 use crate::{
     AccountId, ChangeReport, Folder, FolderId, FolderKind, FolderRole, MessageSummary, MovePlan,
-    ReplayCounts, special_folder,
+    ReplayCounts, is_gmail, special_folder,
 };
 
 /// Local identifier for a rule.
@@ -557,12 +556,6 @@ impl RuleOutcome {
 /// punctuation).
 fn has_terms(s: &str) -> bool {
     !crate::SearchTerm::parse(s).is_empty()
-}
-
-/// Returns `true` if `folders` represents a Gmail account (both INBOX label and All Mail
-/// location exist).
-pub fn is_gmail(folders: &[Folder]) -> bool {
-    inbox_label(folders).is_some() && all_mail(folders).is_some()
 }
 
 /// Sender address or domain whose mail moves directly to Junk across all accounts.

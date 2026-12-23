@@ -186,7 +186,7 @@ src/
   （`DraftCounts`），开始得比最近一次事件早的读取不改这个账户的草稿数。反过来，侧栏开始读取时，还没返回的单独
   计数作废：服务器草稿变化只触发 `MessagesChanged`，先开始的计数可能不含它。
 - **列表**：`MessagesChanged` 且列表显示这个文件夹（统一文件夹是匹配的文件夹之一，Drafts 是账户的服务器
-  Drafts 文件夹），或显示搜索结果（任何文件夹变了都可能影响结果）；账户增删、`FoldersChanged` 也重读搜索结果、
+  Drafts 文件夹），或显示搜索结果或统一的 Flagged（任何文件夹变了都可能影响结果）；账户增删、`FoldersChanged` 也重读搜索结果、
   统一文件夹和所有账户的草稿、发件箱（所属文件夹、账户可能变了）；侧栏读完后列表显示的文件夹变了也重读（账户第一次
   同步时邮件的事件可能早于侧栏读到这个 INBOX）；`DraftsChanged` / `OutboxChanged` 且显示该账户的草稿 / 发件箱。
   重读已显示的行，按行的身份保持选中；选中的邮件不见了（被删除、UIDVALIDITY 改变）时清空读信区，用户自己移走的
@@ -208,15 +208,24 @@ src/
 
 有多个账户时最上面一组是**统一文件夹**（只有一个账户时不列），账户分组在它下面，默认折叠。统一的一组依次是：
 
-- **角色文件夹**：和账户里的顺序一样（见下），每行是所有账户的对应文件夹（`Place::Unified`），Inbox 和 Drafts 总在，
-  其余没有账户有时不列。Drafts（`Place::Drafts(None)`）和账户里的 Drafts 一样，合并本机草稿和其他客户端写的草稿，
+- **角色文件夹**：和账户里的顺序一样（见下），每行是所有账户的对应文件夹（`Place::Unified`），Inbox、Drafts 和
+  Flagged 总在，其余没有账户有时不列。Drafts（`Place::Drafts(None)`）和账户里的 Drafts 一样，合并本机草稿和其他客户端写的草稿，
   只是列所有账户的；Outbox（`Place::Outbox(None)`）有待发的邮件时才出现。子文件夹挂在角色文件夹下面，
   默认收起。
 - **Folders** 和 **Labels**：没有角色的文件夹、Gmail 用户标签各收在一行下面，按层级嵌套，默认收起。这两行本身不能
   选中，点一下就展开或收起；跳到其中某一项时（`Folds::reveal`）展开它所在的行。
 
-Gmail 的 All Mail 不算归档：它还包含收件箱和已发送的邮件，归档只是去掉 `\Inbox`（见[标签](labels.md)）。并进 Archive
-会让收件箱的邮件再出现一遍，所以 All Mail 单独一行。
+有两样不是（或不全是）整个文件夹，由 `UnifiedPart` 表示，查询在 `Messages::list_part`：
+
+- **Archive** 除了各账户的归档文件夹，还有 Gmail 已归档的邮件（`UnifiedPart::Archived`）。Gmail 归档只是去掉 `\Inbox`
+  （见[标签](labels.md)），没有对应的文件夹，所以取 All Mail 里不带 INBOX、Sent、Drafts 标签的。All Mail 本身还包含收件箱
+  和已发送的邮件，不能并进来，单独一行。用户在 Gmail 设置里对 IMAP 隐藏了 Sent 或 Drafts 时，本机不知道哪些邮件带这个标签，
+  它们会被当成已归档的。
+- **Flagged** 按 `\Flagged` 列每个账户的邮件（`UnifiedPart::Flagged`），不管在哪个文件夹，因为少有服务器为它设文件夹；
+  和 Gmail 的"已加星标"一样不含 Trash 和 Junk。服务器上带 `\Flagged` 的虚拟文件夹里是同样的邮件，不再列。它不对应
+  任何文件夹，所以选中时不触发同步，靠后台同步更新；任何文件夹变了都重读（`Source::spans_folders`，和搜索一样）。
+
+两者的未读数没有触发器维护，读侧栏时现数（`AccountOverview::gathered_unread`）。
 
 统一文件夹的身份由 `catmail-types` 的 `UnifiedFolder` 决定：有角色的文件夹按角色合并（`Role`），其余文件夹（`Path`）
 和 Gmail 用户标签（`Label`）按层级路径的各段合并，不管服务器用什么分隔符，所以用 `/` 和用
@@ -225,8 +234,8 @@ Gmail 的 All Mail 不算归档：它还包含收件箱和已发送的邮件，�
 服务器上的 `INBOX.Projects` 和别的账户的 `Projects` 合在一起。身份要看整个账户的文件夹才能定，引擎和侧栏都用
 `UnifiedFolder::each`；侧栏一次分好组再算计数，不为每个统一文件夹重新扫描。
 
-`MailClient::list_unified` 按与单个文件夹相同的顺序和游标分页。标题、未读数（匹配的文件夹之和）、选中时同步、移动时的
-`shown_in` 和刷新都用 `Place::folders`：在统一的 Inbox 里移动 Gmail 的邮件，看作是在它账户的 INBOX 里看的，移到
+`MailClient::list_unified` 按与单个文件夹相同的顺序和游标分页。选中时同步、移动时的 `shown_in` 和刷新都用
+`Place::folders`（Flagged 除外，见上）：在统一的 Inbox 里移动 Gmail 的邮件，看作是在它账户的 INBOX 里看的，移到
 别的标签会去掉 INBOX。打开窗口时默认选中统一的 Inbox，原来的位置不在了时也回到这里。统一文件夹不归某个账户，所以
 没有右键菜单，也不能作为拖动目标。
 

@@ -37,8 +37,7 @@ impl Refresh {
             list,
             ..Self::default()
         };
-        // Search results span every folder across all accounts.
-        let search = matches!(shown, Some(Source::Search(_)));
+        let any_folder = shown.is_some_and(Source::spans_folders);
         match *event {
             // What is listed may include a removed account or folder, or miss a new one.
             Event::AccountAdded { .. }
@@ -47,7 +46,7 @@ impl Refresh {
             // Reloaded with accounts for Settings.
             Event::AccountChanged { .. } => sidebar(false),
             // Reload the sidebar too because unread and total counts may have changed.
-            Event::MessagesChanged { folder, .. } => sidebar(search || folders.contains(&folder)),
+            Event::MessagesChanged { folder, .. } => sidebar(any_folder || folders.contains(&folder)),
             // Only refresh the draft count (via `Mailbox::count_drafts`) because typing
             // saves drafts frequently.
             Event::DraftsChanged { account } => Self {
@@ -188,6 +187,8 @@ mod tests {
             (Some(Event::AccountRemoved { account }), Some(unified.clone()), BOTH),
             (Some(Event::FoldersChanged { account }), Some(unified.clone()), BOTH),
             (Some(Event::DraftsChanged { account }), Some(unified.clone()), NOTHING),
+            // Flagged messages may be in any folder.
+            (Some(Event::MessagesChanged { account, folder: elsewhere }), Some(Source::Unified(UnifiedFolder::FLAGGED)), BOTH),
             // Draft count is fetched independently of the full sidebar reload.
             (Some(Event::DraftsChanged { account }), Some(Source::Drafts(Some(account))), LIST),
             (Some(Event::DraftsChanged { account }), Some(Source::Drafts(Some(other))), NOTHING),
