@@ -17,6 +17,9 @@ Sent 或 Drafts（或隐藏时没有邮件带着它）时，`X-GM-LABELS` 仍给
   开头，不会撞上用户标签。
 - 重新显示时把占位行改成真名，而不是新建一行再搬标签：行 id 和计数都不变。换界面语言后邮箱改名是同一个
   问题（旧行会留作隐藏标签，出现两行同角色的），一并解决。
+- 改名时作废按 UID 记下的东西：角色相同不等于同一个邮箱，UIDVALIDITY 相同时按旧 UID 删除被替换的草稿副本，可能删掉
+  别的草稿。副本转成待结算的上传，按 Message-ID 找回；未回放的操作标为 `conflict`，代价是正好等着删除的旧副本会留在
+  服务器上。
 - `Folders::by_role` 不再返回未列出的标签：它的调用方都要拿邮箱名发命令，占位名不能发出去，隐藏的真名服务器也会拒绝。
   Drafts 隐藏时草稿因此只留在本地，不再反复上传失败。`special_folder` 仍会选到隐藏的标签，其他客户端的草稿照样列在
   Drafts 里；同一角色有两行时先选列出的，和 `label` 一致。
@@ -27,5 +30,6 @@ Sent 或 Drafts（或隐藏时没有邮件带着它）时，`X-GM-LABELS` 仍给
 
 - `catmail-store/src/folders.rs`：`label` 建占位行，`name_hidden_labels` 在对账开头改名，`by_role` 只看列出的文件夹。
 - 测试：`catmail-core/tests/gmail.rs` 用假服务器从一开始就隐藏 Sent 和 Drafts，核对 Archive 的内容和未读数、草稿不上传、
-  重新显示后恢复；`folders.rs` 核对占位、改名始终是同一行，重新显示时重拉标签。没有在真实 Gmail 账户上试过。
+  重新显示后恢复；`folders.rs` 核对占位、改名始终是同一行，重新显示时重拉标签；Drafts 换名后
+  UID 重新编号，核对不误删别的草稿、排队的删除变成 `conflict`。没有在真实 Gmail 账户上试过。
 - 文档：`labels.md`、`gui.md`、`sending.md`。

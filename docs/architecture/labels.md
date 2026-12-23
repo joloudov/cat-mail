@@ -61,6 +61,8 @@
   作 `remote_name`（如 `\sent`；`X-GM-LABELS` 里只有系统标签以反斜杠开头，不会和用户标签重名）。不能忽略它：统一的
   Archive 靠 Sent、Drafts 标签排除已发送的邮件和草稿（#530）。对账时列出了同一角色的邮箱，就把这一行改成真名
   （`Folders::name_hidden_labels`），邮件都还在，也不会有两行同角色的标签；换界面语言后邮箱改名也走这里。
+  角色相同不等于是同一个邮箱，UIDVALIDITY 碰巧相同也可能换了一套 UID，所以改名时作废按 UID 记下的东西：草稿的
+  副本按 Message-ID 重新找，未回放的操作标为 `conflict`。
   占位名不能发给服务器：需要邮箱名的地方按角色查找（`Folders::by_role`）时不算未列出的标签，所以 Drafts 隐藏时
   草稿只留在本地。
 - **"已加星标"是 `\Flagged` 的视图**，不存标签行：Gmail 在邮件有 `\Flagged` 时才在 `X-GM-LABELS` 里列出

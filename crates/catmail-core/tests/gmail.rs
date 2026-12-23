@@ -1005,6 +1005,58 @@ async fn copies_of_local_drafts_are_not_listed_as_other_clients() {
     assert_eq!(env.drafts_listed().await, (vec![], elsewhere()));
 }
 
+/// Drafts listed under another name, as when the Gmail language changes, with the same
+/// UIDVALIDITY but other UIDs: the replaced copy of a local draft is found by its Message-ID,
+/// and the draft now at its old UID is left alone.
+#[tokio::test(flavor = "multi_thread")]
+async fn draft_copies_are_found_again_when_drafts_has_another_name() {
+    let mut state = gmail();
+    let all = state.all_mail();
+    let first = all.append_simple("first");
+    all.set_labels(first, &["\\Draft"]);
+    let env = synced_env(state).await;
+    let content = |text: &str| common::to_bob("mine", text);
+    let draft = env
+        .client
+        .create_draft(env.account, None, content("one"), Vec::new())
+        .await
+        .unwrap()
+        .id;
+    env.replay().await;
+    let uids = |name: &str| -> Vec<u32> {
+        let mut state = env.fake.state();
+        let drafts = state.mailbox_mut(name);
+        drafts.messages.iter().map(|m| m.uid).collect()
+    };
+    {
+        let mut state = env.fake.state();
+        let all = state.all_mail();
+        let later = all.append_simple("later");
+        all.set_labels(later, &["\\Draft"]);
+    }
+    env.client.sync_account(env.account).await.unwrap();
+    assert_eq!(uids("[Gmail]/Drafts"), [1, 2, 3], "first, mine, later");
+
+    const RENAMED: &str = "[Gmail]/Entwurf";
+    {
+        let mut state = env.fake.state();
+        let old = state.take_mailbox("[Gmail]/Drafts");
+        state.all_mail().expunge(first);
+        let mut renamed = FakeMailbox::new(RENAMED).with_attribute("\\Drafts");
+        renamed.uidvalidity = old.uidvalidity;
+        state.mailboxes.push(renamed);
+    }
+    env.client.sync_account(env.account).await.unwrap();
+    assert_eq!(uids(RENAMED), [1, 2], "mine, later");
+
+    env.edit(draft, content("two")).await.unwrap();
+    env.replay().await;
+    env.client.sync_account(env.account).await.unwrap();
+    assert_eq!(uids(RENAMED), [2, 3], "later, and mine uploaded again");
+    let drafts = (vec!["mine".to_owned()], vec!["later".to_owned()]);
+    assert_eq!(env.drafts_listed().await, drafts);
+}
+
 /// Gmail saves what goes out through its SMTP server to Sent itself.
 #[tokio::test(flavor = "multi_thread")]
 async fn sent_mail_is_not_saved_to_sent_again() {

@@ -45,6 +45,8 @@ pub(crate) struct Listing {
     pub changed: bool,
     /// Folders the server no longer lists, to be deleted.
     pub gone: Vec<FolderId>,
+    /// Labels that took another mailbox's name: UIDs recorded in them no longer apply.
+    pub renamed: Vec<FolderId>,
     /// `true` if folder kinds or roles changed; see [`Folders::recount`].
     pub recount: bool,
 }
@@ -307,7 +309,7 @@ impl<'c> Folders<'c> {
             .iter()
             .any(|f| system_role(f).is_some() && changed_kind(f));
         let listed: HashSet<&str> = remote.iter().map(|f| f.remote_name.as_str()).collect();
-        self.name_hidden_labels(remote, &listed, &mut stored)?;
+        let renamed = self.name_hidden_labels(remote, &listed, &mut stored)?;
         let mut upsert = self.conn.prepare(
             "INSERT INTO folders (account_id, remote_name, name, delimiter, role, kind,
                                   selectable, inferiors)
@@ -358,6 +360,7 @@ impl<'c> Folders<'c> {
         Ok(Listing {
             changed,
             gone,
+            renamed,
             recount,
         })
     }
@@ -365,13 +368,14 @@ impl<'c> Folders<'c> {
     /// Gives `stored` system labels that aren't `listed` the name of the mailbox now listed with
     /// their role: one shown again after [`label`](Self::label) stored it under a placeholder,
     /// or one renamed because the Gmail language changed. Keeps their messages, and avoids two
-    /// labels with the same role.
+    /// labels with the same role. Returns those renamed.
     fn name_hidden_labels(
         &self,
         remote: &[RemoteFolder],
         listed: &HashSet<&str>,
         stored: &mut HashMap<String, StoredFolder>,
-    ) -> Result<()> {
+    ) -> Result<Vec<FolderId>> {
+        let mut renamed = Vec::new();
         for folder in remote {
             let Some(role) = system_role(folder) else {
                 continue;
@@ -393,10 +397,11 @@ impl<'c> Folders<'c> {
                     "UPDATE folders SET remote_name = ?2 WHERE id = ?1",
                     params![label.id, folder.remote_name],
                 )?;
+                renamed.push(FolderId(label.id));
                 stored.insert(folder.remote_name.clone(), label);
             }
         }
-        Ok(())
+        Ok(renamed)
     }
 
     /// Returns folders in `account` that still have a `UIDVALIDITY` even though they can no
@@ -647,6 +652,8 @@ fn from_row(row: &Row<'_>) -> rusqlite::Result<Folder> {
 
 #[cfg(test)]
 mod tests {
+    use catmail_types::OpStatus;
+
     use super::*;
     use crate::messages::NewMessage;
     use crate::test_util;
@@ -1191,6 +1198,43 @@ mod tests {
         assert!(!reconcile(Some("[Gmail]/Sent Mail")));
         assert!(reconcile(Some("[Gmail]/Gesendet")));
         assert_eq!(sent(), (id, "[Gmail]/Gesendet".into(), true, 1));
+    }
+
+    /// Drafts is listed under another name: nothing says its UIDs are those of the mailbox known
+    /// before, even with the same UIDVALIDITY, so no deletion queued for one is replayed.
+    #[test]
+    fn a_system_label_under_another_name_starts_its_uids_over() {
+        let store = test_util::store();
+        let account = test_util::account(&store, "a@gmail.com");
+        let reconcile = |name| {
+            let listed = [label(name, Some(FolderRole::Drafts))];
+            store
+                .write(|db| db.reconcile_folders(account, &listed))
+                .unwrap()
+                .touched
+        };
+        reconcile("[Gmail]/Drafts");
+        let drafts = || {
+            store
+                .read(|db| db.folders().by_role(account, FolderRole::Drafts))
+                .unwrap()
+                .unwrap()
+        };
+        let (id, _) = drafts();
+        store
+            .write(|db| db.ops().delete_on_server(account, id, 1, 4, 0))
+            .unwrap();
+        let status = || {
+            let ops = store.read(|db| db.ops().list(Some(account))).unwrap();
+            ops.iter().map(|op| op.status).collect::<Vec<_>>()
+        };
+        reconcile("[Gmail]/Drafts");
+        assert_eq!(status(), [OpStatus::Pending]);
+
+        let touched = reconcile("[Gmail]/Entw&APw-rfe");
+        assert_eq!(drafts(), (id, "[Gmail]/Entw&APw-rfe".into()));
+        assert_eq!(status(), [OpStatus::Conflict]);
+        assert!(touched.refused.contains(&account));
     }
 
     #[test]
