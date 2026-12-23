@@ -2,12 +2,13 @@
 # Creates a persistent self-signed code-signing identity for local macOS builds.
 #
 # Ad hoc signatures change their designated requirement (the CDHash) on every rebuild,
-# so macOS asks for the login keychain password again for every account after each
-# update. Signing local builds with this identity keeps the requirement stable across
-# rebuilds: after clicking "Always Allow" once, later local builds read the existing
-# keychain items without prompting. build-dmg.sh picks this identity up automatically
-# when it exists; CI and release builds keep using CATMAIL_SIGN_IDENTITY and never
-# touch it.
+# so macOS asks for the keychain password again for every account after each update.
+# Signing local builds with this identity keeps the code requirement stable across
+# rebuilds. Login-keychain items still get a partition ID derived from the CDHash for a
+# self-signed certificate without a team ID, so build-dmg.sh stores local passwords in
+# a private keychain outside ~/Library/Keychains (see docs/architecture/packaging.md).
+# build-dmg.sh picks this identity up automatically when it exists; CI and release
+# builds keep using CATMAIL_SIGN_IDENTITY and never touch it.
 set -euo pipefail
 
 dir=${CATMAIL_LOCAL_SIGNING_DIR:-"$HOME/Library/Application Support/Catmail-Local-Signing"}
@@ -53,9 +54,16 @@ extendedKeyUsage = critical, codeSigning
 subjectKeyIdentifier = hash
 CNF
 openssl req -x509 -newkey rsa:2048 -nodes -keyout "$tmp/key.pem" -out "$tmp/cert.pem" \
-  -days 3650 -config "$tmp/openssl.cnf" 2>/dev/null
-openssl pkcs12 -export -legacy -out "$tmp/id.p12" -inkey "$tmp/key.pem" -in "$tmp/cert.pem" \
-  -passout pass:catmail-local 2>/dev/null
+  -days 3650 -config "$tmp/openssl.cnf"
+# OpenSSL 3/4 needs -legacy for a PKCS#12 that macOS `security import` accepts; LibreSSL
+# (the openssl macOS ships) rejects the flag and already writes the legacy algorithms.
+if openssl pkcs12 -help 2>&1 | grep -q -- '-legacy'; then
+  openssl pkcs12 -export -legacy -out "$tmp/id.p12" -inkey "$tmp/key.pem" -in "$tmp/cert.pem" \
+    -passout pass:catmail-local
+else
+  openssl pkcs12 -export -out "$tmp/id.p12" -inkey "$tmp/key.pem" -in "$tmp/cert.pem" \
+    -passout pass:catmail-local
+fi
 security import "$tmp/id.p12" -k "$keychain" -P catmail-local -T /usr/bin/codesign >/dev/null
 security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" >/dev/null 2>&1 || true
 security find-identity -p codesigning "$keychain" | grep -q "\"$name\""

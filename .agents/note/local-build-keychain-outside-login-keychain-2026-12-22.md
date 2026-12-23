@@ -18,8 +18,8 @@
 
 ## 方案
 
-- `crates/catmail-core/src/engine/secrets.rs`：`LocalKeychainSecrets`（macOS）：创建/打开私有 keychain，读写删条目，禁用交互；单元测试验证重开同一文件仍可读写。
-- `crates/catmail-core/src/client/builder.rs`：`default_secrets` 在 `CATMAIL_LOCAL_KEYCHAIN` 编译期设置时使用 `LocalKeychainSecrets`，否则继续用 `KeyringSecrets`。
+- `crates/catmail-core/src/engine/secrets.rs`：`LocalKeychainSecrets`（macOS）：创建/打开私有 keychain，读写删条目，禁用交互；删除通过 `ItemSearchOptions::delete()` 返回失败状态；单元测试验证重开同一文件仍可读写。
+- `crates/catmail-core/src/client/builder.rs`：`default_secrets` 在 `CATMAIL_LOCAL_KEYCHAIN` 编译期设置时使用 `LocalKeychainSecrets`，打不开直接返回错误而不回退 login keychain；否则继续用 `KeyringSecrets`。
 - `crates/catmail-core/Cargo.toml`、根 `Cargo.toml`：直接依赖 `security-framework`（macOS）。
 - `packaging/macos/build-dmg.sh`：本地签名时导出 `CATMAIL_LOCAL_KEYCHAIN=1`，本地 CLI 用 app identifier 签名。
 - `docs/architecture/packaging.md`、`docs/architecture/storage.md`：更新本地密码库设计与迁移说明。

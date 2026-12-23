@@ -196,16 +196,54 @@ impl SecretStore for LocalKeychainSecrets {
     }
 
     fn delete(&self, key: &str) -> Result<()> {
-        self.with_keychain(
-            |keychain| match keychain.find_generic_password(&self.service, key) {
-                Ok((_, item)) => {
-                    item.delete();
-                    Ok(())
-                }
+        self.with_keychain(|keychain| {
+            match security_framework::item::ItemSearchOptions::new()
+                .class(security_framework::item::ItemClass::generic_password())
+                .service(&self.service)
+                .account(key)
+                .keychains(std::slice::from_ref(keychain))
+                .delete()
+            {
+                Ok(()) => Ok(()),
                 Err(e) if e.code() == ERR_SEC_ITEM_NOT_FOUND => Ok(()),
                 Err(e) => Err(security_error(e)),
-            },
-        )
+            }
+        })
+    }
+}
+
+fn keyring_error(e: keyring::Error) -> Error {
+    let hint = match e {
+        keyring::Error::NoDefaultStore | keyring::Error::NoStorageAccess(_) => {
+            " (is a Secret Service provider such as gnome-keyring or KeePassXC running?)"
+        }
+        _ => "",
+    };
+    Error::Secrets(format!("{e}{hint}"))
+}
+
+/// In-process secret store. Nothing is persisted; meant for tests.
+#[derive(Default)]
+pub struct MemorySecrets {
+    secrets: Mutex<std::collections::HashMap<String, SecretString>>,
+}
+
+impl SecretStore for MemorySecrets {
+    fn set(&self, key: &str, secret: &SecretString) -> Result<()> {
+        self.secrets
+            .lock()
+            .unwrap()
+            .insert(key.into(), secret.clone());
+        Ok(())
+    }
+
+    fn get(&self, key: &str) -> Result<Option<SecretString>> {
+        Ok(self.secrets.lock().unwrap().get(key).cloned())
+    }
+
+    fn delete(&self, key: &str) -> Result<()> {
+        self.secrets.lock().unwrap().remove(key);
+        Ok(())
     }
 }
 
@@ -267,40 +305,5 @@ mod tests {
         reopened.delete("account:a@example.com:x").unwrap();
         assert!(reopened.get("account:a@example.com:x").unwrap().is_none());
         reopened.delete("account:a@example.com:x").unwrap();
-    }
-}
-
-fn keyring_error(e: keyring::Error) -> Error {
-    let hint = match e {
-        keyring::Error::NoDefaultStore | keyring::Error::NoStorageAccess(_) => {
-            " (is a Secret Service provider such as gnome-keyring or KeePassXC running?)"
-        }
-        _ => "",
-    };
-    Error::Secrets(format!("{e}{hint}"))
-}
-
-/// In-process secret store. Nothing is persisted; meant for tests.
-#[derive(Default)]
-pub struct MemorySecrets {
-    secrets: Mutex<std::collections::HashMap<String, SecretString>>,
-}
-
-impl SecretStore for MemorySecrets {
-    fn set(&self, key: &str, secret: &SecretString) -> Result<()> {
-        self.secrets
-            .lock()
-            .unwrap()
-            .insert(key.into(), secret.clone());
-        Ok(())
-    }
-
-    fn get(&self, key: &str) -> Result<Option<SecretString>> {
-        Ok(self.secrets.lock().unwrap().get(key).cloned())
-    }
-
-    fn delete(&self, key: &str) -> Result<()> {
-        self.secrets.lock().unwrap().remove(key);
-        Ok(())
     }
 }
