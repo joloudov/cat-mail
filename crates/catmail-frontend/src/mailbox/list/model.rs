@@ -12,14 +12,15 @@ use catmail_core::{
 use jiff::civil::Date;
 
 use super::selection::{Removal, Reveal, Select};
-use super::{Days, PAGE, Row, RowId, fetch};
+use super::threads::{self, Thread, ThreadInfo};
+use super::{PAGE, Row, RowId, fetch};
 use crate::coalesce::Coalesce;
 use crate::format::Calendar;
 use crate::i18n::Text;
 use crate::mailbox::{Place, Source};
 
-/// Current list state: filtered rows grouped by day and flattened into layout lines.
-/// Lines index into `rows` and `days` so appending a page only appends lines.
+/// Current list state: filtered rows grouped by day (and optionally by conversation) and
+/// flattened into layout lines.
 #[derive(Debug, Clone, Default)]
 pub struct Listing {
     source: Option<Source>,
@@ -27,15 +28,22 @@ pub struct Listing {
     rows: Vec<Row>,
     /// Time zone and current day used to compute day headings.
     calendar: Option<Calendar>,
-    days: Days,
+    /// Whether messages are grouped into conversations.
+    grouped: bool,
+    /// Conversation keys whose older messages are expanded below the head row.
+    expanded: HashSet<String>,
+    /// Conversations in display order, each holding indices into `rows`.
+    threads: Vec<Thread>,
+    /// Maps each row ID to its conversation index and position within that conversation.
+    row_thread: HashMap<RowId, (usize, usize)>,
     lines: Vec<LineAt>,
     has_more: bool,
 }
 
-/// Index into either `days` or `rows` for a rendered list item.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Index into `rows` or a day heading for a rendered list item.
+#[derive(Debug, Clone, PartialEq)]
 enum LineAt {
-    Day(usize),
+    Day { day: Option<Date>, label: Text },
     Row(usize),
 }
 
@@ -79,6 +87,15 @@ impl Listing {
 
     pub fn messages(&self) -> impl Iterator<Item = &MessageSummary> {
         self.rows.iter().filter_map(Row::message)
+    }
+
+    /// Returns messages currently visible as lines (conversation children are omitted while
+    /// their thread is collapsed).
+    pub fn visible_messages(&self) -> impl Iterator<Item = &MessageSummary> {
+        self.lines.iter().filter_map(|line| match *line {
+            LineAt::Row(ix) => self.rows[ix].message(),
+            LineAt::Day { .. } => None,
+        })
     }
 
     pub fn row(&self, id: RowId) -> Option<&Row> {
@@ -134,9 +151,9 @@ impl Listing {
     }
 
     pub fn line(&self, ix: usize) -> Option<Line> {
-        Some(match *self.lines.get(ix)? {
-            LineAt::Day(day) => Line::Day(self.days.get(day)?.label.clone()),
-            LineAt::Row(row) => Line::Row(self.rows[row].clone()),
+        Some(match self.lines.get(ix)? {
+            LineAt::Day { label, .. } => Line::Day(label.clone()),
+            LineAt::Row(row) => Line::Row(self.rows[*row].clone()),
         })
     }
 
@@ -144,8 +161,7 @@ impl Listing {
     pub fn keys(&self) -> Vec<LineKey> {
         let mut runs: HashMap<Option<Date>, usize> = HashMap::new();
         let key = |line: &LineAt| match *line {
-            LineAt::Day(ix) => {
-                let day = self.days.get(ix).and_then(|d| d.day);
+            LineAt::Day { day, .. } => {
                 let run = runs.entry(day).or_default();
                 *run += 1;
                 LineKey::Day(day, *run - 1)
@@ -157,7 +173,86 @@ impl Listing {
 
     pub fn line_of(&self, id: RowId) -> Option<usize> {
         let row = self.rows.iter().position(|row| row.id() == id)?;
-        self.lines.iter().position(|&line| line == LineAt::Row(row))
+        self.lines.iter().position(|line| *line == LineAt::Row(row))
+    }
+
+    /// Returns whether conversations are grouped.
+    pub fn is_grouped(&self) -> bool {
+        self.grouped
+    }
+
+    /// Returns conversation metadata for `id` when grouping is on and it belongs to a
+    /// conversation with more than one loaded message.
+    pub fn thread_info(&self, id: RowId) -> Option<ThreadInfo> {
+        if !self.grouped {
+            return None;
+        }
+        let &(thread, position) = self.row_thread.get(&id)?;
+        let thread = &self.threads[thread];
+        let count = thread.members.len();
+        (count > 1).then(|| ThreadInfo {
+            key: thread.key.clone(),
+            count,
+            head: position == 0,
+            expanded: self.expanded.contains(&thread.key),
+        })
+    }
+
+    /// Switches between single rows and conversation grouping, rebuilding the layout.
+    pub fn set_grouped(&mut self, grouped: bool, calendar: &Calendar) {
+        if self.grouped == grouped {
+            self.calendar.get_or_insert_with(|| calendar.clone());
+            return;
+        }
+        self.grouped = grouped;
+        self.rebuild(calendar);
+    }
+
+    /// Collapses or expands the conversation containing `id`, returning the new expanded
+    /// state when the conversation has more than one loaded message.
+    pub fn toggle_thread(&mut self, id: RowId) -> Option<bool> {
+        let &(thread, _) = self.row_thread.get(&id)?;
+        let key = self.threads[thread].key.clone();
+        if self.threads[thread].members.len() <= 1 {
+            return None;
+        }
+        let expanded = if self.expanded.remove(&key) {
+            false
+        } else {
+            self.expanded.insert(key);
+            true
+        };
+        if let Some(calendar) = self.calendar.clone() {
+            self.rebuild(&calendar);
+        }
+        Some(expanded)
+    }
+
+    /// Returns the newest message in the conversation containing `id`.
+    pub fn thread_head(&self, id: RowId) -> Option<RowId> {
+        let &(thread, _) = self.row_thread.get(&id)?;
+        let index = *self.threads[thread].members.first()?;
+        Some(self.rows[index].id())
+    }
+
+    /// Expands the conversation containing `id` if needed so the row becomes visible.
+    pub fn reveal_row(&mut self, id: RowId) -> bool {
+        let Some(&(thread, position)) = self.row_thread.get(&id) else {
+            return false;
+        };
+        let key = self.threads[thread].key.clone();
+        if !self.grouped
+            || position == 0
+            || self.threads[thread].members.len() <= 1
+            || self.expanded.contains(&key)
+        {
+            return false;
+        }
+        self.expanded.insert(key);
+        if let Some(calendar) = self.calendar.clone() {
+            self.rebuild(&calendar);
+        }
+        true
     }
 
     /// Returns whether rows are already grouped under `calendar` (or the list is empty).
@@ -173,44 +268,70 @@ impl Listing {
     /// Recomputes day headings and layout lines for `calendar` (for example, after a
     /// time-zone change or midnight rollover).
     pub fn regroup(&mut self, calendar: &Calendar) {
-        self.days = Days::new(&self.rows, calendar);
-        self.calendar = Some(calendar.clone());
-        self.lines.clear();
-        self.lay_out(0);
+        self.rebuild(calendar);
     }
 
     fn replace(&mut self, rows: Vec<Row>, more: bool, calendar: &Calendar) {
         self.rows = rows;
         self.has_more = more;
-        self.regroup(calendar);
+        self.rebuild(calendar);
     }
 
     /// Appends the next page after the current last row; concurrent changes above are
     /// reconciled by the subsequent refresh.
     fn append(&mut self, rows: Vec<Row>, more: bool, calendar: &Calendar) {
-        let from = self.rows.len();
         self.rows.extend(rows);
         self.has_more = more;
-        if self.grouped_by_only(calendar) {
-            self.days.extend(&self.rows, from, calendar);
-            self.lay_out(from);
-        } else {
-            self.regroup(calendar);
-        }
+        self.rebuild(calendar);
     }
 
-    /// Appends layout lines for `rows[from..]`, continuing the previous day section if needed.
-    fn lay_out(&mut self, from: usize) {
-        for (ix, day) in self.days.iter().enumerate() {
-            let end = day.start + day.len;
-            if end <= from {
+    /// Rebuilds conversation membership and visible lines from `rows`.
+    fn rebuild(&mut self, calendar: &Calendar) {
+        self.calendar = Some(calendar.clone());
+        self.threads = threads::build(&self.rows);
+        self.row_thread.clear();
+        for (thread, entry) in self.threads.iter().enumerate() {
+            for (position, &row) in entry.members.iter().enumerate() {
+                self.row_thread
+                    .insert(self.rows[row].id(), (thread, position));
+            }
+        }
+        self.lines.clear();
+        let mut last_day = None;
+        let mut first = true;
+        if !self.grouped {
+            for (ix, row) in self.rows.iter().enumerate() {
+                let day = calendar.day(row.date());
+                if first || day != last_day {
+                    self.lines.push(LineAt::Day {
+                        day,
+                        label: calendar.heading(day),
+                    });
+                    last_day = day;
+                    first = false;
+                }
+                self.lines.push(LineAt::Row(ix));
+            }
+            return;
+        }
+        for thread in &self.threads {
+            let Some(&head) = thread.members.first() else {
                 continue;
+            };
+            let day = calendar.day(self.rows[head].date());
+            if first || day != last_day {
+                self.lines.push(LineAt::Day {
+                    day,
+                    label: calendar.heading(day),
+                });
+                last_day = day;
+                first = false;
             }
-            if day.start >= from {
-                self.lines.push(LineAt::Day(ix));
+            self.lines.push(LineAt::Row(head));
+            if self.expanded.contains(&thread.key) {
+                self.lines
+                    .extend(thread.members[1..].iter().map(|&row| LineAt::Row(row)));
             }
-            self.lines
-                .extend((day.start.max(from)..end).map(LineAt::Row));
         }
     }
 }
@@ -551,7 +672,7 @@ impl ListModel {
 
 #[cfg(test)]
 mod tests {
-    use catmail_core::{FolderId, OutboxStatus};
+    use catmail_core::{FolderId, OutboxStatus, ThreadHeaders};
 
     use super::*;
     use crate::fixtures::{message, midday, outbox_entry};
@@ -1127,5 +1248,79 @@ mod tests {
                 e
             ]
         );
+    }
+
+    #[test]
+    fn conversations_collapse_expand_and_switch_back_to_single_rows() {
+        let dated = |id: i64, msgid: &str, references: &[&str], day: &str| {
+            let mut message = message(id, 1, 1);
+            message.date = Some(midday(day));
+            message.thread = Some(Box::new(ThreadHeaders {
+                message_id: Some(msgid.into()),
+                references: references.iter().map(|r| r.to_string()).collect(),
+                ..ThreadHeaders::default()
+            }));
+            Row::Message(message)
+        };
+        let calendar = utc();
+        let reply = dated(1, "reply@x", &["root@x"], "2020-03-02");
+        let root = dated(2, "root@x", &[], "2020-03-01");
+        let other = dated(3, "other@x", &[], "2020-03-01");
+        let mut listing = Listing::new(Some(FOLDER));
+        listing.set_grouped(true, &calendar);
+        listing.replace(
+            vec![reply.clone(), root.clone(), other.clone()],
+            false,
+            &calendar,
+        );
+
+        // Collapsed conversation shows only the newest message under its day heading.
+        let lines: Vec<_> = (0..listing.len())
+            .map(|ix| listing.line(ix).unwrap())
+            .collect();
+        let head = listing.thread_info(m(1)).expect("thread info");
+        assert_eq!((head.count, head.head, head.expanded), (2, true, false));
+        assert_eq!(listing.thread_info(m(2)).map(|t| t.head), Some(false));
+        assert!(listing.thread_info(m(3)).is_none());
+        assert!(matches!(lines[0], Line::Day(_)));
+        assert_eq!(
+            lines[1..],
+            [
+                Line::Row(reply.clone()),
+                Line::Day(
+                    Text::key("format.day_other_year")
+                        .arg("month", Text::key("month.3"))
+                        .arg("day", 1i8)
+                        .arg("year", 2020i16)
+                ),
+                Line::Row(other.clone())
+            ]
+        );
+        assert_eq!(listing.line_of(m(2)), None);
+        assert_eq!(
+            listing.visible_messages().map(|m| m.id).collect::<Vec<_>>(),
+            [MessageId(1), MessageId(3)]
+        );
+
+        // Expanding adds the older message directly under the head row.
+        assert_eq!(listing.toggle_thread(m(1)), Some(true));
+        assert_eq!(listing.line_of(m(2)), Some(2));
+        let info = listing.thread_info(m(2)).unwrap();
+        assert!(info.expanded && !info.head);
+        assert!(listing.keys().contains(&LineKey::Row(m(2))));
+        assert_eq!(listing.thread_head(m(2)), Some(m(1)));
+
+        // A hidden row can be revealed by expanding its conversation.
+        assert_eq!(listing.toggle_thread(m(1)), Some(false));
+        assert_eq!(listing.line_of(m(2)), None);
+        assert!(listing.reveal_row(m(2)));
+        assert_eq!(listing.line_of(m(2)), Some(2));
+        assert!(!listing.reveal_row(m(2)), "already expanded");
+
+        // Turning grouping off restores all rows in order without thread metadata.
+        listing.set_grouped(false, &calendar);
+        assert!(listing.thread_info(m(1)).is_none());
+        assert_eq!(listing.line_of(m(2)), Some(3));
+        assert_eq!(listing.visible_messages().count(), 3);
     }
 }

@@ -82,12 +82,11 @@ touched、columns
 - 移动得到新的 UID：服务器给出 COPYUID 时同一行改为新的（文件夹, UID），否则旧行删除、同步时成为
   新的一行。本地移动过来、服务器还没移动的行 `uid` 为空。
 - 普通账户上不同文件夹里的副本不关联：`EMAILID`（RFC 8474）相同的副本 flags 仍各自独立，只能用于分组。
-- **先存下、还没有用到的列**：`gm_thrid`（`X-GM-THRID`）、`in_reply_to_hdr`、`internal_date`
-  （INTERNALDATE 本身；`date` 仍是 Date 头，没有时才用它）。同步本来就取到了它们，存下只多几十个字节；
-  不存的话，以后要用就得让每个用户把所有邮件的头重新拉一遍，加列本身反而便宜。会话分组怎么做还没定
-  （Gmail 之外要靠 In-Reply-To / References，或 `THREADID`，后者协议层能取到、还没存）；列表现在按 Date
-  头排序，它由发件人填写，日期写在未来的邮件会一直排在最前，要改成按收信时间或拿它修正，靠的是
-  `internal_date`。现在没有查询读这三列，也没有为它们建索引。
+- **先存下、还没有用到的列**：`internal_date`（INTERNALDATE 本身；`date` 仍是 Date 头，没有时才用它）。
+  同步本来就取到了它，存下只多几十个字节；不存的话，以后要用就得让每个用户把所有邮件的头重新拉一遍，加列
+  本身反而便宜。列表现在按 Date 头排序，它由发件人填写，日期写在未来的邮件会一直排在最前，要改成按收信时间
+  或拿它修正，靠的是 `internal_date`；现在没有查询读这一列，也没有为它建索引。会话分组读取已存的
+  `gm_thrid`、`message_id_hdr`、`in_reply_to_hdr` 和 `references_hdr`（列表摘要一并查出，不用新列或索引）。
 - 索引只为现有查询而建：每条索引都让同步的每次插入、删除多一棵 B 树要改。按账户整体列出邮件的索引已
   删除，多账户合并视图（`list_inboxes` 与统一文件夹的 `list_unified`）复用各文件夹 / 标签索引分页；
   统一的 Flagged 用 `messages_flagged`，Gmail 已归档的邮件沿 All Mail 的 `messages_folder_date` 逐封排除带 INBOX、Sent、

@@ -42,7 +42,7 @@ pub use ids::{
 };
 pub use message::{
     Address, Attachment, FlagState, Flags, GmailLabel, Message, MessageBody, MessageCursor,
-    MessageSummary,
+    MessageSummary, ThreadHeaders,
 };
 pub use ops::{ChangeReport, OpKind, OpStatus, PendingOp, ReplayCounts, ReplayReport};
 pub use outbox::{FlushReport, OutboxEntry, OutboxStatus};

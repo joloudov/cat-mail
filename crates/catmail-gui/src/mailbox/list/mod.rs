@@ -341,6 +341,7 @@ fn header(w: Window) -> impl IntoElement {
                 .items_center()
                 .gap(px(4.0))
                 .child(sync_button(w))
+                .child(message_view_button(w))
                 .child(search_field(w, search)),
         )
         .child(
@@ -374,6 +375,56 @@ fn header(w: Window) -> impl IntoElement {
                         .into_element()
                     }
                 })),
+        )
+}
+
+/// Builds the top-bar button that switches between single messages and conversation
+/// grouping, updating the persisted setting.
+fn message_view_button(w: Window) -> impl IntoElement {
+    let grouped = computed(move || {
+        w.local::<crate::windows::settings::Prefs>()
+            .with(|p| p.0.group_conversations)
+    });
+    let label = move || {
+        i18n::t(if grouped.get() {
+            "list.view.single"
+        } else {
+            "list.view.grouped"
+        })
+    };
+    view()
+        .w(px(30.0))
+        .h(px(30.0))
+        .flex_shrink_0()
+        .rounded(px(6.0))
+        .items_center()
+        .justify_center()
+        .bg(move || {
+            if grouped.get() {
+                crate::shell::theme::tint(theme().primary)
+            } else {
+                AdaptiveColor::TRANSPARENT
+            }
+        })
+        .hover(|s| s.bg(move || theme().accent))
+        .label(label)
+        .tooltip(crate::buttons::tooltip(label))
+        .test_id("list-view-toggle")
+        .on_press(move || {
+            crate::shell::update_settings(|s| s.group_conversations = !s.group_conversations);
+        })
+        .child(
+            icon(
+                move || {
+                    if grouped.get() {
+                        Icon::ChatBubbleLeftRightSolid
+                    } else {
+                        Icon::ChatBubbleLeftRight
+                    }
+                },
+                18.0,
+            )
+            .text_color(move || theme().foreground),
         )
 }
 
@@ -428,7 +479,7 @@ fn has_checked(w: Window) -> bool {
 /// Builds the select-all checkbox and the flag-filter menu beside it.
 fn check_all(w: Window) -> impl IntoElement {
     let counts = computed(move || {
-        let listed = w.local::<Listing>().with(|l| l.messages().count());
+        let listed = w.local::<Listing>().with(|l| l.visible_messages().count());
         let checked = w.local::<Checked>().with(|c| c.0.len());
         (listed, checked)
     });
@@ -470,7 +521,7 @@ fn check_all(w: Window) -> impl IntoElement {
                         // Select all currently loaded messages matching the active filter.
                         let listed = w
                             .local::<Listing>()
-                            .with_untracked(|l| l.messages().map(|m| m.id).collect());
+                            .with_untracked(|l| l.visible_messages().map(|m| m.id).collect());
                         w.local::<Checked>().set(Checked(listed));
                     }
                 })

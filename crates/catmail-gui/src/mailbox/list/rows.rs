@@ -2,7 +2,9 @@
 
 use catmail_core::{Flags, MessageId, MessageSummary};
 use catmail_frontend::format;
-use catmail_frontend::mailbox::list::{self, Line, Listing, ROW_LABELS, Row, RowId, Severity};
+use catmail_frontend::mailbox::list::{
+    self, Line, Listing, ROW_LABELS, Row, RowId, Severity, ThreadInfo,
+};
 use nsh_base::theme;
 use nsh_core::prelude::*;
 
@@ -52,6 +54,12 @@ impl Rows {
         self.listing.with(|l| l.line(index))
     }
 
+    /// Returns conversation metadata for `id`, or `None` when grouping is off or the
+    /// conversation has only one message.
+    fn thread_info(self, id: RowId) -> Option<ThreadInfo> {
+        self.listing.with(|l| l.thread_info(id))
+    }
+
     fn selected(self) -> Option<RowId> {
         self.selected.with(|s| s.0)
     }
@@ -93,6 +101,25 @@ impl Rows {
             .with(|s| s.0.get(&message.account_id).copied());
         self.label_names
             .with(|l| list::label_names(&l.0, message, shown_in))
+    }
+
+    /// Expands or collapses the conversation containing message `id`. When collapsing
+    /// hides the selected row, selects the conversation's head row instead.
+    fn toggle_thread(self, id: MessageId) {
+        let row = RowId::Message(id);
+        let mut expanded = None;
+        self.listing.update(|l| expanded = l.toggle_thread(row));
+        if expanded == Some(false) {
+            let selected = self.selected.with_untracked(|s| s.0);
+            if let Some(selected) = selected
+                && self
+                    .listing
+                    .with_untracked(|l| l.line_of(selected).is_none())
+                && let Some(head) = self.listing.with_untracked(|l| l.thread_head(selected))
+            {
+                self.selected.set(Selected(Some(head)));
+            }
+        }
     }
 }
 
@@ -223,6 +250,13 @@ fn message_row(rows: Rows, item: Memo<Option<Line>>) -> impl IntoElement {
             .number_of_lines(1)
             .text_sm()
     };
+    let thread = computed(move || {
+        message.with(|m| {
+            m.as_ref()
+                .and_then(|m| rows.thread_info(RowId::Message(m.id)))
+        })
+    });
+    let is_child = move || thread.with(|t| t.as_ref().is_some_and(|t| !t.head));
     let subject = move || {
         text(field(message, |m| format::subject(m.subject.as_deref())))
             .number_of_lines(1)
@@ -255,6 +289,7 @@ fn message_row(rows: Rows, item: Memo<Option<Line>>) -> impl IntoElement {
                     .gap(px(8.0))
                     .px(px(8.0))
                     .py(px(8.0))
+                    .pl(move || px(if is_child() { 24.0 } else { 8.0 }))
                     .child(avatar().mt(px(2.0)))
                     .child(
                         view()
@@ -264,6 +299,7 @@ fn message_row(rows: Rows, item: Memo<Option<Line>>) -> impl IntoElement {
                             .child(
                                 view()
                                     .flex_row()
+                                    .items_center()
                                     .gap(px(8.0))
                                     .child(
                                         who()
@@ -271,6 +307,10 @@ fn message_row(rows: Rows, item: Memo<Option<Line>>) -> impl IntoElement {
                                             .font_weight(weight())
                                             .text_color(move || theme().foreground),
                                     )
+                                    .child(when(
+                                        move || thread.with(|t| t.as_ref().is_some_and(|t| t.head)),
+                                        move || thread_control(rows, id, thread),
+                                    ))
                                     .child(time()),
                             )
                             .child(
@@ -298,6 +338,7 @@ fn message_row(rows: Rows, item: Memo<Option<Line>>) -> impl IntoElement {
                     .gap(px(12.0))
                     .px(px(8.0))
                     .py(px(10.0))
+                    .pl(move || px(if is_child() { 24.0 } else { 8.0 }))
                     .child(avatar())
                     .child(
                         who()
@@ -306,6 +347,10 @@ fn message_row(rows: Rows, item: Memo<Option<Line>>) -> impl IntoElement {
                             .font_weight(weight())
                             .text_color(move || theme().foreground),
                     )
+                    .child(when(
+                        move || thread.with(|t| t.as_ref().is_some_and(|t| t.head)),
+                        move || thread_control(rows, id, thread),
+                    ))
                     .child(
                         // Shrink subject to its text width so hover action buttons appear immediately after it.
                         subject()
@@ -335,6 +380,51 @@ fn message_row(rows: Rows, item: Memo<Option<Line>>) -> impl IntoElement {
                     .into_element()
             }
         }))
+}
+
+/// Renders the small expand/collapse control with the conversation's message count on
+/// its head row.
+fn thread_control(
+    rows: Rows,
+    id: impl Fn() -> Option<MessageId> + Copy + 'static,
+    thread: Memo<Option<ThreadInfo>>,
+) -> impl IntoElement {
+    let expanded = move || thread.with(|t| t.as_ref().is_some_and(|t| t.expanded));
+    let count = move || thread.with(|t| t.as_ref().map_or(0, |t| t.count));
+    let label = move || {
+        i18n::t(if expanded() {
+            "list.thread.collapse"
+        } else {
+            "list.thread.expand"
+        })
+    };
+    view()
+        .flex_row()
+        .flex_shrink_0()
+        .items_center()
+        .gap(px(1.0))
+        .h(px(20.0))
+        .px(px(4.0))
+        .rounded(px(6.0))
+        .bg(move || crate::shell::theme::tint(theme().primary))
+        .hover(|s| s.bg(move || theme().accent))
+        .label(label)
+        .tooltip(crate::buttons::tooltip(move || {
+            i18n::tf("list.thread.count", &[("count", &count())])
+        }))
+        .test_id("thread-toggle")
+        .on_press(move || {
+            if let Some(id) = id() {
+                rows.toggle_thread(id);
+            }
+        })
+        .child(crate::motion::chevron(expanded, 12.0).text_color(move || theme().muted_foreground))
+        .child(
+            text(move || count().to_string())
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(move || theme().muted_foreground),
+        )
 }
 
 /// Returns all user label display names for `message` (used by the reading pane).

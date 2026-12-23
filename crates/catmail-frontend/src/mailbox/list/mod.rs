@@ -4,6 +4,7 @@
 
 mod model;
 mod selection;
+mod threads;
 
 use std::collections::HashMap;
 use std::hash::Hash;
@@ -14,14 +15,14 @@ use catmail_core::{
     DraftId, DraftSummary, FlagFilter, Flags, FolderId, ListFilter, ListQuery, MailClient,
     MessageCursor, MessageId, MessageSummary, OutboxEntry, OutboxId, OutboxStatus, SearchQuery,
 };
-use jiff::civil::Date;
 
-use crate::format::{self, Calendar};
+use crate::format;
 use crate::i18n::Text;
 use crate::mailbox::{Place, Source};
 
 pub use model::{Fetch, Line, LineKey, ListModel, Listing, Loaded, Rows, ServerSearch, Typed};
 pub use selection::Select;
+pub use threads::ThreadInfo;
 
 /// Number of rows fetched per page.
 pub const PAGE: u32 = 200;
@@ -133,54 +134,6 @@ pub(crate) async fn fetch(
             (entries.into_iter().rev().map(Row::Outbox).collect(), false)
         }
     })
-}
-
-/// Contiguous run of rows sharing the same day heading.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Day {
-    day: Option<Date>,
-    label: Text,
-    /// Index of the first row in this group (top to bottom).
-    start: usize,
-    len: usize,
-}
-
-/// List rows grouped into contiguous day sections.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub(crate) struct Days(Vec<Day>);
-
-impl Days {
-    fn new(rows: &[Row], calendar: &Calendar) -> Self {
-        let mut days = Self::default();
-        days.extend(rows, 0, calendar);
-        days
-    }
-
-    /// Groups `rows[from..]` into day sections using `calendar`, extending the last section
-    /// when consecutive rows share a day. Rows are ordered newest-first, though out-of-order
-    /// dates simply start a new heading run.
-    fn extend(&mut self, rows: &[Row], from: usize, calendar: &Calendar) {
-        for (ix, row) in rows.iter().enumerate().skip(from) {
-            let day = calendar.day(row.date());
-            match self.0.last_mut() {
-                Some(last) if last.day == day => last.len += 1,
-                _ => self.0.push(Day {
-                    day,
-                    label: calendar.heading(day),
-                    start: ix,
-                    len: 1,
-                }),
-            }
-        }
-    }
-
-    fn get(&self, ix: usize) -> Option<&Day> {
-        self.0.get(ix)
-    }
-
-    fn iter(&self) -> impl Iterator<Item = &Day> {
-        self.0.iter()
-    }
 }
 
 /// Flag filter choices shown in the list header's selection dropdown, in display order.
@@ -359,36 +312,6 @@ mod tests {
             date,
             ..fixtures::message(id, 1, 1)
         }
-    }
-
-    fn message(id: i64, day: Option<&str>) -> Row {
-        Row::Message(summary(id, day.map(fixtures::midday)))
-    }
-
-    #[test]
-    fn rows_are_grouped_by_day() {
-        let rows = vec![
-            message(1, Some("2020-03-02")),
-            message(2, Some("2020-03-02")),
-            message(3, Some("2020-03-01")),
-            message(4, None),
-            message(5, None),
-        ];
-        let days = Days::new(&rows, &Calendar::now(&jiff::tz::TimeZone::UTC));
-        let shape: Vec<_> = days
-            .iter()
-            .map(|s| (s.label.sketch(), s.start, s.len))
-            .collect();
-        assert_eq!(
-            shape,
-            [
-                ("[format.day_other_year]".to_owned(), 0, 2),
-                ("[format.day_other_year]".to_owned(), 2, 1),
-                ("[format.no_date]".to_owned(), 3, 2),
-            ]
-        );
-        let calendar = Calendar::now(&jiff::tz::TimeZone::UTC);
-        assert!(Days::new(&[], &calendar).get(0).is_none());
     }
 
     #[test]

@@ -822,6 +822,7 @@ mod tests {
             flags: Flags::SEEN,
             has_attachments: false,
             labels: labels.iter().map(|&id| FolderId(id)).collect(),
+            thread: None,
         }
     }
 

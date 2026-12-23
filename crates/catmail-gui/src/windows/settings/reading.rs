@@ -1,4 +1,4 @@
-//! Settings › Reading section: read-on-open preference and remote image cache.
+//! Settings › Reading section: read-on-open preference, message view, and remote image cache.
 
 use catmail_frontend::settings::image_cache_help;
 use nsh_base::theme;
@@ -50,6 +50,66 @@ pub fn reading(w: Window) -> impl IntoElement {
             move || prefs(w, |s| s.mark_read_on_open),
             |on| shell::update_settings(|s| s.mark_read_on_open = on),
         ))
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(12.0))
+                .child(
+                    text(|| i18n::t("settings.reading.message_view"))
+                        .flex_1()
+                        .text_sm()
+                        .text_color(move || theme().foreground),
+                )
+                .child(
+                    view()
+                        .flex_row()
+                        .rounded(px(8.0))
+                        .border_1()
+                        .border_color(move || theme().border)
+                        .children([false, true].map(|grouped| {
+                            let selected = move || {
+                                prefs(w, |settings| settings.group_conversations) == grouped
+                            };
+                            view()
+                                .h(px(28.0))
+                                .px(px(12.0))
+                                .justify_center()
+                                .rounded(px(7.0))
+                                .bg(move || {
+                                    if selected() {
+                                        crate::shell::theme::tint(theme().primary)
+                                    } else {
+                                        AdaptiveColor::TRANSPARENT
+                                    }
+                                })
+                                .label(move || {
+                                    SharedString::from(i18n::t(if grouped {
+                                        "settings.reading.message_view.grouped"
+                                    } else {
+                                        "settings.reading.message_view.single"
+                                    }))
+                                })
+                                .on_press(move || {
+                                    shell::update_settings(|settings| {
+                                        settings.group_conversations = grouped;
+                                    });
+                                })
+                                .child(
+                                    text(move || {
+                                        i18n::t(if grouped {
+                                            "settings.reading.message_view.grouped"
+                                        } else {
+                                            "settings.reading.message_view.single"
+                                        })
+                                    })
+                                    .text_sm()
+                                    .text_color(move || theme().foreground),
+                                )
+                                .into_element()
+                        })),
+                ),
+        )
         .child(
             view()
                 .flex_row()
