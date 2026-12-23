@@ -19,7 +19,7 @@ const SNIPPET_CHARS: usize = 200;
 /// output change so bumping is always deliberate.
 ///
 /// [`MimeNode::content`]: super::MimeNode::content
-pub const CONTENT_VERSION: u32 = 6;
+pub const CONTENT_VERSION: u32 = 7;
 
 /// Extracted message content for display.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -1176,6 +1176,12 @@ mod tests {
         assert_eq!(snippet("  \n> only quoted\n", None), None);
     }
 
+    /// Styles that make the page height depend on the viewport height.
+    const VIEWPORT_HEIGHT: &[u8] = b"Subject: Re: Lunch\r\n\
+        Content-Type: text/html; charset=utf-8\r\n\r\n\
+        <style>.a{min-height:100vh;color:red}@media (max-height:500px){.a{height:900px}}</style>\
+        <div class=\"a\" style=\"min-height:100vh;color:blue\">Noon?</div>\r\n";
+
     /// Sample HTML newsletter exercising the sanitizer.
     const HTML_ONLY: &[u8] = b"From: news@example.com\r\n\
         Subject: Offers\r\n\
@@ -1236,6 +1242,7 @@ mod tests {
             STYLE_AS_TEXT,
             MALFORMED_QP,
             PREHEADER,
+            VIEWPORT_HEIGHT,
         ] {
             let content = parse_message(raw);
             let h = &mut hash;
@@ -1257,7 +1264,7 @@ mod tests {
         // for stricter sanitization), and record the new fingerprint here.
         assert_eq!(
             (CONTENT_VERSION, format!("{hash:016x}")),
-            (6, "82f9c788d385ac37".to_owned()),
+            (7, "00fb6b7220f5b64d".to_owned()),
         );
     }
 }

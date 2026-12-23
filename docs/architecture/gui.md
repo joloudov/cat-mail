@@ -388,7 +388,8 @@ web view、图片的应答、远程图片的下载在 `web/`，写信窗口的�
   `0` / `none`（不少营销邮件写 `html, body { height: 100% !important }`，会让根元素一直等于 web view 的当前
   高度、长不高），`position` 固定为 `static`（防止绝对定位的 body 脱离文档流）。这些高度、定位和 overflow 都
   写在 `<html>`、`<body>` 的 `style` 属性里：`style` 属性里的 `!important` 比任何样式表里的都优先，邮件盖不
-  掉。邮件里的元素用 `100vh` 定高时 vh 就是 web view 的高度，还会撑住，暂不处理。
+  掉。邮件里的元素用 `100vh` 定高时 vh 就是 web view 的高度，页面和 web view 会互相撑高、没有尽头；清洗时就丢掉
+  取决于视口高度的声明和 `@media` 块（见[正文 / 清洗](bodies.md)的“视口高度”）。
 - **链接**：只把 `http` / `https` / `mailto` 交给系统打开（`is_openable_link`），不在页面里导航。
 - **不离开页面**：web view 设置 `allow_navigation([])`，nsh 在请求发出前就会拒绝所有 `http` / `https` 顶层导航（三平台一致），远程页面载不进来；但 nsh 不管拖入的 `file:` 等其他 scheme，且给 Rust 应用的默认策略会放行它们，因此其余逃逸路径由应用自己拦截：
   - **链接与拖放拦截**：点击链接由注入脚本 `BRIDGE` 交给系统打开；不显示链接右键菜单（否则 WebKit 的“打开链接”会在 web view 里加载无 CSP 保护的远程页面，“下载链接文件”会把文件存盘），空白处与文本复制菜单保留；拦截页面上的 `dragover` / `drop`，防止拖入的链接在内部打开（从页面向外拖链接保留）。

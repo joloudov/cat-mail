@@ -554,6 +554,7 @@ mod tests {
             Some("https://x.example/a%20b.png")
         );
     }
+
     #[test]
     fn old_stored_bodies_lose_viewport_height_styles_when_served() {
         // Bodies stored before the sanitizer dropped these declarations are re-cleaned

@@ -4,10 +4,11 @@
 //! CSS is re-serialized from `cssparser` tokens rather than copied as raw text, so CSS
 //! escapes are decoded before filtering (`\75rl(` becomes `url(`). Unsupported or risky
 //! constructs are dropped: at-rules other than `@media` and `@supports`, declarations
-//! that fetch (`url()`, `image-set()`, …) or run script (`expression()`), `:has()`
-//! selectors, and nested rules. All `<` characters are escaped as `\3c ` so `</style>`
-//! or HTML comments cannot break out of `<style>`. Inline `style` attributes are
-//! sanitized as declaration lists and escaped by ammonia as attribute values.
+//! that fetch (`url()`, `image-set()`, …) or run script (`expression()`), declarations
+//! and `@media` blocks that depend on the viewport height, `:has()` selectors, and nested
+//! rules. All `<` characters are escaped as `\3c ` so `</style>` or HTML comments cannot
+//! break out of `<style>`. Inline `style` attributes are sanitized as declaration lists
+//! and escaped by ammonia as attribute values.
 //!
 //! When given a [`DarkPalette`], the same pass recolors color properties for dark mode.
 
@@ -89,19 +90,65 @@ fn is_refused(token: &Token<'_>) -> bool {
     }
 }
 
-/// Returns `true` for CSS length units based on the viewport or container height.
+/// Returns `true` for value tokens that can make a layout depend on the viewport height.
 ///
-/// The reader web view sizes itself to the reported content height, so a message style
-/// such as `min-height: 100vh` makes its height depend on that height (`h` grows with
-/// `100vh`), feeding back into the web view without bound. Dropping declarations that use
-/// these units keeps the page layout bounded and lets the outer reader pane scroll it.
+/// The reader web view is as tall as the page reports, so `min-height: 100vh` grows the
+/// page, which grows the view, without bound.
+///
+/// - Inline-axis units (`vi`, `cqi`) measure the height in vertical writing modes.
+/// - `attr()` can turn an attribute into any length (`attr(width vh)`), and `if()` can
+///   test media features, both past the checks on units and `@media`.
 fn depends_on_viewport_height(token: &Token<'_>) -> bool {
-    let Token::Dimension { unit, .. } = token else {
+    match token {
+        Token::Dimension { unit, .. } => matches!(
+            unit.to_ascii_lowercase().as_str(),
+            "vh" | "svh"
+                | "lvh"
+                | "dvh"
+                | "vb"
+                | "svb"
+                | "lvb"
+                | "dvb"
+                | "vi"
+                | "svi"
+                | "lvi"
+                | "dvi"
+                | "vmin"
+                | "svmin"
+                | "lvmin"
+                | "dvmin"
+                | "vmax"
+                | "svmax"
+                | "lvmax"
+                | "dvmax"
+                | "cqh"
+                | "cqb"
+                | "cqi"
+                | "cqmin"
+                | "cqmax"
+        ),
+        Token::Function(name) => {
+            name.eq_ignore_ascii_case("attr") || name.eq_ignore_ascii_case("if")
+        }
+        _ => false,
+    }
+}
+
+/// Returns `true` for media features that test the viewport height: a rule they switch can
+/// change the page height and so switch itself back, forever.
+fn tests_viewport_height(token: &Token<'_>) -> bool {
+    let Token::Ident(name) = token else {
         return false;
     };
     matches!(
-        unit.to_ascii_lowercase().as_str(),
-        "vh" | "svh" | "lvh" | "dvh" | "vb" | "vmin" | "vmax" | "cqh" | "cqb" | "cqmin" | "cqmax"
+        name.to_ascii_lowercase().as_str(),
+        "height"
+            | "min-height"
+            | "max-height"
+            | "aspect-ratio"
+            | "min-aspect-ratio"
+            | "max-aspect-ratio"
+            | "orientation"
     )
 }
 
@@ -177,7 +224,7 @@ impl<'s> Sheet<'s> {
         while let Ok(token) = query.next_including_whitespace().cloned() {
             // Reject `;` so a media attribute cannot terminate the `@media` rule.
             if token == Token::Semicolon
-                || copy(&mut query, &token, &mut prelude, Context::Prelude).is_err()
+                || copy(&mut query, &token, &mut prelude, Context::Media).is_err()
             {
                 return;
             }
@@ -236,6 +283,11 @@ impl<'s> Sheet<'s> {
         let conditional =
             name.eq_ignore_ascii_case("media") || name.eq_ignore_ascii_case("supports");
         let mut kept = conditional && depth < MAX_DEPTH;
+        let context = if name.eq_ignore_ascii_case("media") {
+            Context::Media
+        } else {
+            Context::Supports
+        };
         let mut prelude = Css::default();
         loop {
             let Ok(token) = parser.next_including_whitespace().cloned() else {
@@ -247,9 +299,7 @@ impl<'s> Sheet<'s> {
                 Token::Semicolon => return,
                 Token::CurlyBracketBlock => break,
                 // Unentered `{}` blocks are skipped automatically by the next parser step.
-                token if kept => {
-                    kept = copy(parser, &token, &mut prelude, Context::Prelude).is_ok()
-                }
+                token if kept => kept = copy(parser, &token, &mut prelude, context).is_ok(),
                 _ => {}
             }
         }
@@ -474,7 +524,10 @@ impl Declarations {
 #[derive(Clone, Copy, PartialEq)]
 enum Context {
     Selector,
-    Prelude,
+    /// Condition of an `@media` rule.
+    Media,
+    /// Condition of an `@supports` rule.
+    Supports,
     Value,
 }
 
@@ -518,7 +571,12 @@ fn copy<'i>(
     if is_refused(token) {
         return Err(());
     }
-    if context == Context::Value && depends_on_viewport_height(token) {
+    let by_height = match context {
+        Context::Value => depends_on_viewport_height(token),
+        Context::Media => depends_on_viewport_height(token) || tests_viewport_height(token),
+        Context::Selector | Context::Supports => false,
+    };
+    if by_height {
         return Err(());
     }
     let close = match token {
@@ -627,14 +685,22 @@ mod tests {
             "height:10vb",
             "height:10vmin",
             "height:10vmax",
+            "height:10VH",
+            "height:10dvb",
+            "height:10svmin",
             "height:10cqh",
             "height:10cqb",
+            "writing-mode:vertical-rl;min-height:100vi",
+            "writing-mode:vertical-rl;min-height:100cqi",
+            "min-height:attr(width vh)",
+            "height:if(media(max-height:500px):900px;else:300px)",
             "height:10cqmin",
             "height:10cqmax",
             "--page-height: 100vh",
         ] {
+            let style = sanitize_style(&format!("{value};color:red"), None).css;
             assert_eq!(
-                sanitize_style(&format!("{value};color:red"), None).css,
+                style.trim_start_matches("writing-mode:vertical-rl;"),
                 "color:red;",
                 "{value}"
             );
@@ -648,6 +714,39 @@ mod tests {
             css(".a{min-height:100vh;width:100vw}.b{padding:1em}"),
             ".a{width:100vw;}.b{padding:1em;}"
         );
+    }
+
+    #[test]
+    fn drops_media_blocks_that_test_the_viewport_height() {
+        for query in [
+            "(max-height:500px)",
+            "screen and (MIN-HEIGHT:500px)",
+            "(400px <= height)",
+            "(orientation:landscape)",
+            "(min-aspect-ratio:1/1)",
+            "(min-width:100vh)",
+        ] {
+            assert_eq!(
+                css(&format!(
+                    "@media {query}{{.a{{height:900px}}}}.b{{color:red}}"
+                )),
+                ".b{color:red;}",
+                "{query}"
+            );
+            let element = Element {
+                media: Some(query.into()),
+                css: ".a{height:900px}".into(),
+            };
+            assert_eq!(sanitize(&[element], None).css, "", "{query}");
+        }
+        // The screen's own size doesn't follow the page, and `@supports` only names
+        // properties.
+        for kept in [
+            "@media (max-device-height:900px){.a{color:red;}}",
+            "@supports (min-height:100vh){.a{color:red;}}",
+        ] {
+            assert_eq!(css(kept), kept);
+        }
     }
 
     #[test]
