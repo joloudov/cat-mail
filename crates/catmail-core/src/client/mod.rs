@@ -1143,6 +1143,21 @@ impl MailClient {
         .await
     }
 
+    /// Imports the server-side draft `message` from the account's `Drafts` folder into a
+    /// local editable draft, preserving recipients (including Bcc), threading headers,
+    /// body formatting, inline images, and attachments.
+    ///
+    /// Records the original as the local draft's previous server copy instead of deleting it
+    /// now; the next successful upload removes it. Fails if `message` isn't in a `Drafts`
+    /// folder or is already a copy of a local draft.
+    pub async fn import_server_draft(&self, message: MessageId) -> Result<Draft> {
+        let engine = self.engine()?;
+        self.shared
+            .rt
+            .run(async move { drafts::import_server_draft(&engine, message).await })
+            .await
+    }
+
     /// Counts what [`list_drafts`](Self::list_drafts) and
     /// [`list_server_drafts`](Self::list_server_drafts) return together.
     pub async fn count_drafts(&self, account: AccountId) -> Result<usize> {

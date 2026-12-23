@@ -219,8 +219,18 @@ outbox 里时，上传一份新的，再删除旧的：
   同样是拒绝，连接照常可用。答复是 OK 但有一行解析不了（`Incomplete`）不算拒绝：邮件已经存下，按 Message-ID
   结算。构建失败（附件的 blob 不见了）同样记录，不挡住其他草稿和操作的回放。
 - 账户没有 Drafts 文件夹（或还没同步过、不知道有，或在 Gmail 设置里对 IMAP 隐藏）时草稿只在本地，有了以后由同步上传。
-- 只单向上传：Drafts 里其他客户端写的草稿是普通邮件，不变成本地草稿；我们的副本在本地也作为 Drafts
-  文件夹里的邮件出现（同步拉下来）。
+- 只单向上传：Drafts 里其他客户端写的草稿平时是普通邮件，只有用户点 Edit 时才通过 `import_server_draft`
+  导入为本地草稿；我们的副本在本地也作为 Drafts 文件夹里的邮件出现（同步拉下来）。
+  - **导入服务器草稿**（`drafts::import_server_draft`，入口是 `MailClient::import_server_draft`）：只接受账户
+    Drafts 文件夹（Gmail 上是 Drafts 标签）、不是本机草稿副本的邮件。先 `body::raw_message` 取完整原文（没有存下就
+    整封下载并缓存），由 `catmail_proto::mime::parse_draft` 解析出 From、To、Cc、Bcc、Subject、In-Reply-To、
+    References、纯文本/HTML 正文和内嵌图片/附件；缺地址或写了一半的地址使整个导入失败并保留原草稿，不会静默丢掉
+    收件人。From 能匹配身份时沿用该身份，否则用账户默认身份。附件先写入 BlobStore（沿用草稿附件上限）。写事务
+    创建本地草稿及其附件，并把原服务器邮件记为新草稿的前一份服务器副本（`remote_*` 与 `remote_message_id`，本地
+    revision 更高），**不在导入时删除原邮件**；之后触发 `DraftsChanged`，普通上传流程先上传编辑后的新副本，结算成功
+    后才按位置（Gmail 按 Drafts 标签的 UID 和标签）排队删除旧副本，上传被拒时原草稿仍留在服务器上。Gmail 的原邮件
+    存在 All Mail，导入时在 Drafts 标签里按 Message-ID 找到它的标签 UID 并记录为该副本。原草稿的正文内容整体进入
+    可编辑正文（不再区分 `Quote`），附件保留 `Content-ID` 以继续显示内嵌图片。
 - **认出我们的副本**（`Drafts::copies`）：GUI 的 Drafts 把其他客户端写的草稿和本机草稿列在一起
   （`list_server_drafts`，计数是 `AccountOverview::server_drafts`），要先排除副本。列表和计数用同一个判断：
   - 草稿现有的副本按位置（文件夹、UIDVALIDITY、UID）认，不按 Message-ID：其他客户端改过后以同一个 Message-ID

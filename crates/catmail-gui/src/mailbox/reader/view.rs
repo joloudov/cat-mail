@@ -1,5 +1,6 @@
 //! UI layout for the reading pane: command toolbar, message header, WebView body, and attachments.
 
+use catmail_frontend::composer::ComposeFrom;
 use catmail_frontend::format;
 use catmail_frontend::mailbox::commands::MessageCommand;
 use catmail_frontend::mailbox::conversation::{Line, earlier_label};
@@ -16,6 +17,7 @@ use crate::mailbox::commands;
 use crate::mailbox::compose;
 use crate::mailbox::list::close_button;
 use crate::mailbox::list::{self};
+use crate::mailbox::listing;
 use crate::mailbox::listing::Selected;
 use crate::mailbox::opened;
 use crate::mailbox::rules;
@@ -146,9 +148,26 @@ fn toolbar(w: Window) -> impl IntoElement {
     };
     let has_html = move || w.local::<Reading>().with(|r| r.html.is_some());
     let has_sender = move || message.with(|m| m.as_ref().is_some_and(|m| !m.from.is_empty()));
+    let server_draft = computed(move || listing::server_draft_selected(w));
     chrome::toolbar()
         .gap(px(2.0))
         .child(close_button(w))
+        .child(when(
+            move || server_draft.get().is_some(),
+            move || {
+                view().flex_row().child(icon_button(
+                    || Icon::PencilSquare,
+                    i18n::key("common.edit"),
+                    || true,
+                    Size::Bar,
+                    move || {
+                        if let Some(message) = server_draft.get_untracked() {
+                            compose::open(w, ComposeFrom::ServerDraft(message));
+                        }
+                    },
+                ))
+            },
+        ))
         .child(separator(Size::Bar))
         .child(commands::group(
             w,

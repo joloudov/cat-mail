@@ -33,7 +33,7 @@ use rich_text::Images;
 /// How long typing has to pause before the draft is saved.
 pub const SAVE_DELAY: Duration = Duration::from_millis(800);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ComposeFrom {
     New(AccountId),
     Reply {
@@ -45,7 +45,10 @@ pub enum ComposeFrom {
         message: MessageId,
         as_attachment: bool,
     },
+    /// A local draft to edit.
     Draft(DraftId),
+    /// A server-side draft message in an account's Drafts folder to import and edit.
+    ServerDraft(MessageId),
 }
 
 #[derive(Debug, Clone)]
@@ -94,6 +97,7 @@ impl ComposeFrom {
                     .id
             }
             ComposeFrom::Draft(id) => id,
+            ComposeFrom::ServerDraft(message) => client.import_server_draft(message).await?.id,
         };
         // Re-read the draft as it opens; this snapshot holds until the window closes.
         let (editor, mark, draft) = client.edit_draft(id).await?;
@@ -105,14 +109,14 @@ impl ComposeFrom {
         // Focus the body when recipients are already filled in.
         let focus_body = match self {
             ComposeFrom::Reply { .. } => true,
-            ComposeFrom::Draft(_) => !draft.content.to.is_empty(),
+            ComposeFrom::Draft(_) | ComposeFrom::ServerDraft(_) => !draft.content.to.is_empty(),
             _ => false,
         };
         let opening = Opening {
             identities,
             draft,
             editor,
-            created_here: !matches!(self, ComposeFrom::Draft(_)),
+            created_here: !matches!(self, ComposeFrom::Draft(_) | ComposeFrom::ServerDraft(_)),
             focus_body,
             images,
         };
@@ -622,8 +626,8 @@ fn steps(how: Finish, untouched: bool, unsaved: bool) -> Steps {
 #[derive(Debug)]
 pub struct OpenComposers<W> {
     windows: HashMap<DraftId, W>,
-    /// Tracks drafts currently loading so repeated open requests are ignored.
-    opening: HashSet<DraftId>,
+    /// Tracks requests currently creating or loading a draft so repeated opens are ignored.
+    opening: HashSet<ComposeFrom>,
     /// Notifies [`Self::close_all`] once every open composer closes or one blocks shutdown.
     closing_all: Option<oneshot::Sender<bool>>,
 }
@@ -643,14 +647,14 @@ impl<W: Clone> OpenComposers<W> {
         self.windows.get(&draft).cloned()
     }
 
-    /// Marks `draft` as loading, returning `false` if a window for it is already opening.
-    pub fn begin_opening(&mut self, draft: DraftId) -> bool {
-        self.opening.insert(draft)
+    /// Marks `from` as loading, returning `false` if it is already opening.
+    pub fn begin_opening(&mut self, from: ComposeFrom) -> bool {
+        self.opening.insert(from)
     }
 
     /// Clears the loading mark after the draft finishes opening or fails to load.
-    pub fn end_opening(&mut self, draft: DraftId) {
-        self.opening.remove(&draft);
+    pub fn end_opening(&mut self, from: ComposeFrom) {
+        self.opening.remove(&from);
     }
 
     pub fn insert(&mut self, draft: DraftId, window: W) {
@@ -938,10 +942,11 @@ mod tests {
     #[test]
     fn a_draft_opens_once_at_a_time() {
         let mut open = OpenComposers::<u32>::default();
-        assert!(open.begin_opening(DraftId(1)));
-        assert!(!open.begin_opening(DraftId(1)));
-        open.end_opening(DraftId(1));
-        assert!(open.begin_opening(DraftId(1)));
+        let from = ComposeFrom::Draft(DraftId(1));
+        assert!(open.begin_opening(from));
+        assert!(!open.begin_opening(from));
+        open.end_opening(from);
+        assert!(open.begin_opening(from));
     }
 
     #[test]

@@ -1551,3 +1551,247 @@ async fn uploads_asked_for_dont_wait_for_a_draft_to_settle() {
     env.client.sync_account(env.account).await.unwrap();
     assert_eq!(subjects(&env.server_drafts()), ["two"]);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_draft_can_be_imported_and_edited() {
+    let mut state = state();
+    let raw = b"From: Alice <alice@example.com>\r\n\
+To: Bob <bob@example.com>\r\n\
+Cc: Carol <carol@example.com>\r\n\
+Bcc: Dave <dave@example.com>\r\n\
+Subject: From phone\r\n\
+In-Reply-To: <parent@example.com>\r\n\
+References: <root@example.com> <parent@example.com>\r\n\
+Message-ID: <phone@example.com>\r\n\
+MIME-Version: 1.0\r\n\
+Content-Type: multipart/mixed; boundary=\"b\"\r\n\
+\r\n\
+--b\r\n\
+Content-Type: text/html; charset=utf-8\r\n\
+\r\n\
+<p>Hello <b>Bob</b></p>\r\n\
+--b\r\n\
+Content-Type: text/plain; name=\"note.txt\"\r\n\
+Content-Disposition: attachment; filename=\"note.txt\"\r\n\
+Content-Transfer-Encoding: base64\r\n\
+\r\n\
+SGVsbG8=\r\n\
+--b--\r\n";
+    state.mailbox_mut("Drafts").append(raw, &["\\Draft"]);
+    let env = synced_env(state).await;
+    let listed = env
+        .client
+        .list_server_drafts(Some(env.account))
+        .await
+        .unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].subject.as_deref(), Some("From phone"));
+
+    let draft = env.client.import_server_draft(listed[0].id).await.unwrap();
+    assert_eq!(draft.content.subject, "From phone");
+    assert_eq!(
+        draft
+            .content
+            .to
+            .iter()
+            .map(|a| a.email.as_str())
+            .collect::<Vec<_>>(),
+        ["bob@example.com"]
+    );
+    assert_eq!(
+        draft
+            .content
+            .cc
+            .iter()
+            .map(|a| a.email.as_str())
+            .collect::<Vec<_>>(),
+        ["carol@example.com"]
+    );
+    assert_eq!(
+        draft
+            .content
+            .bcc
+            .iter()
+            .map(|a| a.email.as_str())
+            .collect::<Vec<_>>(),
+        ["dave@example.com"]
+    );
+    assert_eq!(draft.in_reply_to.as_deref(), Some("parent@example.com"));
+    assert_eq!(draft.references, ["root@example.com", "parent@example.com"]);
+    assert!(
+        draft
+            .content
+            .body
+            .html
+            .as_deref()
+            .is_some_and(|html| html.contains("Hello") && html.contains("Bob"))
+    );
+    assert_eq!(draft.attachments.len(), 1, "attachment kept");
+    assert_eq!(draft.attachments[0].filename, "note.txt");
+    assert_eq!(draft.attachments[0].mime_type, "text/plain");
+    assert_eq!(draft.attachments[0].size, 5);
+    assert!(
+        env.client
+            .list_server_drafts(Some(env.account))
+            .await
+            .unwrap()
+            .is_empty(),
+        "imported server row is replaced by the local draft"
+    );
+    assert_eq!(
+        env.messages("Drafts").await.len(),
+        1,
+        "the original stays until the edited copy uploads"
+    );
+
+    env.replay().await;
+    assert_eq!(subjects(&env.server_drafts()), ["From phone"]);
+    assert!(env.messages("Drafts").await.is_empty());
+    assert!(env.on_server(draft.id).await);
+    let uploaded = env.fake.state().mailbox_mut("Drafts").messages[0]
+        .raw
+        .clone();
+    let parsed = MessageParser::new().parse(&uploaded).unwrap();
+    assert_eq!(
+        parsed.bcc().unwrap().first().unwrap().address(),
+        Some("dave@example.com")
+    );
+    assert_eq!(
+        parsed.in_reply_to().unwrap().first(),
+        Some("parent@example.com")
+    );
+    assert_eq!(
+        parsed.references().unwrap().iter().collect::<Vec<_>>(),
+        ["root@example.com", "parent@example.com"]
+    );
+    assert!(parsed.body_html(0).is_some(), "formatted body kept");
+
+    env.client
+        .update_draft(
+            draft.id,
+            DraftChanges {
+                subject: Some("Edited from catmail".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    env.replay().await;
+    assert_eq!(subjects(&env.server_drafts()), ["Edited from catmail"]);
+    assert!(env.on_server(draft.id).await);
+}
+
+/// A refused upload must leave the original draft on the server intact.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_import_upload_keeps_the_original_draft() {
+    let mut state = state();
+    state.mailbox_mut("Drafts").append(
+        b"From: Alice <alice@example.com>\r\n\
+          To: bob@example.com\r\n\
+          Subject: From phone\r\n\
+          Message-ID: <from-phone@example.com>\r\n\
+          \r\n\
+          Written elsewhere\r\n",
+        &["\\Draft"],
+    );
+    let env = synced_env(state).await;
+    let listed = env
+        .client
+        .list_server_drafts(Some(env.account))
+        .await
+        .unwrap();
+    assert_eq!(listed.len(), 1);
+    let draft = env.client.import_server_draft(listed[0].id).await.unwrap();
+    env.fake.state().faults.reject_appends = 1;
+    let report = env.replay().await;
+    assert_eq!(
+        (report.drafts_uploaded, report.drafts_failed),
+        (0, 1),
+        "the server refused the upload"
+    );
+    assert_eq!(subjects(&env.server_drafts()), ["From phone"]);
+    assert_eq!(env.messages("Drafts").await.len(), 1);
+
+    env.fake.state().faults.reject_appends = 0;
+    env.client
+        .update_draft(
+            draft.id,
+            DraftChanges {
+                subject: Some("Edited from catmail".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let report = env.replay().await;
+    assert_eq!((report.drafts_uploaded, report.drafts_failed), (1, 0));
+    assert_eq!(subjects(&env.server_drafts()), ["Edited from catmail"]);
+}
+
+/// Half-typed recipients are normal in server drafts; importing must not discard them or
+/// delete the original.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unfinished_recipient_rejects_the_import() {
+    let mut state = state();
+    state.mailbox_mut("Drafts").append(
+        b"From: Alice <alice@example.com>\r\n\
+          To: bob\r\n\
+          Subject: Half typed\r\n\
+          Message-ID: <half-typed@example.com>\r\n\
+          \r\n\
+          Hello\r\n",
+        &["\\Draft"],
+    );
+    let env = synced_env(state).await;
+    let listed = env
+        .client
+        .list_server_drafts(Some(env.account))
+        .await
+        .unwrap();
+    assert_eq!(listed.len(), 1);
+    let result = env.client.import_server_draft(listed[0].id).await;
+    assert!(
+        matches!(result, Err(catmail_core::Error::InvalidInput(_))),
+        "{result:?}"
+    );
+    assert!(
+        env.client
+            .list_drafts(Some(env.account))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(subjects(&env.server_drafts()), ["Half typed"]);
+    assert_eq!(env.messages("Drafts").await.len(), 1);
+
+    let still_listed = env
+        .client
+        .list_server_drafts(Some(env.account))
+        .await
+        .unwrap();
+    assert_eq!(still_listed.len(), 1, "the original remains editable");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_server_drafts_can_be_imported() {
+    let env = synced_env(state()).await;
+    let folder = env.folder("INBOX").await;
+    let inbox = env
+        .client
+        .list_messages(folder.id, catmail_core::ListQuery::new(10))
+        .await
+        .unwrap();
+    let message = inbox[0].id;
+    let result = env.client.import_server_draft(message).await;
+    assert!(
+        matches!(result, Err(catmail_core::Error::InvalidInput(_))),
+        "{result:?}"
+    );
+    assert!(
+        env.client
+            .list_drafts(Some(env.account))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}

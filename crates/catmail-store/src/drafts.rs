@@ -63,10 +63,11 @@ pub struct UploadDue {
     pub max_wait: i64,
 }
 
-/// Threading metadata preserved for a reply draft.
+/// Threading metadata preserved for a reply or an imported draft.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DraftReply {
-    pub message: MessageId,
+    /// The local message being answered, when the reply was made in catmail.
+    pub message: Option<MessageId>,
     /// `Message-ID` headers without angle brackets.
     pub in_reply_to: Option<String>,
     pub references: Vec<String>,
@@ -170,19 +171,20 @@ impl<'c> Drafts<'c> {
         reply: Option<&DraftReply>,
         now: i64,
     ) -> Result<DraftId> {
-        if let Some(reply) = reply {
+        if let Some(reply) = reply
+            && let Some(message) = reply.message
+        {
             let owner: Option<i64> = self
                 .conn
                 .query_row(
                     "SELECT account_id FROM messages WHERE id = ?1",
-                    [reply.message.0],
+                    [message.0],
                     |r| r.get(0),
                 )
                 .optional()?;
             if owner.is_some_and(|owner| owner != account.0) {
                 return Err(Error::Conflict(format!(
-                    "message {} belongs to another account",
-                    reply.message
+                    "message {message} belongs to another account"
                 )));
             }
         }
@@ -201,7 +203,7 @@ impl<'c> Drafts<'c> {
             .execute(named_params! {
                 ":account": account.0,
                 ":identity": identity.0,
-                ":reply": reply.map(|r| r.message.0),
+                ":reply": reply.and_then(|r| r.message).map(|m| m.0),
                 ":in_reply_to": reply.and_then(|r| r.in_reply_to.as_deref()),
                 ":references": reply.and_then(|r| to_id_list(&r.references)),
                 ":subject": content.subject,
@@ -382,6 +384,31 @@ impl<'c> Drafts<'c> {
                 ":now": now,
             })?;
         Ok(Some(account))
+    }
+
+    /// Records an existing server copy as the one draft `id` replaces. The local revision is
+    /// advanced past the recorded copy so the next upload writes the new copy first and only
+    /// then deletes this one. Returns `false` if `id` does not exist.
+    pub fn record_previous_copy(
+        &self,
+        id: DraftId,
+        folder: FolderId,
+        uidvalidity: u32,
+        uid: u32,
+        message_id: &str,
+        now: i64,
+    ) -> Result<bool> {
+        let updated = self
+            .conn
+            .prepare_cached(
+                "UPDATE drafts SET remote_folder_id = ?2, remote_uidvalidity = ?3,
+                                   remote_uid = ?4, remote_message_id = ?5,
+                                   remote_revision = revision, revision = revision + 1,
+                                   updated_at = ?6
+                 WHERE id = ?1",
+            )?
+            .execute(params![id.0, folder.0, uidvalidity, uid, message_id, now])?;
+        Ok(updated > 0)
     }
 
     /// Moves draft `id` to `account` and `identity`. Orphans the old server copy and any
@@ -1300,7 +1327,7 @@ mod tests {
             })
             .unwrap();
         let reply = DraftReply {
-            message,
+            message: Some(message),
             in_reply_to: Some("parent@x".into()),
             references: vec!["root@x".into(), "parent@x".into()],
         };
@@ -1550,7 +1577,7 @@ mod tests {
         let a = test_util::account(&store, "a@example.com");
         let b = test_util::account(&store, "b@example.com");
         let reply = DraftReply {
-            message: MessageId(42),
+            message: Some(MessageId(42)),
             in_reply_to: Some("parent@x".into()),
             references: vec!["parent@x".into()],
         };

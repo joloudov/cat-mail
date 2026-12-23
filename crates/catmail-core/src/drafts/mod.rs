@@ -13,12 +13,12 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use catmail_proto::mime::{Outgoing, OutgoingAttachment, build_message};
-use catmail_store::{DraftReply, DraftSnapshot, NewDraftAttachment};
+use catmail_proto::mime::{Outgoing, OutgoingAttachment, build_message, parse_draft};
+use catmail_store::{DraftReply, DraftSnapshot, MessageLocation, NewDraftAttachment};
 use catmail_types::{
     AccountId, Address, Answer, Attachment, BlobHash, Draft, DraftAttachment, DraftAttachmentId,
-    DraftBody, DraftChanges, DraftContent, DraftId, Event, Forwarding, IdentityId, Message,
-    MessageId, NewFile, Quote,
+    DraftBody, DraftChanges, DraftContent, DraftId, Event, Folder, FolderKind, FolderRole,
+    Forwarding, IdentityId, Message, MessageId, NewFile, Quote,
 };
 use uuid::Uuid;
 
@@ -192,6 +192,241 @@ pub(crate) async fn delete(engine: &Arc<Engine>, id: DraftId) -> Result<()> {
     engine.draft_gone(account, id);
     changed(engine, account);
     Ok(())
+}
+
+/// Source details of a server-side draft being imported.
+struct ImportedSource {
+    account: AccountId,
+    message_id: Option<String>,
+    /// The account's `Drafts` folder: the message's location on standard accounts or its
+    /// Gmail label. Copies are tracked and old versions are deleted in this folder.
+    drafts_folder: Folder,
+    remote_name: String,
+    /// Server location when `drafts_folder` is the message's storage location.
+    location: Option<MessageLocation>,
+    is_copy: bool,
+}
+
+/// Imports server-side draft `message` into a local editable draft. The original is
+/// recorded as the new draft's previous server copy, so the normal upload path writes the
+/// replacement first and only then deletes the original (from the `Drafts` label on Gmail).
+///
+/// Downloads the raw MIME (if needed), preserves recipients (including Bcc), threading
+/// headers, formatted body, inline images, and attachments, and rejects messages outside
+/// the account's `Drafts` folder, malformed recipients, and copies of existing local drafts.
+pub(crate) async fn import_server_draft(engine: &Arc<Engine>, message: MessageId) -> Result<Draft> {
+    let source = engine
+        .read(move |db| {
+            let Some(found) = db.messages().headers(message)? else {
+                return Ok(None);
+            };
+            let account = found.summary.account_id;
+            let folder = db.folders().get(found.summary.folder_id)?;
+            let direct = folder
+                .as_ref()
+                .filter(|f| f.kind == FolderKind::Location && f.role == Some(FolderRole::Drafts))
+                .cloned();
+            let label = if direct.is_some() {
+                None
+            } else {
+                let mut label = None;
+                for id in found.summary.labels {
+                    if let Some(folder) = db.folders().get(id)?
+                        && folder.role == Some(FolderRole::Drafts)
+                    {
+                        label = Some(folder);
+                        break;
+                    }
+                }
+                label
+            };
+            let Some(drafts_folder) = direct.clone().or(label) else {
+                return Ok(Some(None));
+            };
+            let is_copy = db.drafts().copies(&drafts_folder)?.contains(&message);
+            let remote_name = db
+                .folders()
+                .remote_name(drafts_folder.id)?
+                .unwrap_or_default();
+            let location = if direct.is_some() {
+                db.messages().location(message)?
+            } else {
+                None
+            };
+            Ok(Some(Some(ImportedSource {
+                account,
+                message_id: found.message_id,
+                drafts_folder,
+                remote_name,
+                location,
+                is_copy,
+            })))
+        })
+        .await?;
+    let source = match source {
+        None => return Err(Error::MessageNotFound(message)),
+        Some(None) => {
+            return Err(Error::InvalidInput(
+                "only messages in the Drafts folder can be edited".into(),
+            ));
+        }
+        Some(Some(source)) => source,
+    };
+    if source.is_copy {
+        return Err(Error::Conflict(
+            "this draft already has a local copy in catmail".into(),
+        ));
+    }
+    let raw = body::raw_message(engine.clone(), message).await?;
+    let parsed = parse_draft(&raw)
+        .ok_or_else(|| Error::InvalidInput("the server draft couldn't be parsed".into()))?;
+    let from_email = parsed.from.first().map(|a| a.email.clone());
+    let content = DraftContent {
+        subject: parsed.subject,
+        to: parsed.to,
+        cc: parsed.cc,
+        bcc: parsed.bcc,
+        body: DraftBody {
+            text: parsed.content.text.unwrap_or_default(),
+            html: parsed.content.html,
+        },
+        quote: None,
+    };
+    validate(&content)?;
+    let message_id = source
+        .message_id
+        .clone()
+        .ok_or_else(|| Error::InvalidInput("the server draft has no Message-ID".into()))?;
+    // Work out where the original copy lives on the server so it can be deleted only after
+    // the edited draft has been uploaded successfully.
+    let (uidvalidity, uid) = match &source.location {
+        Some(location) if location.server_folder == source.drafts_folder.id => {
+            let uidvalidity = location
+                .uidvalidity
+                .ok_or_else(|| Error::OutOfSync("the Drafts folder hasn't synced yet"))?;
+            (uidvalidity, location.uid)
+        }
+        Some(_) => {
+            return Err(Error::InvalidInput(
+                "the server draft is being moved; sync and try again".into(),
+            ));
+        }
+        None => {
+            // On Gmail the message lives in All Mail while Drafts is a label. Find its
+            // UID in the Drafts label, since deleting it there removes the draft without
+            // touching the stored message's location.
+            let remote_name = source.remote_name.clone();
+            let message_id = message_id.clone();
+            crate::engine::connection::with_session(engine, source.account, async move |session| {
+                let status = session.examine(&remote_name).await?;
+                let uids = session.uid_search_message_id(&message_id).await?;
+                let [uid] = uids.as_slice() else {
+                    return Err(Error::InvalidInput(
+                        "couldn't locate the server draft in the Drafts label".into(),
+                    ));
+                };
+                Ok((status.uidvalidity, *uid))
+            })
+            .await?
+        }
+    };
+    let content = without_nul(content);
+    let in_reply_to = parsed.in_reply_to.into_iter().next();
+    let references = parsed.references;
+    let reply = (in_reply_to.is_some() || !references.is_empty()).then_some(DraftReply {
+        message: None,
+        in_reply_to,
+        references,
+    });
+    let parts = parsed.content.parts;
+    let (identity, attachments) = blocking({
+        let storage = engine.storage();
+        move || {
+            let from = match from_email.as_deref() {
+                Some(email) => {
+                    storage.read(|db| db.identities().by_email(source.account, email))?
+                }
+                None => None,
+            };
+            let (identity, limit) =
+                storage.read(|db| new_attachments_limit(db, source.account, from))?;
+            let mut attachments = Vec::new();
+            let mut used = 0u64;
+            for part in &parts {
+                let Some(data) = part.data.as_deref() else {
+                    continue;
+                };
+                let size = data.len() as u64;
+                if used.saturating_add(size) > limit {
+                    return Err(attachments_too_large(limit));
+                }
+                let content_id = part
+                    .inline
+                    .then_some(part.content_id.as_deref())
+                    .flatten()
+                    .filter(|id| !id.is_empty() && !id.contains(['\r', '\n', '\0']))
+                    .map(str::to_owned);
+                let blob = storage.put_bytes(data)?;
+                attachments.push(NewDraftAttachment {
+                    blob,
+                    filename: crate::safe_filename(part.filename.as_deref(), "attachment"),
+                    mime_type: if part.mime_type.contains('/') {
+                        part.mime_type.clone()
+                    } else {
+                        "application/octet-stream".into()
+                    },
+                    size,
+                    content_id,
+                });
+                used += size;
+            }
+            Ok((identity, attachments))
+        }
+    })
+    .await?;
+    let attachments_for_db = attachments;
+    let (account, drafts_folder) = (source.account, source.drafts_folder.clone());
+    let draft_id = engine
+        .write(move |db| {
+            if db.messages().headers(message)?.is_none() {
+                return Err(catmail_store::Error::MessageNotFound(message));
+            }
+            if db.drafts().copies(&drafts_folder)?.contains(&message) {
+                return Err(catmail_store::Error::Conflict(
+                    "this draft already has a local copy in catmail".into(),
+                ));
+            }
+            let now = now();
+            let id = db
+                .drafts()
+                .insert(account, Some(identity), &content, reply.as_ref(), now)?;
+            for attachment in &attachments_for_db {
+                db.drafts().add_attachment(id, attachment, now)?;
+            }
+            // The original server message is the previous copy; recording it advances the
+            // local revision so the upload path writes the edited draft first and then
+            // queues deletion of the original.
+            if !db.drafts().record_previous_copy(
+                id,
+                drafts_folder.id,
+                uidvalidity,
+                uid,
+                &message_id,
+                now,
+            )? {
+                return Err(catmail_store::Error::Invalid(format!(
+                    "draft {id} disappeared"
+                )));
+            }
+            Ok(id)
+        })
+        .await?;
+    let draft = engine
+        .read(move |db| db.drafts().get(draft_id))
+        .await?
+        .ok_or(Error::DraftNotFound(draft_id))?;
+    edited(engine, account, draft_id);
+    Ok(draft)
 }
 
 /// Emits [`Event::DraftsChanged`] and wakes background sync immediately.
@@ -536,7 +771,7 @@ pub(crate) async fn reply(
     let mut references = message.references.clone();
     references.extend(message.message_id.clone());
     let reply = DraftReply {
-        message: id,
+        message: Some(id),
         in_reply_to: message.message_id.clone(),
         references,
     };
