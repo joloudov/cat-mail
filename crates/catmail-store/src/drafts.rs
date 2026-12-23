@@ -580,19 +580,30 @@ impl<'c> Drafts<'c> {
     }
 
     /// Drops server-copy tracking in `folder` for generations other than `keep` (`None`
-    /// clears the folder), because old UIDs are invalid. When `keep` is `Some`, converts
-    /// existing copies into `draft_uploads` rows to locate them by `Message-ID` and re-bind.
+    /// clears the folder), because old UIDs are invalid. When `keep` is `Some`, the copies are
+    /// located again ([`find_copies_again`](Self::find_copies_again)).
     pub(crate) fn end_generation(&self, folder: FolderId, keep: Option<u32>) -> Result<()> {
-        if keep.is_some() {
-            self.conn.execute(
-                "INSERT INTO draft_uploads (account_id, draft_id, folder_id, message_id_hdr,
-                                            revision)
-                 SELECT account_id, id, remote_folder_id, remote_message_id, remote_revision
-                 FROM drafts WHERE remote_folder_id = ?1 AND remote_uidvalidity IS NOT ?2
-                 ORDER BY id",
-                params![folder.0, keep],
-            )?;
+        match keep {
+            Some(_) => self.find_copies_again(folder, keep),
+            None => self.forget_copies(folder, None),
         }
+    }
+
+    /// Converts server copies in `folder` for generations other than `keep` (`None` converts
+    /// all) into `draft_uploads` rows, which locate them by `Message-ID` and re-bind.
+    pub(crate) fn find_copies_again(&self, folder: FolderId, keep: Option<u32>) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO draft_uploads (account_id, draft_id, folder_id, message_id_hdr,
+                                        revision)
+             SELECT account_id, id, remote_folder_id, remote_message_id, remote_revision
+             FROM drafts WHERE remote_folder_id = ?1 AND remote_uidvalidity IS NOT ?2
+             ORDER BY id",
+            params![folder.0, keep],
+        )?;
+        self.forget_copies(folder, keep)
+    }
+
+    fn forget_copies(&self, folder: FolderId, keep: Option<u32>) -> Result<()> {
         self.conn.execute(
             &format!(
                 "UPDATE drafts SET {NO_COPY}

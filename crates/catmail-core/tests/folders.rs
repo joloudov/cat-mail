@@ -1,7 +1,7 @@
 //! Tests creating, renaming, and deleting folders (and Gmail labels) against the fake
 //! IMAP server: changes execute on the server immediately and sync back locally.
 
-use catmail_core::{Error, Event, Flags, FolderKind, FolderRole, ListQuery, UnifiedFolder};
+use catmail_core::{Error, Event, Flags, FolderKind, FolderRole, UnifiedFolder};
 use catmail_testkit::{FakeMailbox, ServerState};
 
 mod common;
@@ -502,15 +502,6 @@ fn at(path: &[&str]) -> UnifiedFolder {
     }
 }
 
-/// Lists the subjects in `folder`, sorted.
-async fn list(env: &Env, folder: UnifiedFolder) -> Vec<String> {
-    let query = ListQuery::new(50);
-    let messages = env.client.list_unified(folder, query).await.unwrap();
-    let mut subjects: Vec<_> = messages.into_iter().filter_map(|m| m.subject).collect();
-    subjects.sort();
-    subjects
-}
-
 #[tokio::test(flavor = "multi_thread")]
 async fn unified_list_merges_matching_folders_across_accounts() {
     let env = synced_env(server("alice", '/')).await;
@@ -519,22 +510,23 @@ async fn unified_list_merges_matching_folders_across_accounts() {
         .await;
 
     assert_eq!(
-        list(&env, UnifiedFolder::INBOX).await,
+        env.unified_subjects(UnifiedFolder::INBOX).await,
         ["alice inbox", "bob inbox"]
     );
     assert_eq!(
-        list(&env, UnifiedFolder::Role(FolderRole::Sent)).await,
+        env.unified_subjects(UnifiedFolder::Role(FolderRole::Sent))
+            .await,
         ["alice sent", "bob sent"]
     );
     assert_eq!(
-        list(&env, at(&["Projects"])).await,
+        env.unified_subjects(at(&["Projects"])).await,
         ["alice projects", "bob projects"]
     );
     assert_eq!(
-        list(&env, at(&["Projects", "2026"])).await,
+        env.unified_subjects(at(&["Projects", "2026"])).await,
         ["alice 2026", "bob 2026"]
     );
     // Role folders merge by role, not by their server path.
-    assert!(list(&env, at(&["Sent"])).await.is_empty());
-    assert!(list(&env, at(&["Missing"])).await.is_empty());
+    assert!(env.unified_subjects(at(&["Sent"])).await.is_empty());
+    assert!(env.unified_subjects(at(&["Missing"])).await.is_empty());
 }

@@ -110,6 +110,12 @@ impl Db<'_> {
         for folder in listing.gone {
             touched.merge(self.remove_folder(folder)?);
         }
+        for folder in listing.renamed {
+            // The same role doesn't make it the same mailbox: its UIDs may be others under an
+            // equal UIDVALIDITY, so find draft copies again rather than delete by UID.
+            touched.merge(self.ops().end_generation(folder, None)?);
+            self.drafts().find_copies_again(folder, None)?;
+        }
         for folder in folders.emptied(account)? {
             touched.merge(self.end_generation(folder, None)?);
             changed = true;

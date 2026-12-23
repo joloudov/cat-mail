@@ -242,15 +242,7 @@ async fn hiding_all_mail_syncs_the_labels_as_folders() {
         )
         .await
         .unwrap();
-    let hidden = {
-        let mut st = env.fake.state();
-        let at = st
-            .mailboxes
-            .iter()
-            .position(|m| m.name == ALL_MAIL)
-            .unwrap();
-        (at, st.mailboxes.remove(at))
-    };
+    let hidden = env.fake.state().take_mailbox(ALL_MAIL);
 
     env.client.sync_account(env.account).await.unwrap();
     let account = env.client.get_account(env.account).await.unwrap().unwrap();
@@ -266,7 +258,7 @@ async fn hiding_all_mail_syncs_the_labels_as_folders() {
     let found = env.client.search(SearchQuery::new("one")).await.unwrap();
     assert_eq!(found.len(), 2, "INBOX and Work are folders now");
 
-    env.fake.state().mailboxes.insert(hidden.0, hidden.1);
+    env.fake.state().mailboxes.push(hidden);
     env.client.sync_account(env.account).await.unwrap();
     let account = env.client.get_account(env.account).await.unwrap().unwrap();
     assert_eq!(account.mode, Some(AccountMode::Gmail));
@@ -452,30 +444,62 @@ async fn storing_a_body_tells_the_labels_showing_the_message() {
     all_told("rebuilt");
 }
 
-/// Important hidden from IMAP when the messages were fetched: X-GM-LABELS named it, but
-/// there was no mailbox to tie it to. Shown again, it lists them.
+/// Important hidden from IMAP when a version up to 0.1.6 fetched the messages: it dropped the
+/// label. Shown again, it lists them.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_system_label_shown_again_gets_its_messages() {
     let mut state = gmail();
     state.all_mail().set_labels(2, &["\\Important"]);
-    let at = state
-        .mailboxes
-        .iter()
-        .position(|m| m.name == "[Gmail]/Important")
-        .unwrap();
-    let important = state.mailboxes.remove(at);
+    let important = state.take_mailbox("[Gmail]/Important");
     let env = synced_env(state).await;
-    assert!(
-        env.client
-            .find_folder(env.account, "[Gmail]/Important")
-            .await
-            .unwrap()
-            .is_none()
-    );
+    env.sql("DELETE FROM folders WHERE role = 'important'");
 
-    env.fake.state().mailboxes.insert(at, important);
+    env.fake.state().mailboxes.push(important);
     env.client.sync_account(env.account).await.unwrap();
     assert_eq!(env.subjects("[Gmail]/Important").await, ["two"]);
+}
+
+/// Sent and Drafts hidden from IMAP before the account was added: their messages aren't taken
+/// for archived ones, and no drafts are uploaded to a mailbox that can't be opened.
+#[tokio::test(flavor = "multi_thread")]
+async fn messages_of_hidden_sent_and_drafts_are_not_archived() {
+    let mut state = gmail();
+    let all = state.all_mail();
+    for (subject, label) in [("sent", "\\Sent"), ("written", "\\Draft")] {
+        let uid = all.append_simple(subject);
+        all.set_labels(uid, &[label]);
+    }
+    let hidden = ["[Gmail]/Sent Mail", "[Gmail]/Drafts"].map(|name| state.take_mailbox(name));
+    let env = synced_env(state).await;
+    // An only account has no unread count of what is archived.
+    env.add_fake_account(ServerState::new("bob", "pw"), "bob@example.com")
+        .await;
+
+    let archived = async || {
+        let subjects = env.unified_subjects(UnifiedFolder::ARCHIVE).await;
+        let accounts = env.client.overview().await.unwrap();
+        (subjects, accounts[0].gathered_unread.archived)
+    };
+    assert_eq!(archived().await, (vec!["two".to_owned()], 1));
+
+    let content = common::to_bob("local", "");
+    env.client
+        .create_draft(env.account, None, content, Vec::new())
+        .await
+        .unwrap();
+    env.replay().await;
+    assert_eq!(env.fake.state().received("APPEND"), 0);
+    let drafts = (vec!["local".to_owned()], vec!["written".to_owned()]);
+    assert_eq!(env.drafts_listed().await, drafts);
+
+    // Shown again, they are the mailboxes listed, and drafts can be uploaded.
+    env.fake.state().mailboxes.extend(hidden);
+    env.client.sync_account(env.account).await.unwrap();
+    assert_eq!(env.subjects("[Gmail]/Sent Mail").await, ["sent"]);
+    assert_eq!(archived().await, (vec!["two".to_owned()], 1));
+    env.replay().await;
+    assert_eq!(env.fake.state().received("APPEND"), 1);
+    assert_eq!(env.drafts_listed().await, drafts);
 }
 
 /// A message moved while the sync looks again at the locations (from Spam to All Mail,
@@ -703,17 +727,9 @@ async fn archived_and_flagged_messages_of_every_account_are_listed_together() {
     state.mailboxes.push(archive);
     let (_other, _) = env.add_fake_account(state, "bob@example.com").await;
 
-    let listed = async |unified| {
-        let page = env.client.list_unified(unified, ListQuery::new(10)).await;
-        let mut subjects: Vec<_> = (page.unwrap().into_iter())
-            .filter_map(|m| m.subject)
-            .collect();
-        subjects.sort();
-        subjects
-    };
     let (archive, flagged) = (UnifiedFolder::ARCHIVE, UnifiedFolder::FLAGGED);
-    assert_eq!(listed(archive.clone()).await, ["four", "two"]);
-    assert!(listed(flagged.clone()).await.is_empty());
+    assert_eq!(env.unified_subjects(archive.clone()).await, ["four", "two"]);
+    assert!(env.unified_subjects(flagged.clone()).await.is_empty());
     assert_eq!(unread().await, [(1, 0), (0, 0)]);
 
     let all_mail = env.folder(ALL_MAIL).await;
@@ -726,7 +742,7 @@ async fn archived_and_flagged_messages_of_every_account_are_listed_together() {
             .iter()
             .any(|e| matches!(e, Event::MessagesChanged { folder, .. } if *folder == all_mail.id))
     );
-    assert_eq!(listed(archive).await, ["four", "one", "two"]);
+    assert_eq!(env.unified_subjects(archive).await, ["four", "one", "two"]);
 
     let inboxes = env.client.list_inboxes(None, ListQuery::new(10)).await;
     let three = inboxes.unwrap()[0].id;
@@ -734,7 +750,7 @@ async fn archived_and_flagged_messages_of_every_account_are_listed_together() {
         .set_flags(vec![one, three], Flags::FLAGGED, Flags::empty())
         .await
         .unwrap();
-    assert_eq!(listed(flagged).await, ["one", "three"]);
+    assert_eq!(env.unified_subjects(flagged).await, ["one", "three"]);
     assert_eq!(unread().await, [(2, 1), (0, 1)]);
 }
 
@@ -987,6 +1003,58 @@ async fn copies_of_local_drafts_are_not_listed_as_other_clients() {
             .contains(&"draft two".to_owned())
     );
     assert_eq!(env.drafts_listed().await, (vec![], elsewhere()));
+}
+
+/// Drafts listed under another name, as when the Gmail language changes, with the same
+/// UIDVALIDITY but other UIDs: the replaced copy of a local draft is found by its Message-ID,
+/// and the draft now at its old UID is left alone.
+#[tokio::test(flavor = "multi_thread")]
+async fn draft_copies_are_found_again_when_drafts_has_another_name() {
+    let mut state = gmail();
+    let all = state.all_mail();
+    let first = all.append_simple("first");
+    all.set_labels(first, &["\\Draft"]);
+    let env = synced_env(state).await;
+    let content = |text: &str| common::to_bob("mine", text);
+    let draft = env
+        .client
+        .create_draft(env.account, None, content("one"), Vec::new())
+        .await
+        .unwrap()
+        .id;
+    env.replay().await;
+    let uids = |name: &str| -> Vec<u32> {
+        let mut state = env.fake.state();
+        let drafts = state.mailbox_mut(name);
+        drafts.messages.iter().map(|m| m.uid).collect()
+    };
+    {
+        let mut state = env.fake.state();
+        let all = state.all_mail();
+        let later = all.append_simple("later");
+        all.set_labels(later, &["\\Draft"]);
+    }
+    env.client.sync_account(env.account).await.unwrap();
+    assert_eq!(uids("[Gmail]/Drafts"), [1, 2, 3], "first, mine, later");
+
+    const RENAMED: &str = "[Gmail]/Entwurf";
+    {
+        let mut state = env.fake.state();
+        let old = state.take_mailbox("[Gmail]/Drafts");
+        state.all_mail().expunge(first);
+        let mut renamed = FakeMailbox::new(RENAMED).with_attribute("\\Drafts");
+        renamed.uidvalidity = old.uidvalidity;
+        state.mailboxes.push(renamed);
+    }
+    env.client.sync_account(env.account).await.unwrap();
+    assert_eq!(uids(RENAMED), [1, 2], "mine, later");
+
+    env.edit(draft, content("two")).await.unwrap();
+    env.replay().await;
+    env.client.sync_account(env.account).await.unwrap();
+    assert_eq!(uids(RENAMED), [2, 3], "later, and mine uploaded again");
+    let drafts = (vec!["mine".to_owned()], vec!["later".to_owned()]);
+    assert_eq!(env.drafts_listed().await, drafts);
 }
 
 /// Gmail saves what goes out through its SMTP server to Sent itself.

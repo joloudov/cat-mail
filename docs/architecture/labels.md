@@ -57,6 +57,14 @@
   `\Sent`、`\Draft` → `\Drafts`、`\Important`。在 Gmail 设置里被隐藏的标签不在 LIST 里，但仍出现在
   `X-GM-LABELS` 里：也建一行标签，`listed = 0`，界面不显示。用户以后让它显示时只改这个标记，不必重新
   拉一遍"所有邮件"的标签。
+- **隐藏的系统标签用占位名。** 系统标签的邮箱名随 Gmail 的界面语言变化，没列出过就无从知道，所以先用角色名加反斜杠
+  作 `remote_name`（如 `\sent`；`X-GM-LABELS` 里只有系统标签以反斜杠开头，不会和用户标签重名）。不能忽略它：统一的
+  Archive 靠 Sent、Drafts 标签排除已发送的邮件和草稿（#530）。对账时列出了同一角色的邮箱，就把这一行改成真名
+  （`Folders::name_hidden_labels`），邮件都还在，也不会有两行同角色的标签；换界面语言后邮箱改名也走这里。
+  角色相同不等于是同一个邮箱，UIDVALIDITY 碰巧相同也可能换了一套 UID，所以改名时作废按 UID 记下的东西：草稿的
+  副本按 Message-ID 重新找，未回放的操作标为 `conflict`。
+  占位名不能发给服务器：需要邮箱名的地方按角色查找（`Folders::by_role`）时不算未列出的标签，所以 Drafts 隐藏时
+  草稿只留在本地。
 - **"已加星标"是 `\Flagged` 的视图**，不存标签行：Gmail 在邮件有 `\Flagged` 时才在 `X-GM-LABELS` 里列出
   `\Starred`，两者总是一致，再存一份就要在本地改 flags 时同步维护两处。列出它走部分索引
   `messages_flagged (account_id, list_date) WHERE flags & 2`，与文件夹一样是两次定位。
@@ -68,7 +76,7 @@
   - **性能保证**：视图 `all_mail` 和 `starred` 各建有部分索引，每封邮件变化时的查询都能命中索引。
   - **全量重算时机**：触发器只关注标签关系和标记，不管文件夹的 `kind` 和角色变化。当对账发现文件夹的 `kind` 或角色变化（如账户模式切换），或者新出现了“已加星标”文件夹（之前在 IMAP 里隐藏，需要纳入已有的 `\Flagged` 邮件）时，会调用 `Folders::recount` 重算整个账户的计数；而新出现的“所有邮件”里尚无邮件，无需重算。
 - **对账文件夹**：LIST 里不再列出的标签，若仍有邮件带着它则保留为隐藏标签（`listed = 0`），否则直接删除。位置变为标签时，按 `\Noselect` 的规则结束其 UIDVALIDITY 代际（清空邮件，未回放操作标为 `conflict`）；标签变为位置时，删掉它原有的标签行。
-- **"重要"的角色**来自 LIST 属性 `\Important`（RFC 8457，`FolderRole::Important`）。`X-GM-LABELS` 里不认识的系统标签（不在 `\Inbox`、`\Sent`、`\Draft`、`\Important`、`\Starred` 之中）直接忽略；若系统标签找不到对应角色的文件夹（在 Gmail 设置中被隐藏），由于不知道它的邮箱名，同样忽略。若该邮箱后来重新显示，邮件的 MODSEQ 不会因此增加，因此对账时会清空各位置的 `HIGHESTMODSEQ`，让下次同步全量拉取一次 flags 和标签。
+- **"重要"的角色**来自 LIST 属性 `\Important`（RFC 8457，`FolderRole::Important`）。`X-GM-LABELS` 里不认识的系统标签（不在 `\Inbox`、`\Sent`、`\Draft`、`\Important`、`\Starred` 之中）直接忽略。0.1.6 及以前的版本会丢掉隐藏的系统标签，而邮箱重新显示时邮件的 MODSEQ 不会增加，因此对账发现新的系统标签（包括占位行得到真名）时会清空各位置的 `HIGHESTMODSEQ`，让下次同步全量拉取一次 flags 和标签，把旧邮件缺的补回来。
 - **`X-GM-MSGID` 是无符号 64 位整数**，按位存入 SQLite 的 `INTEGER`（与 MODSEQ 相同），只作相等比较，不比较大小。
 
 ## 同步
