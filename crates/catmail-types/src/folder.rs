@@ -358,14 +358,13 @@ fn holds(folders: &[Folder], folder: &Folder, special: impl Fn(&Folder) -> bool)
 }
 
 /// Returns the canonical folder for `role` (used for Delete, Archive, and Sent). When
-/// multiple folders share a role, picks the selectable one with the lowest ID, matching
-/// `Folders::by_role`. Includes Gmail labels hidden from IMAP ([`Folder::listed`]), which
-/// messages still have; `Folders::by_role`, used to name mailboxes to the server, does not.
+/// multiple selectable folders share a role, picks the one with the lowest ID, a Gmail label
+/// hidden from IMAP ([`Folder::listed`]) only if there is no other: messages still have it.
 pub fn special_folder(folders: &[Folder], role: FolderRole) -> Option<&Folder> {
     folders
         .iter()
         .filter(|f| f.selectable && f.role == Some(role))
-        .min_by_key(|f| f.id)
+        .min_by_key(|f| (!f.listed, f.id))
 }
 
 /// Effect of deleting a message unless permanent deletion is forced ([`DeleteMode`]).
@@ -670,6 +669,16 @@ mod tests {
             Some(FolderId(3))
         );
         assert!(special_folder(&folders, FolderRole::Archive).is_none());
+
+        // A Gmail label hidden from IMAP is picked only without a listed one.
+        let hidden = Folder {
+            listed: false,
+            ..folder(1, Some(FolderRole::Sent), true)
+        };
+        let shown = folder(2, Some(FolderRole::Sent), true);
+        let sent = |folders: &[Folder]| special_folder(folders, FolderRole::Sent).map(|f| f.id);
+        assert_eq!(sent(&[hidden.clone(), shown]), Some(FolderId(2)));
+        assert_eq!(sent(&[hidden]), Some(FolderId(1)));
     }
 
     #[test]

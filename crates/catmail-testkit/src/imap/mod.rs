@@ -763,6 +763,14 @@ impl ServerState {
             .unwrap_or_else(|| panic!("no mailbox {name}"))
     }
 
+    /// Removes and returns a mailbox. On Gmail this hides it from IMAP, as its settings can;
+    /// push it back to `mailboxes` to show it again.
+    pub fn take_mailbox(&mut self, name: &str) -> FakeMailbox {
+        let at = self.mailboxes.iter().position(|m| m.name == name);
+        self.mailboxes
+            .remove(at.unwrap_or_else(|| panic!("no mailbox {name}")))
+    }
+
     /// Marks all open connections to close on their next command or `IDLE` tick.
     pub fn drop_open_connections(&mut self) {
         self.dropped_through = self.connections;

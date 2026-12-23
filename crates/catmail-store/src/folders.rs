@@ -24,6 +24,22 @@ pub struct RemoteFolder {
     pub inferiors: bool,
 }
 
+/// Row of a folder as [`Folders::store_listing`] finds it.
+struct StoredFolder {
+    id: i64,
+    kind: FolderKind,
+    role: Option<FolderRole>,
+    /// `true` for a label attached to messages.
+    carried: bool,
+}
+
+/// Returns the role of `folder` if it is the mailbox of a Gmail system label.
+fn system_role(folder: &RemoteFolder) -> Option<FolderRole> {
+    folder
+        .role
+        .filter(|r| folder.kind == FolderKind::Label && GmailLabel::SYSTEM_ROLES.contains(r))
+}
+
 /// Summary of [`Folders::store_listing`] results returned to the caller.
 pub(crate) struct Listing {
     pub changed: bool,
@@ -139,17 +155,20 @@ impl<'c> Folders<'c> {
             .optional()?)
     }
 
-    /// Returns `(id, remote_name)` for `account`'s folder with `role`, using [`special_folder`]
-    /// to match frontend selection. Leaves out hidden Gmail labels: the server refuses commands
-    /// on their mailboxes, and `remote_name` may be a placeholder (see [`label`](Self::label)).
+    /// Returns `(id, remote_name)` of `account`'s mailbox with `role`, for commands to the
+    /// server: the one [`special_folder`] picks, or `None` if it is a hidden Gmail label. The
+    /// server refuses commands on those, and `remote_name` may be a placeholder (see
+    /// [`label`](Self::label)).
     pub fn by_role(
         &self,
         account: AccountId,
         role: FolderRole,
     ) -> Result<Option<(FolderId, String)>> {
-        let mut folders = self.list(account)?;
-        folders.retain(|f| f.listed);
-        let Some(id) = special_folder(&folders, role).map(|f| f.id) else {
+        let folders = self.list(account)?;
+        let Some(id) = special_folder(&folders, role)
+            .filter(|f| f.listed)
+            .map(|f| f.id)
+        else {
             return Ok(None);
         };
         Ok(self.remote_name(id)?.map(|remote_name| (id, remote_name)))
@@ -247,11 +266,9 @@ impl<'c> Folders<'c> {
         account: AccountId,
         remote: &[RemoteFolder],
     ) -> Result<Listing> {
-        let named = self.name_hidden_labels(account, remote)?;
         let mut changed = false;
         let mut gone = Vec::new();
-        // Map remote_name -> (id, kind, role, attached_to_messages).
-        let stored: HashMap<String, (i64, FolderKind, Option<FolderRole>, bool)> = self
+        let mut stored: HashMap<String, StoredFolder> = self
             .conn
             .prepare(
                 "SELECT remote_name, id, kind, role,
@@ -262,21 +279,18 @@ impl<'c> Folders<'c> {
             .query_map([account.0], |r| {
                 Ok((
                     r.get(0)?,
-                    (
-                        r.get(1)?,
-                        parse_text(r, "kind")?,
-                        parse_opt_text(r, "role")?,
-                        r.get(4)?,
-                    ),
+                    StoredFolder {
+                        id: r.get(1)?,
+                        kind: parse_text(r, "kind")?,
+                        role: parse_opt_text(r, "role")?,
+                        carried: r.get(4)?,
+                    },
                 ))
             })?
             .collect::<rusqlite::Result<_>>()?;
         // True for new folders or folders whose kind or role changed.
         let changed_kind = |f: &RemoteFolder| {
-            stored
-                .get(&f.remote_name)
-                .map(|&(_, kind, role, _)| (kind, role))
-                != Some((f.kind, f.role))
+            stored.get(&f.remote_name).map(|s| (s.kind, s.role)) != Some((f.kind, f.role))
         };
         // Recompute counts when kind or role changes (which count triggers do not track), or
         // when `Starred` is newly listed and now displays already-stored flagged messages.
@@ -289,12 +303,11 @@ impl<'c> Folders<'c> {
         // first time may lack messages, even if [`label`](Self::label) has stored it since.
         // Unhiding does not bump MODSEQ, so clear all location MODSEQs to re-fetch flags and
         // labels.
-        let relabel = remote.iter().any(|f| {
-            f.kind == FolderKind::Label
-                && f.role
-                    .is_some_and(|r| GmailLabel::SYSTEM_ROLES.contains(&r))
-                && changed_kind(f)
-        });
+        let relabel = remote
+            .iter()
+            .any(|f| system_role(f).is_some() && changed_kind(f));
+        let listed: HashSet<&str> = remote.iter().map(|f| f.remote_name.as_str()).collect();
+        self.name_hidden_labels(remote, &listed, &mut stored)?;
         let mut upsert = self.conn.prepare(
             "INSERT INTO folders (account_id, remote_name, name, delimiter, role, kind,
                                   selectable, inferiors)
@@ -321,8 +334,7 @@ impl<'c> Folders<'c> {
             })? > 0;
         }
 
-        let listed: HashSet<&str> = remote.iter().map(|f| f.remote_name.as_str()).collect();
-        for (remote_name, (id, _, _, carried)) in stored {
+        for (remote_name, StoredFolder { id, carried, .. }) in stored {
             if listed.contains(remote_name.as_str()) {
                 continue;
             }
@@ -336,7 +348,7 @@ impl<'c> Folders<'c> {
             gone.push(FolderId(id));
             changed = true;
         }
-        if named || relabel {
+        if relabel {
             self.conn.execute(
                 "UPDATE folders SET highest_modseq = NULL
                  WHERE account_id = ?1 AND kind = 'location'",
@@ -350,35 +362,41 @@ impl<'c> Folders<'c> {
         })
     }
 
-    /// Gives stored system labels missing from `remote` the name of the mailbox now listed with
+    /// Gives `stored` system labels that aren't `listed` the name of the mailbox now listed with
     /// their role: one shown again after [`label`](Self::label) stored it under a placeholder,
     /// or one renamed because the Gmail language changed. Keeps their messages, and avoids two
-    /// labels with the same role. Returns `true` if any was renamed.
-    fn name_hidden_labels(&self, account: AccountId, remote: &[RemoteFolder]) -> Result<bool> {
-        let mut named = false;
-        let names = to_json(&remote.iter().map(|f| &f.remote_name).collect::<Vec<_>>());
-        let mut rename = self.conn.prepare(
-            "UPDATE folders SET remote_name = :remote_name
-             WHERE id = (SELECT id FROM folders
-                         WHERE account_id = :account AND kind = 'label' AND role = :role
-                           AND remote_name NOT IN (SELECT value FROM json_each(:listed))
-                         ORDER BY id LIMIT 1)
-               AND NOT EXISTS (SELECT 1 FROM folders
-                               WHERE account_id = :account AND remote_name = :remote_name)",
-        )?;
+    /// labels with the same role.
+    fn name_hidden_labels(
+        &self,
+        remote: &[RemoteFolder],
+        listed: &HashSet<&str>,
+        stored: &mut HashMap<String, StoredFolder>,
+    ) -> Result<()> {
         for folder in remote {
-            if let Some(role) = folder.role
-                && GmailLabel::SYSTEM_ROLES.contains(&role)
-            {
-                named |= rename.execute(named_params! {
-                    ":account": account.0,
-                    ":remote_name": folder.remote_name,
-                    ":role": role.as_str(),
-                    ":listed": names,
-                })? > 0;
+            let Some(role) = system_role(folder) else {
+                continue;
+            };
+            if stored.contains_key(&folder.remote_name) {
+                continue;
+            }
+            let hidden = stored
+                .iter()
+                .filter(|(name, s)| {
+                    s.kind == FolderKind::Label
+                        && s.role == Some(role)
+                        && !listed.contains(name.as_str())
+                })
+                .min_by_key(|(_, s)| s.id)
+                .map(|(name, _)| name.clone());
+            if let Some(label) = hidden.and_then(|name| stored.remove(&name)) {
+                self.conn.execute(
+                    "UPDATE folders SET remote_name = ?2 WHERE id = ?1",
+                    params![label.id, folder.remote_name],
+                )?;
+                stored.insert(folder.remote_name.clone(), label);
             }
         }
-        Ok(named)
+        Ok(())
     }
 
     /// Returns folders in `account` that still have a `UIDVALIDITY` even though they can no
@@ -642,6 +660,13 @@ mod tests {
             kind: FolderKind::Location,
             selectable: true,
             inferiors: true,
+        }
+    }
+
+    fn label(name: &str, role: Option<FolderRole>) -> RemoteFolder {
+        RemoteFolder {
+            kind: FolderKind::Label,
+            ..remote(name, name, role)
         }
     }
 
@@ -968,12 +993,8 @@ mod tests {
     fn labels_stay_while_carried_and_kinds_keep_their_messages_apart() {
         let store = test_util::store();
         let account = test_util::account(&store, "a@gmail.com");
-        let label = |name: &str| RemoteFolder {
-            kind: FolderKind::Label,
-            ..remote(name, name, None)
-        };
         let all_mail = remote("[Gmail]/All Mail", "All Mail", Some(FolderRole::All));
-        let listed = [all_mail.clone(), label("Work"), label("Old")];
+        let listed = [all_mail.clone(), label("Work", None), label("Old", None)];
         store
             .write(|db| db.reconcile_folders(account, &listed))
             .unwrap();
@@ -1019,7 +1040,7 @@ mod tests {
                 .changed
         );
         store
-            .write(|db| db.reconcile_folders(account, &[all_mail.clone(), label("Work")]))
+            .write(|db| db.reconcile_folders(account, &[all_mail.clone(), label("Work", None)]))
             .unwrap();
         assert_eq!(id("Work"), Some((work_id, FolderKind::Label, true)));
 
@@ -1052,10 +1073,6 @@ mod tests {
     fn labels_are_found_by_role_or_name() {
         let store = test_util::store();
         let account = test_util::account(&store, "a@gmail.com");
-        let label = |name: &str, role| RemoteFolder {
-            kind: FolderKind::Label,
-            ..remote(name, name, role)
-        };
         store
             .write(|db| {
                 db.reconcile_folders(
@@ -1124,15 +1141,11 @@ mod tests {
     fn a_hidden_system_label_takes_the_name_it_is_listed_under() {
         let store = test_util::store();
         let account = test_util::account(&store, "a@gmail.com");
-        let label = |name: &str, role| RemoteFolder {
-            kind: FolderKind::Label,
-            ..remote(name, name, Some(role))
-        };
         let all_mail = remote("[Gmail]/All Mail", "All Mail", Some(FolderRole::All));
-        let inbox = label("INBOX", FolderRole::Inbox);
+        let inbox = label("INBOX", Some(FolderRole::Inbox));
         let reconcile = |sent: Option<&str>| {
             let mut listed = vec![all_mail.clone(), inbox.clone()];
-            listed.extend(sent.map(|name| label(name, FolderRole::Sent)));
+            listed.extend(sent.map(|name| label(name, Some(FolderRole::Sent))));
             store
                 .write(|db| db.reconcile_folders(account, &listed))
                 .unwrap()
@@ -1236,10 +1249,6 @@ mod tests {
     fn removing_a_label_touches_the_lists_of_its_messages() {
         let store = test_util::store();
         let account = test_util::account(&store, "a@gmail.com");
-        let label = |name: &str, role| RemoteFolder {
-            kind: FolderKind::Label,
-            ..remote(name, name, role)
-        };
         let listed = [
             remote("[Gmail]/All Mail", "All Mail", Some(FolderRole::All)),
             label("INBOX", Some(FolderRole::Inbox)),

@@ -10,7 +10,7 @@ use catmail_core::test_support::{
 use catmail_core::{
     AccountId, Address, Draft, DraftBody, DraftChanges, DraftContent, DraftId, Event, Flags,
     Folder, FolderId, FolderSyncReport, ListQuery, MailClient, MailClientBuilder, MessageId,
-    MessageSummary, ReplayReport, SearchQuery, ServerConfig, SyncReport, Verify,
+    MessageSummary, ReplayReport, SearchQuery, ServerConfig, SyncReport, UnifiedFolder, Verify,
 };
 use catmail_testkit::{FakeImap, FakeMailbox, FakeSmtp, ServerState, SmtpState};
 use tokio::sync::Semaphore;
@@ -384,6 +384,17 @@ impl Env {
     #[allow(dead_code)]
     pub async fn subjects(&self, name: &str) -> Vec<String> {
         self.messages(name).await.into_iter().map(|m| m.0).collect()
+    }
+
+    /// Subjects a unified folder lists, sorted.
+    #[allow(dead_code)]
+    pub async fn unified_subjects(&self, folder: UnifiedFolder) -> Vec<String> {
+        let page = self.client.list_unified(folder, ListQuery::new(50)).await;
+        let mut subjects: Vec<_> = (page.unwrap().into_iter())
+            .filter_map(|m| m.subject)
+            .collect();
+        subjects.sort();
+        subjects
     }
 
     /// The folders of the messages a search finds, newest first.

@@ -242,15 +242,7 @@ async fn hiding_all_mail_syncs_the_labels_as_folders() {
         )
         .await
         .unwrap();
-    let hidden = {
-        let mut st = env.fake.state();
-        let at = st
-            .mailboxes
-            .iter()
-            .position(|m| m.name == ALL_MAIL)
-            .unwrap();
-        (at, st.mailboxes.remove(at))
-    };
+    let hidden = env.fake.state().take_mailbox(ALL_MAIL);
 
     env.client.sync_account(env.account).await.unwrap();
     let account = env.client.get_account(env.account).await.unwrap().unwrap();
@@ -266,7 +258,7 @@ async fn hiding_all_mail_syncs_the_labels_as_folders() {
     let found = env.client.search(SearchQuery::new("one")).await.unwrap();
     assert_eq!(found.len(), 2, "INBOX and Work are folders now");
 
-    env.fake.state().mailboxes.insert(hidden.0, hidden.1);
+    env.fake.state().mailboxes.push(hidden);
     env.client.sync_account(env.account).await.unwrap();
     let account = env.client.get_account(env.account).await.unwrap().unwrap();
     assert_eq!(account.mode, Some(AccountMode::Gmail));
@@ -452,28 +444,17 @@ async fn storing_a_body_tells_the_labels_showing_the_message() {
     all_told("rebuilt");
 }
 
-/// Important hidden from IMAP when the messages were fetched: X-GM-LABELS named it, but
-/// there was no mailbox to tie it to. Shown again, it lists them.
+/// Important hidden from IMAP when a version up to 0.1.6 fetched the messages: it dropped the
+/// label. Shown again, it lists them.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_system_label_shown_again_gets_its_messages() {
     let mut state = gmail();
     state.all_mail().set_labels(2, &["\\Important"]);
-    let at = state
-        .mailboxes
-        .iter()
-        .position(|m| m.name == "[Gmail]/Important")
-        .unwrap();
-    let important = state.mailboxes.remove(at);
+    let important = state.take_mailbox("[Gmail]/Important");
     let env = synced_env(state).await;
-    assert!(
-        env.client
-            .find_folder(env.account, "[Gmail]/Important")
-            .await
-            .unwrap()
-            .is_none()
-    );
+    env.sql("DELETE FROM folders WHERE role = 'important'");
 
-    env.fake.state().mailboxes.insert(at, important);
+    env.fake.state().mailboxes.push(important);
     env.client.sync_account(env.account).await.unwrap();
     assert_eq!(env.subjects("[Gmail]/Important").await, ["two"]);
 }
@@ -488,22 +469,14 @@ async fn messages_of_hidden_sent_and_drafts_are_not_archived() {
         let uid = all.append_simple(subject);
         all.set_labels(uid, &[label]);
     }
-    let (hidden, shown): (Vec<_>, Vec<_>) = std::mem::take(&mut state.mailboxes)
-        .into_iter()
-        .partition(|m| ["[Gmail]/Sent Mail", "[Gmail]/Drafts"].contains(&m.name.as_str()));
-    assert_eq!(hidden.len(), 2);
-    state.mailboxes = shown;
+    let hidden = ["[Gmail]/Sent Mail", "[Gmail]/Drafts"].map(|name| state.take_mailbox(name));
     let env = synced_env(state).await;
     // An only account has no unread count of what is archived.
     env.add_fake_account(ServerState::new("bob", "pw"), "bob@example.com")
         .await;
 
     let archived = async || {
-        let query = ListQuery::new(10);
-        let page = env.client.list_unified(UnifiedFolder::ARCHIVE, query).await;
-        let subjects: Vec<_> = (page.unwrap().into_iter())
-            .filter_map(|m| m.subject)
-            .collect();
+        let subjects = env.unified_subjects(UnifiedFolder::ARCHIVE).await;
         let accounts = env.client.overview().await.unwrap();
         (subjects, accounts[0].gathered_unread.archived)
     };
@@ -754,17 +727,9 @@ async fn archived_and_flagged_messages_of_every_account_are_listed_together() {
     state.mailboxes.push(archive);
     let (_other, _) = env.add_fake_account(state, "bob@example.com").await;
 
-    let listed = async |unified| {
-        let page = env.client.list_unified(unified, ListQuery::new(10)).await;
-        let mut subjects: Vec<_> = (page.unwrap().into_iter())
-            .filter_map(|m| m.subject)
-            .collect();
-        subjects.sort();
-        subjects
-    };
     let (archive, flagged) = (UnifiedFolder::ARCHIVE, UnifiedFolder::FLAGGED);
-    assert_eq!(listed(archive.clone()).await, ["four", "two"]);
-    assert!(listed(flagged.clone()).await.is_empty());
+    assert_eq!(env.unified_subjects(archive.clone()).await, ["four", "two"]);
+    assert!(env.unified_subjects(flagged.clone()).await.is_empty());
     assert_eq!(unread().await, [(1, 0), (0, 0)]);
 
     let all_mail = env.folder(ALL_MAIL).await;
@@ -777,7 +742,7 @@ async fn archived_and_flagged_messages_of_every_account_are_listed_together() {
             .iter()
             .any(|e| matches!(e, Event::MessagesChanged { folder, .. } if *folder == all_mail.id))
     );
-    assert_eq!(listed(archive).await, ["four", "one", "two"]);
+    assert_eq!(env.unified_subjects(archive).await, ["four", "one", "two"]);
 
     let inboxes = env.client.list_inboxes(None, ListQuery::new(10)).await;
     let three = inboxes.unwrap()[0].id;
@@ -785,7 +750,7 @@ async fn archived_and_flagged_messages_of_every_account_are_listed_together() {
         .set_flags(vec![one, three], Flags::FLAGGED, Flags::empty())
         .await
         .unwrap();
-    assert_eq!(listed(flagged).await, ["one", "three"]);
+    assert_eq!(env.unified_subjects(flagged).await, ["one", "three"]);
     assert_eq!(unread().await, [(2, 1), (0, 1)]);
 }
 
