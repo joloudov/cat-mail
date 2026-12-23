@@ -283,7 +283,7 @@ pub(crate) async fn draft(client: &MailClient, cmd: DraftCommand, json: bool) ->
     let changed = match cmd {
         DraftCommand::List { account } => {
             let account = one_account(client, account.as_deref()).await?;
-            let drafts = client.list_drafts(account.id).await?;
+            let drafts = client.list_drafts(Some(account.id)).await?;
             if json {
                 json::print_list::<JsonDraft, _>("drafts", &drafts)?;
             } else {
@@ -495,12 +495,18 @@ mod tests {
             .await
             .unwrap_err();
         assert!(format!("{err:#}").contains("identity list"), "{err:#}");
-        assert!(client.list_drafts(account.id).await.unwrap().is_empty());
+        assert!(
+            client
+                .list_drafts(Some(account.id))
+                .await
+                .unwrap()
+                .is_empty()
+        );
 
         compose(&client, args("news@example.org"), false)
             .await
             .unwrap();
-        let drafts = client.list_drafts(account.id).await.unwrap();
+        let drafts = client.list_drafts(Some(account.id)).await.unwrap();
         assert_eq!(drafts[0].identity, identity.id);
     }
 
@@ -532,7 +538,7 @@ mod tests {
             .await
             .unwrap_err();
         assert!(format!("{err:#}").contains("identity list"), "{err:#}");
-        assert!(client.list_drafts(account).await.unwrap().is_empty());
+        assert!(client.list_drafts(Some(account)).await.unwrap().is_empty());
 
         reply(&client, replying("News@example.org"), false)
             .await
@@ -554,7 +560,7 @@ mod tests {
             send: false,
         };
         forward(&client, forwarding, false).await.unwrap();
-        let drafts = client.list_drafts(account).await.unwrap();
+        let drafts = client.list_drafts(Some(account)).await.unwrap();
         assert_eq!(drafts.len(), 2);
         assert!(
             drafts.iter().all(|d| d.identity == identity.id),
@@ -583,7 +589,7 @@ mod tests {
             send: false,
         };
         forward(&client, forwarding, false).await.unwrap();
-        let drafts = client.list_drafts(account).await.unwrap();
+        let drafts = client.list_drafts(Some(account)).await.unwrap();
         assert_eq!(drafts[0].text, "original attached", "{drafts:?}");
         assert!(drafts[0].quote.is_none(), "{drafts:?}");
         let draft = client.get_draft(drafts[0].id).await.unwrap().unwrap();
@@ -742,6 +748,6 @@ mod tests {
         assert!(format!("{err:#}").contains("needs a recipient"), "{err:#}");
 
         let account = client.list_accounts().await.unwrap()[0].id;
-        assert!(client.list_drafts(account).await.unwrap().is_empty());
+        assert!(client.list_drafts(Some(account)).await.unwrap().is_empty());
     }
 }

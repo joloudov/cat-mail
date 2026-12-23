@@ -642,7 +642,10 @@ mod tests {
 
         // Switching sources drops stale in-flight fetches from the previous source.
         let stale = list.model.refresh(&list.listing).unwrap();
-        let (listing, next) = list.model.show(Some(Source::Inboxes), FlagFilter::All);
+        let (listing, next) = list.model.show(
+            Some(Source::Unified(catmail_core::UnifiedFolder::INBOX)),
+            FlagFilter::All,
+        );
         list.listing = listing;
         assert_eq!(list.load(&stale, &[1, 2]), None);
         assert!(
@@ -686,7 +689,10 @@ mod tests {
         assert!(page.is_none(), "no more after a short page");
 
         // Switching to another source resets the flag filter to All.
-        let (listing, fetch) = list.model.show(Some(Source::Inboxes), FlagFilter::All);
+        let (listing, fetch) = list.model.show(
+            Some(Source::Unified(catmail_core::UnifiedFolder::INBOX)),
+            FlagFilter::All,
+        );
         assert_eq!(listing.filter(), FlagFilter::All);
         assert_eq!(fetch.unwrap().filter, ListFilter::default());
     }
@@ -749,7 +755,7 @@ mod tests {
     fn the_outbox_keeps_every_row_past_a_page() {
         let mut model = ListModel::default();
         let (mut listing, fetch) = model.show(
-            Some(Source::Outbox(catmail_core::AccountId(1))),
+            Some(Source::Outbox(Some(catmail_core::AccountId(1)))),
             FlagFilter::All,
         );
         let fetch = fetch.unwrap();

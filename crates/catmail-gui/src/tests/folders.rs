@@ -45,7 +45,7 @@ fn folders_are_made_renamed_and_deleted_from_the_sidebar() {
 }
 
 #[test]
-fn unified_folders_under_all_inboxes_show_and_fold() {
+fn unified_folders_lead_the_sidebar_and_fold() {
     let mail = TestMail::start();
     let account = mail.account.unwrap();
     let projects =
@@ -67,28 +67,29 @@ fn unified_folders_under_all_inboxes_show_and_fold() {
     let (mut desktop, _main) = mail.open();
     let app = &mut desktop.app;
 
-    // All Inboxes starts expanded with unified folders; account sections stay collapsed.
-    app.wait_for_within("Projects", WAIT).unwrap();
-    app.wait_for_within("Trash", WAIT).unwrap();
+    // The role folders lead; the others wait in a collapsed row, as the accounts do.
+    app.wait_for_within("label:Expand Folders", WAIT).unwrap();
     app.wait_for_within("label:Expand alice@example.com", WAIT)
         .unwrap();
     app.wait_for_within("label:Expand bob@example.com", WAIT)
         .unwrap();
-    assert!(!app.screen().shows("Drafts"));
+    for name in ["Inbox", "Drafts", "Trash"] {
+        assert!(app.screen().shows(name), "{name}");
+    }
+    assert!(!app.screen().shows("Projects"));
+    app.wait_for_within("Bob inbox", WAIT).unwrap();
+
+    // A click anywhere on the row expands it.
+    app.press("Folders").unwrap();
+    app.wait_for_within("Projects", WAIT).unwrap();
 
     // The unified folder lists matching folders of both accounts.
     app.press("Projects").unwrap();
     app.wait_for_within("Alice plan", WAIT).unwrap();
     app.wait_for_within("Bob plan", WAIT).unwrap();
 
-    // Collapsing All Inboxes hides its unified folders; expanding restores them.
-    app.press("label:Collapse All Inboxes").unwrap();
-    app.wait_for_within("label:Expand All Inboxes", WAIT)
-        .unwrap();
-    app.wait_for_gone("Trash", WAIT).unwrap();
-    app.press("label:Expand All Inboxes").unwrap();
-    app.wait_for_within("Trash", WAIT).unwrap();
-    app.wait_for_within("Projects", WAIT).unwrap();
+    app.press("label:Collapse Folders").unwrap();
+    app.wait_for_within("label:Expand Folders", WAIT).unwrap();
 }
 
 #[test]

@@ -84,7 +84,7 @@ async fn sends_and_saves_to_sent() {
     assert!(entry.message_id.ends_with("@example.com"));
     assert!(
         env.client
-            .list_drafts(env.account)
+            .list_drafts(Some(env.account))
             .await
             .unwrap()
             .is_empty()
@@ -203,7 +203,7 @@ async fn unknown_outcome_can_be_resent_or_cancelled() {
 
     // Cancelling hands the draft back for editing.
     env.client.cancel_outbox(second.id).await.unwrap();
-    let drafts = env.client.list_drafts(env.account).await.unwrap();
+    let drafts = env.client.list_drafts(Some(env.account)).await.unwrap();
     assert_eq!(drafts.len(), 1);
     assert_eq!(drafts[0].id, second.draft_id.unwrap());
     assert_eq!(drafts[0].outbox, None);
@@ -288,7 +288,7 @@ async fn a_queued_message_is_cancelled_while_another_is_sent() {
     let results = flush.await.unwrap().unwrap().entries;
     assert_eq!(results.len(), 1);
     assert_eq!(env.delivered(), 1);
-    let drafts = env.client.list_drafts(env.account).await.unwrap();
+    let drafts = env.client.list_drafts(Some(env.account)).await.unwrap();
     assert_eq!(drafts.len(), 1, "the second is a draft again");
     assert_eq!(drafts[0].outbox, None);
 }
@@ -1150,7 +1150,7 @@ async fn files_given_with_a_new_draft_come_with_it_or_no_draft_is_made() {
     assert!(err.to_string().contains("missing.pdf"), "{err}");
     assert!(
         env.client
-            .list_drafts(env.account)
+            .list_drafts(Some(env.account))
             .await
             .unwrap()
             .is_empty()
@@ -1166,7 +1166,7 @@ async fn files_given_with_a_new_draft_come_with_it_or_no_draft_is_made() {
         .collect();
     assert_eq!(names, [("most.bin", LIMIT - 4), ("four.txt", 4)]);
     assert_eq!(
-        env.client.list_drafts(env.account).await.unwrap(),
+        env.client.list_drafts(Some(env.account)).await.unwrap(),
         [(&draft).into()]
     );
 }

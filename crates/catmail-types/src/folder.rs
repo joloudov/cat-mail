@@ -118,36 +118,93 @@ pub struct Folder {
     pub last_synced_at: Option<i64>,
 }
 
-/// Separates path segments in [`UnifiedFolder::Path`]; folder names cannot contain it.
-pub const UNIFIED_PATH_SEP: char = '\u{1f}';
-
-/// Identity of a folder across accounts, used by the unified list under All Inboxes.
+/// Identity of a folder across accounts, used by the unified folders atop the sidebar.
 ///
-/// Role folders merge by role regardless of their server names; all other folders merge
-/// by their hierarchy path with per-server delimiters normalized away.
+/// Role folders merge by role regardless of their server names; other folders, and Gmail
+/// user labels, merge by their path in the hierarchy whatever each server's delimiter is.
+/// A label never merges with a folder of the same name.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum UnifiedFolder {
     Role(FolderRole),
-    Path(String),
+    Path {
+        /// Role of the nearest role folder above, which `path` is relative to, so
+        /// `Archive/2026` merges with `Archives/2026`. `None` at the top level, which
+        /// includes subfolders of INBOX (some servers put every folder there) and of
+        /// Drafts (whose row lists the local drafts instead).
+        under: Option<FolderRole>,
+        /// Path segments, never empty.
+        path: Vec<String>,
+    },
+    /// Gmail user label, by its path like [`Path`](Self::Path).
+    Label(Vec<String>),
 }
 
 impl UnifiedFolder {
-    /// Returns the unified identity of `folder`.
-    pub fn of(folder: &Folder) -> Self {
-        match folder.role {
-            Some(role) => Self::Role(role),
-            None => Self::Path(folder.path_key()),
+    pub const INBOX: Self = Self::Role(FolderRole::Inbox);
+
+    /// Pairs the folders of one account that can be listed with their identities, in the
+    /// order of `folders`, which must hold all of the account's folders.
+    pub fn each(folders: &[Folder]) -> impl Iterator<Item = (Self, &Folder)> {
+        let roles = role_folders(folders);
+        listable(folders).map(move |folder| (Self::of(folder, &roles), folder))
+    }
+
+    /// Returns the folders of one account that merge into this one (see [`each`](Self::each)).
+    pub fn folders_in<'a>(&self, folders: &'a [Folder]) -> impl Iterator<Item = &'a Folder> {
+        let roles = role_folders(folders);
+        let role = match self {
+            Self::Role(role) => Some(*role),
+            Self::Path { .. } | Self::Label(_) => None,
+        };
+        // Compares the role first: a role folder is looked up on every engine event, and the
+        // other identities are costlier to build.
+        listable(folders)
+            .filter(move |folder| folder.role == role && Self::of(folder, &roles) == *self)
+    }
+
+    /// Returns the identity of `folder` in an account with these `roles` folders.
+    fn of(folder: &Folder, roles: &[&Folder]) -> Self {
+        if let Some(role) = folder.role {
+            return Self::Role(role);
+        }
+        let segments = |path: &str| match folder.delimiter {
+            Some(delimiter) => path.split(delimiter).map(str::to_owned).collect(),
+            None => vec![path.to_owned()],
+        };
+        if folder.is_user_label() {
+            return Self::Label(segments(&folder.name));
+        }
+        let above = roles
+            .iter()
+            .filter(|role| role.is_above(folder))
+            .max_by_key(|role| role.name.len());
+        let below = above
+            .and_then(|role| Some(&folder.name[role.name.len() + role.delimiter?.len_utf8()..]));
+        Self::Path {
+            under: above
+                .and_then(|f| f.role)
+                .filter(|role| !matches!(role, FolderRole::Inbox | FolderRole::Drafts)),
+            path: segments(below.unwrap_or(&folder.name)),
         }
     }
 
-    /// Returns whether `folder` belongs to this unified folder in message listing.
-    pub fn matches(&self, folder: &Folder) -> bool {
-        if !folder.listed || !folder.selectable {
-            return false;
-        }
+    /// Returns the level this one is nested in, which accounts might not list, or `None` at
+    /// the top.
+    pub fn parent(&self) -> Option<Self> {
+        let above = |path: &[String]| match path {
+            [above @ .., _] if !above.is_empty() => Some(above.to_vec()),
+            _ => None,
+        };
         match self {
-            Self::Role(role) => folder.role == Some(*role),
-            Self::Path(path) => folder.role.is_none() && folder.path_key() == *path,
+            Self::Role(_) => None,
+            Self::Path { under, path } => match above(path) {
+                Some(path) => Some(Self::Path {
+                    under: *under,
+                    path,
+                }),
+                None => under.map(Self::Role),
+            },
+            Self::Label(path) => above(path).map(Self::Label),
         }
     }
 
@@ -155,36 +212,36 @@ impl UnifiedFolder {
     pub fn leaf(&self) -> Option<&str> {
         match self {
             Self::Role(_) => None,
-            Self::Path(path) => path.rsplit(UNIFIED_PATH_SEP).next(),
+            Self::Path { path, .. } | Self::Label(path) => path.last().map(String::as_str),
         }
     }
 
-    /// Returns a stable key for sidebar fold state.
+    /// Returns a string that identifies this folder. Segments are joined by a control
+    /// character, which folder names cannot contain.
     pub fn key(&self) -> String {
+        let join = |path: &[String]| path.join("\u{1f}");
         match self {
             Self::Role(role) => format!("role-{}", role.as_str()),
-            Self::Path(path) => format!("path-{path}"),
+            Self::Path { under: None, path } => format!("path-{}", join(path)),
+            Self::Path {
+                under: Some(role),
+                path,
+            } => format!("under-{}-{}", role.as_str(), join(path)),
+            Self::Label(path) => format!("label-{}", join(path)),
         }
     }
 }
 
-impl Folder {
-    /// Returns the hierarchy path with the server's delimiter normalized, for comparing
-    /// folders across accounts with different delimiters.
-    pub fn path_key(&self) -> String {
-        let Some(delimiter) = self.delimiter else {
-            return self.name.clone();
-        };
-        let mut key = String::with_capacity(self.name.len());
-        for (ix, segment) in self.name.split(delimiter).enumerate() {
-            if ix > 0 {
-                key.push(UNIFIED_PATH_SEP);
-            }
-            key.push_str(segment);
-        }
-        key
-    }
+/// Returns the folders whose messages can be listed.
+fn listable(folders: &[Folder]) -> impl Iterator<Item = &Folder> {
+    folders.iter().filter(|f| f.listed && f.selectable)
+}
 
+fn role_folders(folders: &[Folder]) -> Vec<&Folder> {
+    listable(folders).filter(|f| f.role.is_some()).collect()
+}
+
+impl Folder {
     /// Returns `true` if this folder is an assignable Gmail label (excludes Starred,
     /// which maps to `\Flagged`).
     pub fn is_label(&self) -> bool {
@@ -735,47 +792,90 @@ mod tests {
     }
 
     #[test]
-    fn unified_folders_match_by_role_or_normalized_path() {
-        let inbox = named(1, "INBOX", Some(FolderRole::Inbox));
-        let sent = named(2, "Sent", Some(FolderRole::Sent));
-        let slash = named(3, "Projects/2026", None);
-        let dot = Folder {
+    fn unified_folders_merge_by_role_or_path_below_the_nearest_role() {
+        let dotted = |id, name, role| Folder {
             delimiter: Some('.'),
-            ..named(4, "Projects.2026", None)
+            ..named(id, name, role)
         };
-        let flat = Folder {
-            delimiter: None,
-            ..named(5, "Projects/2026", None)
+        let folders = [
+            named(1, "INBOX", Some(FolderRole::Inbox)),
+            named(2, "Projects/2026", None),
+            named(3, "Archive", Some(FolderRole::Archive)),
+            named(4, "Archive/2026/May", None),
+            named(5, "Archived/2026", None),
+            named(6, "Drafts", Some(FolderRole::Drafts)),
+            named(7, "Drafts/Old", None),
+            Folder {
+                delimiter: None,
+                ..named(8, "Flat/2026", None)
+            },
+            Folder {
+                listed: false,
+                ..named(9, "Hidden", None)
+            },
+            Folder {
+                selectable: false,
+                ..named(10, "Projects", None)
+            },
+            Folder {
+                kind: FolderKind::Label,
+                ..named(11, "Projects/2026", None)
+            },
+        ];
+        // Every folder is under INBOX, as on Courier and Cyrus.
+        let prefixed = [
+            dotted(21, "INBOX", Some(FolderRole::Inbox)),
+            dotted(22, "INBOX.Projects.2026", None),
+            dotted(23, "INBOX.Archives", Some(FolderRole::Archive)),
+            dotted(24, "INBOX.Archives.2026.May", None),
+        ];
+        let keys = |folders: &[Folder]| -> Vec<(i64, String)> {
+            UnifiedFolder::each(folders)
+                .map(|(unified, f)| (f.id.0, unified.key().replace('\u{1f}', "|")))
+                .collect()
         };
-        let hidden = Folder {
-            listed: false,
-            ..named(6, "Projects/2026", None)
+        let expected = |keys: &[(i64, &str)]| -> Vec<(i64, String)> {
+            keys.iter().map(|&(id, key)| (id, key.into())).collect()
         };
-        let nested = UnifiedFolder::of(&slash);
         assert_eq!(
-            nested,
-            UnifiedFolder::Path(format!("Projects{UNIFIED_PATH_SEP}2026"))
-        );
-        assert_eq!(nested, UnifiedFolder::of(&dot));
-        assert!(nested.matches(&slash) && nested.matches(&dot));
-        assert!(!nested.matches(&hidden));
-        assert!(!nested.matches(&sent));
-        assert!(!nested.matches(&inbox));
-        assert_eq!(nested.leaf(), Some("2026"));
-        assert_eq!(nested.key(), "path-Projects\u{1f}2026");
-        assert_eq!(
-            UnifiedFolder::of(&flat),
-            UnifiedFolder::Path("Projects/2026".into())
+            keys(&folders),
+            expected(&[
+                (1, "role-inbox"),
+                (2, "path-Projects|2026"),
+                (3, "role-archive"),
+                (4, "under-archive-2026|May"),
+                (5, "path-Archived|2026"),
+                (6, "role-drafts"),
+                (7, "path-Old"),
+                (8, "path-Flat/2026"),
+                (11, "label-Projects|2026"),
+            ])
         );
         assert_eq!(
-            UnifiedFolder::of(&sent),
-            UnifiedFolder::Role(FolderRole::Sent)
+            keys(&prefixed),
+            expected(&[
+                (21, "role-inbox"),
+                (22, "path-Projects|2026"),
+                (23, "role-archive"),
+                (24, "under-archive-2026|May"),
+            ])
         );
-        let sent_unified = UnifiedFolder::Role(FolderRole::Sent);
-        assert!(sent_unified.matches(&sent));
-        assert!(!sent_unified.matches(&slash));
-        let inbox_unified = UnifiedFolder::Role(FolderRole::Inbox);
-        assert_eq!(inbox_unified.leaf(), None);
-        assert_eq!(inbox_unified.key(), "role-inbox");
+        let may = UnifiedFolder::Path {
+            under: Some(FolderRole::Archive),
+            path: vec!["2026".into(), "May".into()],
+        };
+        let year = may.parent().unwrap();
+        assert_eq!(year.key(), "under-archive-2026");
+        assert_eq!(
+            year.parent(),
+            Some(UnifiedFolder::Role(FolderRole::Archive))
+        );
+        assert_eq!(UnifiedFolder::Label(vec!["Work".into()]).parent(), None);
+        let inbox: Vec<_> = UnifiedFolder::INBOX.folders_in(&prefixed).collect();
+        assert_eq!(inbox, [&prefixed[0]]);
+        assert_eq!(may.leaf(), Some("May"));
+        let ids: Vec<_> = may.folders_in(&folders).map(|f| f.id.0).collect();
+        assert_eq!(ids, [4]);
+        assert_eq!(UnifiedFolder::Role(FolderRole::Sent).leaf(), None);
     }
 }

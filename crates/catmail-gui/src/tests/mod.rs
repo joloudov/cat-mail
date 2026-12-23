@@ -258,7 +258,7 @@ impl TestMail {
     pub fn drafts_after_quitting(&self) -> Vec<DraftSummary> {
         let client = open_client(self.dir.path(), |b| b);
         let account = self.account.expect("an account");
-        pollster::block_on(client.list_drafts(account)).unwrap()
+        pollster::block_on(client.list_drafts(Some(account))).unwrap()
     }
 }
 

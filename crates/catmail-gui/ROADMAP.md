@@ -41,7 +41,7 @@ Win32 和 WebView2。它起初是
 
 ## P2 侧栏（gui.md「侧栏」）
 
-- [x] All Inboxes、有角色的文件夹、Gmail 的 Labels 一节、本机草稿、有待发时才出现的 Outbox、连接问题的说明
+- [x] 跨账户的统一文件夹、有角色的文件夹、Gmail 的 Labels 一节、本机草稿、有待发时才出现的 Outbox、连接问题的说明
 - [x] 侧栏一次读完（`overview`）；`DraftsChanged` 只重数该账户的草稿。引擎事件按 `Refresh::after` 决定重读什么，
       200 ms 节流，读侧栏一次一个
 - [x] 右键菜单新建、重命名、删除文件夹和标签，F2 重命名。菜单是原生的 `popup_menu`，删除确认是应用的

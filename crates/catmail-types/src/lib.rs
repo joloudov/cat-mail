@@ -32,8 +32,8 @@ pub use draft::{
 pub use error::{ErrorKind, ReportedError};
 pub use event::Event;
 pub use folder::{
-    DeleteMode, DeleteOutcome, Folder, FolderKind, FolderRole, MovePlan, UNIFIED_PATH_SEP,
-    UnifiedFolder, Unmovable, can_change_folder, can_create_in, special_folder,
+    DeleteMode, DeleteOutcome, Folder, FolderKind, FolderRole, MovePlan, UnifiedFolder, Unmovable,
+    can_change_folder, can_create_in, special_folder,
 };
 pub use ids::{
     AccountId, AttachmentId, BlobHash, DraftAttachmentId, DraftId, FolderId, IdentityId, MessageId,

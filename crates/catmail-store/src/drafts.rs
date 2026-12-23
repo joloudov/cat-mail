@@ -183,16 +183,16 @@ impl<'c> Drafts<'c> {
         Ok(self.snapshot(id)?.map(|s| s.draft))
     }
 
-    /// Lists editable drafts for `account`, most recently updated first, omitting full HTML
-    /// bodies. Drafts being sent live in the outbox instead.
-    pub fn list(&self, account: AccountId) -> Result<Vec<DraftSummary>> {
+    /// Lists editable drafts for `account` (or every account if `None`), most recently updated
+    /// first, omitting full HTML bodies. Drafts being sent live in the outbox instead.
+    pub fn list(&self, account: Option<AccountId>) -> Result<Vec<DraftSummary>> {
         let sql = format!(
             "SELECT {SUMMARY_COLUMNS} FROM drafts d LEFT JOIN outbox o ON o.draft_id = d.id
-             WHERE d.account_id = ?1 AND o.id IS NULL
+             WHERE (?1 IS NULL OR d.account_id = ?1) AND o.id IS NULL
              ORDER BY d.updated_at DESC, d.id DESC"
         );
         let mut stmt = self.conn.prepare_cached(&sql)?;
-        let rows = stmt.query_map([account.0], summary_from_row)?;
+        let rows = stmt.query_map([account.map(|a| a.0)], summary_from_row)?;
         let mut drafts = rows.collect::<rusqlite::Result<Vec<_>>>()?;
         for draft in &mut drafts {
             draft.attachments = self
@@ -996,7 +996,7 @@ mod tests {
         );
 
         let ids: Vec<_> = store
-            .read(|db| db.drafts().list(account))
+            .read(|db| db.drafts().list(Some(account)))
             .unwrap()
             .into_iter()
             .map(|d| (d.id, d.attachments.len()))
@@ -1051,7 +1051,7 @@ mod tests {
         let get = || store.read(|db| db.drafts().get(id)).unwrap().unwrap();
         assert_eq!(get().content, quoted);
         // Listed without HTML, but identical otherwise.
-        let listed = store.read(|db| db.drafts().list(account)).unwrap();
+        let listed = store.read(|db| db.drafts().list(Some(account))).unwrap();
         assert_eq!(listed, [DraftSummary::from(&get())]);
         assert!(listed[0].formatted && listed[0].quote.is_some());
         // Forward quote headers preserve their field order.
@@ -1097,7 +1097,7 @@ mod tests {
         );
         assert!(
             store
-                .read(|db| db.drafts().list(account))
+                .read(|db| db.drafts().list(Some(account)))
                 .unwrap()
                 .is_empty()
         );
@@ -1117,7 +1117,13 @@ mod tests {
         // Cancelling an unsent outbox entry returns the draft for editing.
         let entry = store.write(|db| db.cancel_outbox(outbox)).unwrap().unwrap();
         assert_eq!(entry.status, OutboxStatus::Queued);
-        assert_eq!(store.read(|db| db.drafts().list(account)).unwrap().len(), 1);
+        assert_eq!(
+            store
+                .read(|db| db.drafts().list(Some(account)))
+                .unwrap()
+                .len(),
+            1
+        );
         assert_eq!(store.read(|db| db.drafts().count(account)).unwrap(), 1);
         assert!(store.write(|db| edit(db, id, &content("x"), 3)).unwrap());
     }
@@ -1369,7 +1375,7 @@ mod tests {
         assert_eq!((draft_now.account_id, draft_now.identity), (b, theirs));
         assert_eq!(draft_now.content.subject, "three");
         assert!(!draft_now.on_server);
-        let list = |account| store.read(|db| db.drafts().list(account)).unwrap();
+        let list = |account| store.read(|db| db.drafts().list(Some(account))).unwrap();
         assert!(list(a).is_empty());
         assert_eq!(list(b).len(), 1);
         // Both the settled copy and the in-flight upload become orphans for the old account to delete.

@@ -229,7 +229,7 @@ async fn a_backup_restored_elsewhere_has_what_no_server_has() {
     assert!(!rules[0].folder_lost);
     let blocked = c.blocked_senders().await.unwrap();
     assert_eq!(blocked[0].address, "spam@bad.example");
-    let drafts = c.list_drafts(account.id).await.unwrap();
+    let drafts = c.list_drafts(Some(account.id)).await.unwrap();
     let draft = drafts.iter().find(|d| d.subject == "a draft").unwrap();
     let draft = c.get_draft(draft.id).await.unwrap().unwrap();
     assert_eq!(draft.attachments[0].filename, "notes.txt");

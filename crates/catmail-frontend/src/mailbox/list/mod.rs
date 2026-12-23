@@ -102,7 +102,6 @@ pub(crate) async fn fetch(
         filter,
     };
     Ok(match source {
-        Source::Inboxes => page(client.list_inboxes(None, query).await?),
         Source::Unified(folder) => page(client.list_unified(folder.clone(), query).await?),
         Source::Folder(folder) => page(client.list_messages(*folder, query).await?),
         Source::Search(text) => {
@@ -116,7 +115,7 @@ pub(crate) async fn fetch(
             (rows, false)
         }
         Source::Outbox(account) => {
-            let entries = client.list_outbox(Some(*account)).await?;
+            let entries = client.list_outbox(*account).await?;
             // Display newest first to match message lists.
             (entries.into_iter().rev().map(Row::Outbox).collect(), false)
         }
@@ -301,7 +300,7 @@ pub fn dragged_label(messages: &[MessageSummary]) -> Text {
 pub fn empty_text(source: Option<&Source>, filter: FlagFilter) -> Text {
     Text::key(match source {
         None => "list.empty.no_folder",
-        Some(Source::Inboxes | Source::Unified(_) | Source::Folder(_)) => match filter {
+        Some(Source::Unified(_) | Source::Folder(_)) => match filter {
             FlagFilter::All => "list.empty.all",
             FlagFilter::Read => "list.empty.read",
             FlagFilter::Unread => "list.empty.unread",

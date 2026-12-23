@@ -46,20 +46,19 @@ pub const REFRESH_INTERVAL: Duration = Duration::from_millis(200);
 /// A destination selectable in the sidebar.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Place {
-    /// Unified view combining every account's INBOX.
-    Inboxes,
-    /// Unified view combining matching folders of every account (filed under All Inboxes).
+    /// Every account's folders that merge into one, such as all the inboxes.
     Unified(UnifiedFolder),
     Folder(FolderId),
-    /// Local drafts for an account (the server's Drafts folder holds synced copies).
-    Drafts(AccountId),
-    Outbox(AccountId),
+    /// Local drafts for an account, or every account if `None` (the server's Drafts folder
+    /// holds synced copies).
+    Drafts(Option<AccountId>),
+    /// Messages waiting to be sent from an account, or from every account if `None`.
+    Outbox(Option<AccountId>),
 }
 
 impl Place {
     pub fn source(self) -> Source {
         match self {
-            Place::Inboxes => Source::Inboxes,
             Place::Unified(folder) => Source::Unified(folder),
             Place::Folder(id) => Source::Folder(id),
             Place::Drafts(account) => Source::Drafts(account),
@@ -70,9 +69,9 @@ impl Place {
     /// Returns the account that owns this place, or `None` for unified places.
     pub fn account_in<'a>(&self, accounts: &'a [AccountEntry]) -> Option<&'a AccountEntry> {
         accounts.iter().find(|a| match self {
-            Place::Inboxes | Place::Unified(_) => false,
+            Place::Unified(_) | Place::Drafts(None) | Place::Outbox(None) => false,
             Place::Folder(id) => a.folders.find(*id).is_some(),
-            Place::Drafts(account) | Place::Outbox(account) => a.account.id == *account,
+            Place::Drafts(Some(account)) | Place::Outbox(Some(account)) => a.account.id == *account,
         })
     }
 
@@ -80,23 +79,20 @@ impl Place {
     /// Unified places only apply when there are multiple accounts.
     pub fn is_in(&self, accounts: &[AccountEntry]) -> bool {
         match self {
-            Place::Inboxes => accounts.len() > 1,
-            Place::Unified(unified) => {
+            // The inbox stays while the accounts' first sync has yet to list one.
+            Place::Unified(UnifiedFolder::INBOX) | Place::Drafts(None) | Place::Outbox(None) => {
                 accounts.len() > 1
-                    && accounts
-                        .iter()
-                        .any(|a| !a.folders.unified_folders(unified).is_empty())
             }
+            Place::Unified(_) => accounts.len() > 1 && !self.folders(accounts).is_empty(),
             _ => self.account_in(accounts).is_some(),
         }
     }
 
-    /// Returns the default starting place: All Inboxes if available, otherwise the first
-    /// INBOX or selectable folder.
+    /// Returns the default starting place: the unified inbox if available, otherwise the
+    /// first INBOX or selectable folder.
     pub fn start(accounts: &[AccountEntry]) -> Option<Place> {
-        Place::Inboxes
-            .is_in(accounts)
-            .then_some(Place::Inboxes)
+        Some(Place::Unified(UnifiedFolder::INBOX))
+            .filter(|inbox| inbox.is_in(accounts))
             .or_else(|| {
                 accounts.iter().find_map(|a| {
                     a.folders
@@ -110,10 +106,6 @@ impl Place {
     /// Returns the folders whose messages this place lists (empty for Drafts and Outbox).
     pub fn folders<'a>(&self, accounts: &'a [AccountEntry]) -> Vec<&'a Folder> {
         match self {
-            Place::Inboxes => accounts
-                .iter()
-                .filter_map(|a| a.folders.with_role(FolderRole::Inbox))
-                .collect(),
             Place::Unified(unified) => accounts
                 .iter()
                 .flat_map(|a| a.folders.unified_folders(unified))
@@ -129,10 +121,9 @@ impl Place {
 
     pub fn label(&self, accounts: &[AccountEntry]) -> Option<Text> {
         Some(match self {
-            Place::Inboxes => Text::key("folder.all_inboxes"),
             Place::Unified(unified) => match unified {
                 UnifiedFolder::Role(role) => i18n::folder_role(*role),
-                UnifiedFolder::Path(_) => unified.leaf().unwrap_or_default().into(),
+                _ => unified.leaf().unwrap_or_default().into(),
             },
             Place::Folder(id) => {
                 let folders = &self.account_in(accounts)?.folders;
@@ -145,17 +136,9 @@ impl Place {
 
     pub fn icon(&self, accounts: &[AccountEntry]) -> FolderIcon {
         match self {
-            Place::Inboxes => FolderIcon::Inboxes,
-            Place::Unified(unified) => match unified {
-                UnifiedFolder::Role(role) => FolderIcon::Role(*role),
-                UnifiedFolder::Path(_) => {
-                    if self.folders(accounts).iter().any(|f| f.is_user_label()) {
-                        FolderIcon::Label
-                    } else {
-                        FolderIcon::Folder
-                    }
-                }
-            },
+            Place::Unified(UnifiedFolder::Role(role)) => FolderIcon::Role(*role),
+            Place::Unified(UnifiedFolder::Path { .. }) => FolderIcon::Folder,
+            Place::Unified(UnifiedFolder::Label(_)) => FolderIcon::Label,
             Place::Folder(id) => {
                 let node = self.account_in(accounts).and_then(|a| a.folders.find(*id));
                 folders::icon(node.and_then(|n| n.folder.as_ref()))
@@ -167,8 +150,8 @@ impl Place {
 }
 
 /// Target location for navigating the mailbox: a [`Place`], or an account's INBOX with
-/// a specific message to open. Notifications target the account's INBOX rather than All
-/// Inboxes because the message may be too far down to be loaded in All Inboxes.
+/// a specific message to open. Notifications target the account's INBOX rather than the
+/// unified inbox because the message may be too far down to be loaded there.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Destination {
     Place(Place),
@@ -195,14 +178,14 @@ impl Destination {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Source {
-    /// Every account's INBOX combined.
-    Inboxes,
-    /// Matching folders of every account combined.
+    /// Every account's folders that merge into one, combined.
     Unified(UnifiedFolder),
     Folder(FolderId),
     Search(String),
-    Drafts(AccountId),
-    Outbox(AccountId),
+    /// Local drafts for an account, or every account if `None`.
+    Drafts(Option<AccountId>),
+    /// Outbox of an account, or of every account if `None`.
+    Outbox(Option<AccountId>),
 }
 
 impl Source {
@@ -210,8 +193,18 @@ impl Source {
     pub fn lists_messages(&self) -> bool {
         matches!(
             self,
-            Source::Inboxes | Source::Unified(_) | Source::Folder(_) | Source::Search(_)
+            Source::Unified(_) | Source::Folder(_) | Source::Search(_)
         )
+    }
+
+    /// Returns whether this lists several accounts, so it changes as accounts and their
+    /// folders come and go.
+    pub fn spans_accounts(&self) -> bool {
+        match self {
+            Source::Unified(_) | Source::Search(_) => true,
+            Source::Folder(_) => false,
+            Source::Drafts(account) | Source::Outbox(account) => account.is_none(),
+        }
     }
 
     /// Returns the folder context in which `entry`'s messages are viewed from this source.
@@ -219,8 +212,7 @@ impl Source {
     /// omit it from their label pills. Returns `None` for searches, drafts, and outbox.
     pub fn shown_in(&self, entry: &AccountEntry) -> Option<FolderId> {
         match self {
-            Source::Inboxes => entry.folders.with_role(FolderRole::Inbox).map(|f| f.id),
-            Source::Unified(unified) => entry.folders.unified_one(unified).map(|f| f.id),
+            Source::Unified(unified) => entry.folders.unified_folders(unified).next().map(|f| f.id),
             Source::Folder(id) => entry.folders.get(*id).map(|f| f.id),
             Source::Search(_) | Source::Drafts(_) | Source::Outbox(_) => None,
         }
@@ -237,7 +229,7 @@ impl Source {
 /// Returns the heading for the message list (the place name or search query).
 pub fn list_title(
     source: Option<&Source>,
-    place: Option<Place>,
+    place: Option<&Place>,
     accounts: &[AccountEntry],
 ) -> Text {
     match source {
@@ -251,17 +243,23 @@ pub fn list_title(
 /// Returns the subtitle for the message list (unread count or outbox waiting status).
 pub fn list_note(
     source: Option<&Source>,
-    place: Option<Place>,
+    place: Option<&Place>,
     accounts: &[AccountEntry],
 ) -> Option<Text> {
     match source? {
-        Source::Inboxes | Source::Unified(_) | Source::Folder(_) => {
+        Source::Unified(_) | Source::Folder(_) => {
             let unread = crate::mailbox::folders::unread(place?.folders(accounts));
             (unread > 0).then(|| Text::key("list.unread_count").arg("count", unread))
         }
-        Source::Outbox(account) => AccountEntry::find(accounts, *account)
-            .filter(|a| !a.status.send.is_empty() || a.status.sync.is_some())
-            .map(|_| Text::key("list.outbox_waiting_connection")),
+        Source::Outbox(of) => accounts
+            .iter()
+            .filter(|a| match of {
+                Some(account) => a.account.id == *account,
+                // The trouble of an account with nothing to send holds up nothing here.
+                None => !a.outbox.is_empty(),
+            })
+            .any(|a| !a.status.send.is_empty() || a.status.sync.is_some())
+            .then(|| Text::key("list.outbox_waiting_connection")),
         _ => None,
     }
 }
@@ -488,7 +486,7 @@ pub fn connection_note(accounts: &[AccountEntry]) -> Option<ConnectionNote> {
 
 #[cfg(test)]
 mod tests {
-    use catmail_core::{FolderRole, UNIFIED_PATH_SEP};
+    use catmail_core::FolderRole;
 
     use super::*;
     use crate::fixtures::{account, folder, gmail, gmail_folder, identity, standard};
@@ -607,11 +605,14 @@ mod tests {
         ];
         let (inbox, sent) = (FolderId(11), FolderId(12));
         let unified_sent = UnifiedFolder::Role(FolderRole::Sent);
-        let unified_work = UnifiedFolder::Path("Work".into());
-        let unified_2026 = UnifiedFolder::Path(format!("Projects{UNIFIED_PATH_SEP}2026"));
+        let unified_work = UnifiedFolder::Label(vec!["Work".into()]);
+        let unified_2026 = UnifiedFolder::Path {
+            under: None,
+            path: vec!["Projects".into(), "2026".into()],
+        };
         #[rustfmt::skip]
         let cases = [
-            (Place::Inboxes, Text::key("folder.all_inboxes"), FolderIcon::Inboxes),
+            (Place::Unified(UnifiedFolder::INBOX), i18n::folder_role(FolderRole::Inbox), FolderIcon::Role(FolderRole::Inbox)),
             (Place::Unified(unified_sent.clone()), i18n::folder_role(FolderRole::Sent), FolderIcon::Role(FolderRole::Sent)),
             (Place::Unified(unified_work.clone()), "Work".into(), FolderIcon::Label),
             (Place::Unified(unified_2026.clone()), "2026".into(), FolderIcon::Folder),
@@ -619,37 +620,18 @@ mod tests {
             (Place::Folder(sent), i18n::folder_role(FolderRole::Sent), FolderIcon::Role(FolderRole::Sent)),
             (Place::Folder(FolderId(22)), "Work".into(), FolderIcon::Label),
             (Place::Folder(FolderId(31)), "2026".into(), FolderIcon::Folder),
-            (Place::Drafts(AccountId(1)), i18n::folder_role(FolderRole::Drafts), FolderIcon::Role(FolderRole::Drafts)),
-            (Place::Outbox(AccountId(1)), Text::key("folder.outbox"), FolderIcon::Outbox),
+            (Place::Drafts(None), i18n::folder_role(FolderRole::Drafts), FolderIcon::Role(FolderRole::Drafts)),
+            (Place::Drafts(Some(AccountId(1))), i18n::folder_role(FolderRole::Drafts), FolderIcon::Role(FolderRole::Drafts)),
+            (Place::Outbox(Some(AccountId(1))), Text::key("folder.outbox"), FolderIcon::Outbox),
         ];
         for (place, label, icon) in cases {
             assert_eq!(place.label(&accounts), Some(label), "{place:?}");
             assert_eq!(place.icon(&accounts), icon, "{place:?}");
         }
-        assert_eq!(
-            Place::Unified(unified_sent)
-                .folders(&accounts)
-                .iter()
-                .map(|f| f.id)
-                .collect::<Vec<_>>(),
-            [FolderId(12)]
-        );
-        assert_eq!(
-            Place::Unified(unified_work)
-                .folders(&accounts)
-                .iter()
-                .map(|f| f.id)
-                .collect::<Vec<_>>(),
-            [FolderId(22)]
-        );
-        assert_eq!(
-            Place::Unified(unified_2026)
-                .folders(&accounts)
-                .iter()
-                .map(|f| f.id)
-                .collect::<Vec<_>>(),
-            [FolderId(31)]
-        );
+        for (unified, id) in [(unified_sent, 12), (unified_work, 22), (unified_2026, 31)] {
+            let folders = Place::Unified(unified).folders(&accounts);
+            assert_eq!(folders.iter().map(|f| f.id.0).collect::<Vec<_>>(), [id]);
+        }
         assert_eq!(Place::Folder(FolderId(99)).label(&accounts), None);
         assert_eq!(
             Place::Folder(FolderId(99)).icon(&accounts),

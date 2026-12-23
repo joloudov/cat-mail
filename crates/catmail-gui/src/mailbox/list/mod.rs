@@ -319,8 +319,8 @@ fn header(w: Window) -> impl IntoElement {
         w.local::<Accounts>().with(|a| {
             let accounts = a.list();
             (
-                mailbox::list_title(source.as_ref(), place.clone(), accounts),
-                mailbox::list_note(source.as_ref(), place, accounts),
+                mailbox::list_title(source.as_ref(), place.as_ref(), accounts),
+                mailbox::list_note(source.as_ref(), place.as_ref(), accounts),
             )
         })
     });

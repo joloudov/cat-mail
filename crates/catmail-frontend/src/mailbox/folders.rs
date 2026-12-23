@@ -14,7 +14,6 @@ pub enum FolderIcon {
     Role(FolderRole),
     Label,
     Folder,
-    Inboxes,
     Outbox,
 }
 
@@ -240,15 +239,14 @@ impl AccountFolders {
             .find(|node| node.selectable().is_some_and(|f| f.id == id))
     }
 
-    /// Returns the account's folders shown for `unified` in the unified list.
-    pub fn unified_folders(&self, unified: &UnifiedFolder) -> Vec<&Folder> {
-        self.folders.iter().filter(|f| unified.matches(f)).collect()
+    /// Returns the account's folders that merge into `unified`.
+    pub fn unified_folders(&self, unified: &UnifiedFolder) -> impl Iterator<Item = &Folder> {
+        unified.folders_in(&self.folders)
     }
 
-    /// Returns the folder this account is viewed from while showing `unified`, used for
-    /// label removal when moving a message (see `Source::shown_in`).
-    pub fn unified_one(&self, unified: &UnifiedFolder) -> Option<&Folder> {
-        self.unified_folders(unified).into_iter().next()
+    /// Pairs the account's folders with their unified identities ([`UnifiedFolder::each`]).
+    pub(crate) fn unified(&self) -> impl Iterator<Item = (UnifiedFolder, &Folder)> {
+        UnifiedFolder::each(&self.folders)
     }
 }
 

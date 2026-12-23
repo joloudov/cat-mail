@@ -414,7 +414,7 @@ pub fn refused_change(op: &PendingOp) -> Text {
 
 #[cfg(test)]
 mod tests {
-    use catmail_core::FolderRole;
+    use catmail_core::{FolderRole, UnifiedFolder};
 
     use super::*;
     use crate::fixtures::{account, folder, gmail, gmail_folder, message, standard};
@@ -508,13 +508,13 @@ mod tests {
         let (one, gmail) = (&accounts[0], &accounts[2]);
         #[rustfmt::skip]
         let cases = [
-            (Source::Inboxes, one, Some(11)),
-            (Source::Inboxes, gmail, Some(31)),
+            (Source::Unified(UnifiedFolder::INBOX), one, Some(11)),
+            (Source::Unified(UnifiedFolder::INBOX), gmail, Some(31)),
             (Source::Folder(FolderId(12)), one, Some(12)),
             // Folder belongs to a different account.
             (Source::Folder(FolderId(12)), gmail, None),
             (Source::Search("lunch".into()), one, None),
-            (Source::Drafts(one.account.id), one, None),
+            (Source::Drafts(Some(one.account.id)), one, None),
         ];
         for (source, entry, expected) in cases {
             let shown_in = source.shown_in(entry);
@@ -526,7 +526,7 @@ mod tests {
             );
         }
         let inbox = gmail.folders.with_role(FolderRole::Inbox).unwrap();
-        let each = Source::Inboxes.shown_in_each(&accounts);
+        let each = Source::Unified(UnifiedFolder::INBOX).shown_in_each(&accounts);
         assert_eq!(each.get(&AccountId(3)), Some(&inbox.id));
         assert_eq!(each.len(), 3);
         assert!(

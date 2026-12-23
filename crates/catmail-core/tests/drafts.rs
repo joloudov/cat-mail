@@ -159,6 +159,27 @@ async fn deleting_or_sending_a_draft_deletes_its_copy() {
     assert_eq!(sent_folder, 1);
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn every_accounts_drafts_are_listed_together_newest_first() {
+    let env = synced_env(state()).await;
+    let bobs = ServerState::new("bob", "pw");
+    let (_other, bob) = env.add_fake_account(bobs, "bob@example.org").await;
+    let first = env.draft("one").await;
+    let second = env.draft("two").await;
+    // The older draft goes to the other account.
+    let senders = env.client.draft_senders(first).await.unwrap();
+    env.client
+        .update_draft(first, DraftChanges::all(senders[1].id, content("one")))
+        .await
+        .unwrap();
+    let drafts = env.client.list_drafts(None).await.unwrap();
+    let newest_first = drafts.is_sorted_by_key(|d| std::cmp::Reverse((d.updated_at, d.id)));
+    assert!(newest_first, "{drafts:?}");
+    let mut listed: Vec<_> = drafts.iter().map(|d| (d.id, d.account_id)).collect();
+    listed.sort_by_key(|(id, _)| id.0);
+    assert_eq!(listed, [(first, bob), (second, env.account)]);
+}
+
 /// Sent as another account's identity, a new message moves to that account, its copy
 /// with it.
 #[tokio::test(flavor = "multi_thread")]
@@ -195,7 +216,7 @@ async fn a_draft_sent_from_another_account_moves_there() {
     );
     assert!(
         env.client
-            .list_drafts(env.account)
+            .list_drafts(Some(env.account))
             .await
             .unwrap()
             .is_empty()
@@ -745,7 +766,7 @@ async fn a_forward_carries_the_message_its_attachments_and_images() {
         "{html}"
     );
     assert_eq!(
-        env.client.list_drafts(env.account).await.unwrap(),
+        env.client.list_drafts(Some(env.account)).await.unwrap(),
         [(&draft).into()]
     );
 
@@ -999,7 +1020,14 @@ async fn the_parts_an_answer_needs_are_fetched_together() {
         .forward(id, None, Forwarding::default(), Vec::new())
         .await
         .unwrap_err();
-    assert_eq!(env.client.list_drafts(env.account).await.unwrap().len(), 1);
+    assert_eq!(
+        env.client
+            .list_drafts(Some(env.account))
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
     let attachments = env
         .client
         .get_message(id)
@@ -1139,7 +1167,7 @@ async fn a_forward_without_its_attachment_leaves_no_draft() {
         .unwrap_err();
     assert!(
         env.client
-            .list_drafts(env.account)
+            .list_drafts(Some(env.account))
             .await
             .unwrap()
             .is_empty()
@@ -1181,7 +1209,7 @@ async fn answers_are_made_with_the_users_text_and_recipients() {
     );
     assert!(
         env.client
-            .list_drafts(env.account)
+            .list_drafts(Some(env.account))
             .await
             .unwrap()
             .is_empty()
@@ -1298,7 +1326,7 @@ async fn a_forward_as_an_attachment_carries_the_message_as_it_is() {
     assert_eq!(env.fake.state().received("FETCH"), fetches);
     assert!(
         env.client
-            .list_drafts(env.account)
+            .list_drafts(Some(env.account))
             .await
             .unwrap()
             .is_empty()

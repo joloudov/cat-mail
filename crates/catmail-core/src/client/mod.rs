@@ -611,8 +611,8 @@ impl MailClient {
         .await
     }
 
-    /// Lists a merged page of messages in every account's folder that matches `folder`
-    /// ([`UnifiedFolder`]), paged like [`list_messages`](Self::list_messages).
+    /// Lists a merged page of messages in every account's folders that merge into `folder`
+    /// ([`UnifiedFolder::folders_in`]), paged like [`list_messages`](Self::list_messages).
     pub async fn list_unified(
         &self,
         folder: UnifiedFolder,
@@ -621,13 +621,8 @@ impl MailClient {
         self.read(move |db| {
             let mut folders = Vec::new();
             for account in db.accounts().list()? {
-                folders.extend(
-                    db.folders()
-                        .list(account.id)?
-                        .into_iter()
-                        .filter(|f| folder.matches(f))
-                        .map(|f| f.id),
-                );
+                let all = db.folders().list(account.id)?;
+                folders.extend(folder.folders_in(&all).map(|f| f.id));
             }
             db.messages().list_merged(&folders, &query)
         })
@@ -1066,10 +1061,10 @@ impl MailClient {
         self.read(move |db| db.drafts().get(id)).await
     }
 
-    /// Lists `account`'s editable drafts most recently modified first, without body HTML
-    /// (use [`get_draft`](Self::get_draft) for full content, or
-    /// [`list_outbox`](Self::list_outbox) for queued sends).
-    pub async fn list_drafts(&self, account: AccountId) -> Result<Vec<DraftSummary>> {
+    /// Lists editable drafts of `account` (or all accounts when `None`) most recently
+    /// modified first, without body HTML (use [`get_draft`](Self::get_draft) for full
+    /// content, or [`list_outbox`](Self::list_outbox) for queued sends).
+    pub async fn list_drafts(&self, account: Option<AccountId>) -> Result<Vec<DraftSummary>> {
         self.read(move |db| db.drafts().list(account)).await
     }
 
