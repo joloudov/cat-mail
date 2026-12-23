@@ -102,6 +102,12 @@ pub fn keys_unless_asked(w: Window, bind: impl Fn() + 'static) {
     });
 }
 
+/// Whether the window's confirmation or notice ([`confirmed`], [`told`]) is open and must be
+/// answered before a dialog would cover it.
+pub fn question_open(w: Window) -> bool {
+    asking::<Question>(w)
+}
+
 /// Standard toggle switch used by boolean settings.
 pub fn switch_(
     checked: impl Fn() -> bool + Copy + 'static,

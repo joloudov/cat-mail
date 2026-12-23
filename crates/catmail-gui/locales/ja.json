@@ -544,6 +544,7 @@
   "tray.sync_now": "今すぐ同期",
   "tray.quit": "終了",
 
+  "menu.settings": "設定…",
   "menu.edit": "編集",
   "menu.window": "ウインドウ",
   "menu.check_for_updates": "アップデートを確認…",

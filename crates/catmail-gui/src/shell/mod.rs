@@ -266,7 +266,8 @@ fn stop_serving_agents() {
     }
 }
 
-/// Pending UI requests from the tray or notifications, plus the last viewed mailbox location.
+/// Pending UI requests from the tray, notifications or the macOS application menu, plus the last
+/// viewed mailbox location.
 static ASKS: Mutex<Asks> = Mutex::new(Asks::new());
 
 fn ask(ask: Ask) {
@@ -288,6 +289,15 @@ pub fn show_at(to: Option<Destination>) {
     if let Some(to) = to {
         ask(Ask::GoTo(to));
     }
+    in_app(|| app::show(None));
+}
+
+/// Opens or focuses the main window and shows the Settings dialog. Used by the macOS
+/// application menu in addition to the shared Ctrl+, / Cmd+, shortcut (and by tests on every
+/// platform).
+#[cfg(any(target_os = "macos", test))]
+pub fn show_settings() {
+    ask(Ask::Settings);
     in_app(|| app::show(None));
 }
 

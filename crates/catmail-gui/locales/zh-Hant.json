@@ -544,6 +544,7 @@
   "tray.sync_now": "立即同步",
   "tray.quit": "結束",
 
+  "menu.settings": "設定…",
   "menu.edit": "編輯",
   "menu.window": "視窗",
   "menu.check_for_updates": "檢查更新…",

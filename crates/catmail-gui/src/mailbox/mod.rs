@@ -135,7 +135,7 @@ fn mailbox(w: Window) -> impl IntoElement {
     effect(move || reader::follow_selection(w));
     // Remember the selected place so the next main window reopens here.
     effect(move || shell::left_at(w.local::<SelectedPlace>().with(|s| s.0.clone())));
-    // Handle tray and notification requests queued before or arriving after the mailbox opens.
+    // Handle requests ([`Ask`]) queued before or arriving after the mailbox opens.
     let (asked, mut asks) = shell::follow_asks();
     for ask in asked {
         on_ask(w, ask);
@@ -186,6 +186,8 @@ fn on_ask(w: Window, ask: Ask) {
     match ask {
         Ask::GoTo(to) => sidebar::go_to(w, to),
         Ask::Compose => sidebar::compose(w),
+        Ask::Settings if !form::question_open(w) => settings::open(w),
+        Ask::Settings => {}
     }
 }
 
