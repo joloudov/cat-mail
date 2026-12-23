@@ -17,7 +17,8 @@ all-features = true
 [advisories]
 # Vulnerabilities, unsound and unmaintained crates all fail the check. An advisory that
 # doesn't affect us goes here with the reason, and is revisited when its crate updates.
-# unsound only covers direct dependencies by default; unmaintained already covers all.
+# By default both only cover direct dependencies (unmaintained since cargo-deny 0.22).
+unmaintained = "all"
 unsound = "all"
 ignore = [
     # zbus_names, zvariant and zvariant_derive were merged into zbus 6; we use zbus 5
