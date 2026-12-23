@@ -359,7 +359,8 @@ fn holds(folders: &[Folder], folder: &Folder, special: impl Fn(&Folder) -> bool)
 
 /// Returns the canonical folder for `role` (used for Delete, Archive, and Sent). When
 /// multiple folders share a role, picks the selectable one with the lowest ID, matching
-/// `Folders::by_role`.
+/// `Folders::by_role`. Includes Gmail labels hidden from IMAP ([`Folder::listed`]), which
+/// messages still have; `Folders::by_role`, used to name mailboxes to the server, does not.
 pub fn special_folder(folders: &[Folder], role: FolderRole) -> Option<&Folder> {
     folders
         .iter()

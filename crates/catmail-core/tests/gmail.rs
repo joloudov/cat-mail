@@ -478,6 +478,57 @@ async fn a_system_label_shown_again_gets_its_messages() {
     assert_eq!(env.subjects("[Gmail]/Important").await, ["two"]);
 }
 
+/// Sent and Drafts hidden from IMAP before the account was added: their messages aren't taken
+/// for archived ones, and no drafts are uploaded to a mailbox that can't be opened.
+#[tokio::test(flavor = "multi_thread")]
+async fn messages_of_hidden_sent_and_drafts_are_not_archived() {
+    let mut state = gmail();
+    let all = state.all_mail();
+    for (subject, label) in [("sent", "\\Sent"), ("written", "\\Draft")] {
+        let uid = all.append_simple(subject);
+        all.set_labels(uid, &[label]);
+    }
+    let (hidden, shown): (Vec<_>, Vec<_>) = std::mem::take(&mut state.mailboxes)
+        .into_iter()
+        .partition(|m| ["[Gmail]/Sent Mail", "[Gmail]/Drafts"].contains(&m.name.as_str()));
+    assert_eq!(hidden.len(), 2);
+    state.mailboxes = shown;
+    let env = synced_env(state).await;
+    // An only account has no unread count of what is archived.
+    env.add_fake_account(ServerState::new("bob", "pw"), "bob@example.com")
+        .await;
+
+    let archived = async || {
+        let query = ListQuery::new(10);
+        let page = env.client.list_unified(UnifiedFolder::ARCHIVE, query).await;
+        let subjects: Vec<_> = (page.unwrap().into_iter())
+            .filter_map(|m| m.subject)
+            .collect();
+        let accounts = env.client.overview().await.unwrap();
+        (subjects, accounts[0].gathered_unread.archived)
+    };
+    assert_eq!(archived().await, (vec!["two".to_owned()], 1));
+
+    let content = common::to_bob("local", "");
+    env.client
+        .create_draft(env.account, None, content, Vec::new())
+        .await
+        .unwrap();
+    env.replay().await;
+    assert_eq!(env.fake.state().received("APPEND"), 0);
+    let drafts = (vec!["local".to_owned()], vec!["written".to_owned()]);
+    assert_eq!(env.drafts_listed().await, drafts);
+
+    // Shown again, they are the mailboxes listed, and drafts can be uploaded.
+    env.fake.state().mailboxes.extend(hidden);
+    env.client.sync_account(env.account).await.unwrap();
+    assert_eq!(env.subjects("[Gmail]/Sent Mail").await, ["sent"]);
+    assert_eq!(archived().await, (vec!["two".to_owned()], 1));
+    env.replay().await;
+    assert_eq!(env.fake.state().received("APPEND"), 1);
+    assert_eq!(env.drafts_listed().await, drafts);
+}
+
 /// A message moved while the sync looks again at the locations (from Spam to All Mail,
 /// once All Mail was looked at): it vanished during that look, so it is looked for once
 /// more rather than deleted.
