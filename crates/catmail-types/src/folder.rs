@@ -130,7 +130,7 @@ pub enum UnifiedFolder {
         /// Role of the nearest role folder above, which `path` is relative to, so
         /// `Archive/2026` merges with `Archives/2026`. `None` at the top level, which
         /// includes subfolders of INBOX (some servers put every folder there) and of
-        /// Drafts (whose row lists the local drafts instead).
+        /// Drafts (whose row lists drafts, not the folder).
         under: Option<FolderRole>,
         /// Path segments, never empty.
         path: Vec<String>,

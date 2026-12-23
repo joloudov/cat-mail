@@ -1,6 +1,7 @@
 use catmail_types::{
     AccountId, BlobHash, Draft, DraftAttachment, DraftAttachmentId, DraftBody, DraftContent,
-    DraftId, DraftSummary, FolderId, FolderRole, Identity, IdentityId, MessageId, OutboxId, Quote,
+    DraftId, DraftSummary, Folder, FolderId, FolderRole, Identity, IdentityId, MessageId, OutboxId,
+    Quote,
 };
 use std::collections::HashSet;
 
@@ -92,6 +93,15 @@ pub struct DraftUpload {
     /// `Message-ID` of the uploaded message without angle brackets.
     pub message_id: String,
     pub revision: i64,
+}
+
+/// Server copies a settled upload leaves to be deleted (see [`Drafts::uploaded`]).
+#[derive(Debug, Default)]
+pub(crate) struct Superseded {
+    /// `(folder, uidvalidity, uid)` of each copy.
+    pub copies: Vec<(FolderId, u32, u32)>,
+    /// `Message-ID`s no draft's current copy has.
+    pub message_ids: Vec<String>,
 }
 
 /// Draft snapshot prepared for building and sending a message.
@@ -234,6 +244,50 @@ impl<'c> Drafts<'c> {
             )?
             .query_row([account.0], |row| row.get(0))?;
         Ok(n as usize)
+    }
+
+    /// Returns the messages `folder` (the account's Drafts folder) lists that are copies of
+    /// local drafts, including those being sent and those only waiting to be deleted.
+    ///
+    /// A draft's copy is told by its location, so a version another client saved under the
+    /// same `Message-ID` isn't taken for it. On Gmail the location is a UID of the Drafts
+    /// label while the message is stored in `All Mail`, and an unsettled upload has no known
+    /// location: those are told by the `Message-ID`, which every upload gets anew.
+    pub fn copies(&self, folder: &Folder) -> Result<HashSet<MessageId>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT m.id FROM drafts d
+             JOIN folders f ON f.id = d.remote_folder_id AND f.uidvalidity = d.remote_uidvalidity
+             JOIN messages m ON m.folder_id = f.id AND m.uid = d.remote_uid
+             WHERE d.account_id = :account AND d.remote_folder_id = :folder
+             UNION
+             SELECT m.id FROM (
+                 SELECT remote_message_id AS message_id_hdr FROM drafts
+                 WHERE account_id = :account AND remote_folder_id = :folder AND :label
+                 UNION
+                 SELECT message_id_hdr FROM draft_uploads
+                 WHERE account_id = :account AND folder_id = :folder
+             ) copy
+             JOIN messages m ON m.account_id = :account AND m.message_id_hdr = copy.message_id_hdr
+             WHERE m.folder_id = :folder
+                OR (m.folder_id IN all_mail
+                    AND EXISTS (SELECT 1 FROM message_labels
+                                WHERE message_id = m.id AND folder_id = :folder))",
+        )?;
+        let rows = stmt.query_map(
+            named_params! {
+                ":account": folder.account_id.0,
+                ":folder": folder.id.0,
+                ":label": folder.is_label(),
+            },
+            |r| Ok(MessageId(r.get(0)?)),
+        )?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Counts the messages in `folder` (the account's Drafts folder) that aren't
+    /// [`copies`](Self::copies) of local drafts: those written in other clients.
+    pub fn count_from_elsewhere(&self, folder: &Folder) -> Result<usize> {
+        Ok((folder.total_count as usize).saturating_sub(self.copies(folder)?.len()))
     }
 
     pub fn snapshot(&self, id: DraftId) -> Result<Option<DraftSnapshot>> {
@@ -449,7 +503,7 @@ impl<'c> Drafts<'c> {
     /// `Message-ID` (empty if `APPEND` did not succeed).
     ///
     /// Keeps the highest UID as the draft's server copy and returns all other UIDs (plus any
-    /// replaced copy in the same `UIDVALIDITY`) as `(folder, uidvalidity, uid)` for deletion.
+    /// replaced copy in the same `UIDVALIDITY`) for deletion.
     /// If the replaced copy was from another generation, queues it for `Message-ID` cleanup
     /// via [`orphan_copy`](Self::orphan_copy). If the draft was deleted or already has a newer
     /// copy, returns all `uids` for deletion.
@@ -458,7 +512,7 @@ impl<'c> Drafts<'c> {
         upload: &DraftUpload,
         uidvalidity: u32,
         uids: &[u32],
-    ) -> Result<Vec<(FolderId, u32, u32)>> {
+    ) -> Result<Superseded> {
         let draft = self.end_upload(upload)?;
         let mut delete: Vec<(FolderId, u32, u32)> = uids
             .iter()
@@ -470,12 +524,16 @@ impl<'c> Drafts<'c> {
             Some(draft) => self
                 .conn
                 .query_row(
-                    "SELECT remote_folder_id, remote_uidvalidity, remote_uid, remote_revision
+                    "SELECT remote_folder_id, remote_uidvalidity, remote_uid, remote_revision,
+                            remote_message_id
                      FROM drafts WHERE id = ?1",
                     [draft.0],
                     |r| {
                         let copy = match r.get::<_, Option<i64>>(0)? {
-                            Some(folder) => Some((FolderId(folder), r.get(1)?, r.get(2)?)),
+                            Some(folder) => {
+                                let at = (FolderId(folder), r.get(1)?, r.get(2)?);
+                                Some((at, r.get::<_, String>(4)?))
+                            }
                             None => None,
                         };
                         Ok((draft, copy, r.get::<_, Option<i64>>(3)?))
@@ -484,12 +542,16 @@ impl<'c> Drafts<'c> {
                 .optional()?,
             None => None,
         };
+        let mut message_ids = Vec::new();
         if let Some((draft, copy, revision)) = current
             && revision.is_none_or(|r| r <= upload.revision)
             && let Some((_, _, uid)) = delete.pop()
         {
             match copy {
-                Some(copy) if copy.0 == upload.folder && copy.1 == uidvalidity => delete.push(copy),
+                Some((at, message_id)) if at.0 == upload.folder && at.1 == uidvalidity => {
+                    delete.push(at);
+                    message_ids.push(message_id);
+                }
                 Some(_) => self.orphan_copy(draft)?,
                 None => {}
             }
@@ -508,8 +570,13 @@ impl<'c> Drafts<'c> {
                     upload.message_id,
                     upload.revision
                 ])?;
+        } else if !uids.is_empty() {
+            message_ids.push(upload.message_id.clone());
         }
-        Ok(delete)
+        Ok(Superseded {
+            copies: delete,
+            message_ids,
+        })
     }
 
     /// Drops server-copy tracking in `folder` for generations other than `keep` (`None`

@@ -429,6 +429,7 @@ mod tests {
                 gmail_folder(32, 3, "All Mail"),
                 gmail_folder(33, 3, "Trash"),
                 gmail_folder(34, 3, "Work"),
+                gmail_folder(35, 3, "Drafts"),
             ],
         );
         vec![standard(1), account(2, vec![folder(21, 2, "INBOX")]), gmail]
@@ -503,6 +504,28 @@ mod tests {
     }
 
     #[test]
+    fn moving_another_clients_draft_on_gmail_takes_it_out_of_drafts() {
+        let accounts = accounts();
+        let (all_mail, work, drafts) = (FolderId(32), FolderId(34), FolderId(35));
+        let mut draft = message(1, 3, 32);
+        draft.labels = vec![drafts];
+        let messages = [draft];
+        let listed = Source::Drafts(Some(AccountId(3)));
+        let change = movable(&messages, &accounts, Some(&listed), work);
+        assert_eq!(
+            change.op,
+            Op::Move {
+                shown_in: Some(drafts),
+                to: work
+            }
+        );
+        let targets = move_targets(&messages, &accounts, Some(&listed)).unwrap();
+        let offered = |to| targets.iter().any(|(id, _)| *id == to);
+        assert!(offered(all_mail), "takes Drafts off");
+        assert!(!offered(drafts), "it is there");
+    }
+
+    #[test]
     fn a_message_is_looked_at_where_the_list_shows_it() {
         let accounts = accounts();
         let (one, gmail) = (&accounts[0], &accounts[2]);
@@ -514,7 +537,10 @@ mod tests {
             // Folder belongs to a different account.
             (Source::Folder(FolderId(12)), gmail, None),
             (Source::Search("lunch".into()), one, None),
-            (Source::Drafts(Some(one.account.id)), one, None),
+            (Source::Drafts(Some(gmail.account.id)), gmail, Some(35)),
+            (Source::Drafts(Some(one.account.id)), gmail, None),
+            (Source::Drafts(None), gmail, Some(35)),
+            (Source::Outbox(Some(gmail.account.id)), gmail, None),
         ];
         for (source, entry, expected) in cases {
             let shown_in = source.shown_in(entry);

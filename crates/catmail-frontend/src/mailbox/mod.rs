@@ -49,8 +49,8 @@ pub enum Place {
     /// Every account's folders that merge into one, such as all the inboxes.
     Unified(UnifiedFolder),
     Folder(FolderId),
-    /// Local drafts for an account, or every account if `None` (the server's Drafts folder
-    /// holds synced copies).
+    /// An account's local drafts, and those other clients left in its server Drafts folder
+    /// (which also holds copies of the local ones). Every account's if `None`.
     Drafts(Option<AccountId>),
     /// Messages waiting to be sent from an account, or from every account if `None`.
     Outbox(Option<AccountId>),
@@ -103,7 +103,7 @@ impl Place {
             })
     }
 
-    /// Returns the folders whose messages this place lists (empty for Drafts and Outbox).
+    /// Returns the folders whose messages this place lists (empty for Outbox).
     pub fn folders<'a>(&self, accounts: &'a [AccountEntry]) -> Vec<&'a Folder> {
         match self {
             Place::Unified(unified) => accounts
@@ -115,7 +115,12 @@ impl Place {
                 .find_map(|a| a.folders.find(*id)?.selectable())
                 .into_iter()
                 .collect(),
-            Place::Drafts(_) | Place::Outbox(_) => Vec::new(),
+            Place::Drafts(account) => accounts
+                .iter()
+                .filter(|a| account.is_none_or(|id| id == a.account.id))
+                .filter_map(|a| a.folders.with_role(FolderRole::Drafts))
+                .collect(),
+            Place::Outbox(_) => Vec::new(),
         }
     }
 
@@ -182,7 +187,7 @@ pub enum Source {
     Unified(UnifiedFolder),
     Folder(FolderId),
     Search(String),
-    /// Local drafts for an account, or every account if `None`.
+    /// Drafts of an account, or every account if `None` (see [`Place::Drafts`]).
     Drafts(Option<AccountId>),
     /// Outbox of an account, or of every account if `None`.
     Outbox(Option<AccountId>),
@@ -209,12 +214,17 @@ impl Source {
 
     /// Returns the folder context in which `entry`'s messages are viewed from this source.
     /// On Gmail, moving a message to another label removes this label, and message rows
-    /// omit it from their label pills. Returns `None` for searches, drafts, and outbox.
+    /// omit it from their label pills. Returns `None` for searches and the outbox.
     pub fn shown_in(&self, entry: &AccountEntry) -> Option<FolderId> {
         match self {
             Source::Unified(unified) => entry.folders.unified_folders(unified).next().map(|f| f.id),
             Source::Folder(id) => entry.folders.get(*id).map(|f| f.id),
-            Source::Search(_) | Source::Drafts(_) | Source::Outbox(_) => None,
+            // Other clients' drafts are messages in the account's Drafts folder.
+            Source::Drafts(account) => (account.is_none_or(|id| id == entry.account.id))
+                .then(|| entry.folders.with_role(FolderRole::Drafts))
+                .flatten()
+                .map(|f| f.id),
+            Source::Search(_) | Source::Outbox(_) => None,
         }
     }
 
@@ -270,6 +280,7 @@ pub struct AccountEntry {
     /// Sender identities for this account, with the default identity first.
     pub identities: Vec<Identity>,
     pub folders: AccountFolders,
+    /// Drafts listed in [`Place::Drafts`]: local ones and those of other clients.
     pub drafts: usize,
     /// Messages waiting to be sent (sent entries are removed from the outbox).
     pub outbox: Vec<OutboxEntry>,
@@ -282,7 +293,7 @@ impl AccountEntry {
             account: overview.account,
             identities: overview.identities,
             folders: AccountFolders::new(overview.folders),
-            drafts: overview.drafts,
+            drafts: overview.drafts + overview.server_drafts,
             outbox: overview.outbox,
             status,
         }
@@ -591,6 +602,31 @@ mod tests {
         // identity's password prompt.
         entry.status.send = vec![send(1, ErrorKind::Auth), send(2, ErrorKind::Auth)];
         assert_eq!(remedy(&entry), Some(own));
+    }
+
+    #[test]
+    fn drafts_list_the_messages_of_the_drafts_folder() {
+        let drafts = folder(15, 1, "Drafts");
+        let accounts = [
+            account(1, vec![folder(11, 1, "INBOX"), drafts]),
+            standard(2),
+            account(3, vec![folder(35, 3, "Drafts")]),
+        ];
+        let folders = |id| -> Vec<_> {
+            let folders = Place::Drafts(id).folders(&accounts);
+            folders.iter().map(|f| f.id).collect()
+        };
+        assert_eq!(folders(Some(AccountId(1))), [FolderId(15)]);
+        assert!(
+            folders(Some(AccountId(2))).is_empty(),
+            "no Drafts folder on the server"
+        );
+        assert_eq!(folders(None), [FolderId(15), FolderId(35)]);
+        assert!(
+            Place::Outbox(Some(AccountId(1)))
+                .folders(&accounts)
+                .is_empty()
+        );
     }
 
     #[test]

@@ -15,7 +15,7 @@
   `Place::Inboxes` / `Source::Inboxes` 也随之去掉，Inbox 就是按角色合并的一个统一文件夹。
 - Gmail 的 All Mail 不并进 Archive：它包含收件箱和已发送的邮件，归档只是去掉 `\Inbox`，所以单独一行。Gmail 上
   “已归档”没有对应的文件夹，要列出来得按标签排除着查询，这次没做。
-- Drafts 列所有账户的本机草稿（`Place::Drafts(None)`），不是服务器上的 Drafts 文件夹；Outbox 同样合并各账户的
+- Drafts 列所有账户的草稿（`Place::Drafts(None)`），和账户里的一样合并本机草稿和其他客户端留在服务器上的；Outbox 同样合并各账户的
   （`Place::Outbox(None)`），账户折叠时也看得到发送失败的提示。
 - 统一身份放在 `catmail-types` 的 `UnifiedFolder`：`Role` 按角色合并；`Path` 用“最近的角色祖先 + 相对路径”合并，
   路径按段存，与各服务器的分隔符无关；`Label` 是 Gmail 用户标签，单独收在 Labels 下，不和同名文件夹合并。只用
@@ -27,9 +27,9 @@
 ## 方案
 
 - `catmail-types/src/folder.rs`：`UnifiedFolder::{each,folders_in,parent,leaf,key}` 及单元测试。
-- `catmail-core/src/client/mod.rs`：`list_unified`（复用 store 的 `list_merged`）；`list_drafts` 和
-  `list_outbox` 一样收 `Option<AccountId>`；`tests/folders.rs`
-  用两个分隔符不同的假服务器验证合并，`tests/drafts.rs` 验证所有账户的草稿按时间排在一起。
+- `catmail-core/src/client/mod.rs`：`list_unified`（复用 store 的 `list_merged`）；`list_drafts`、
+  `list_server_drafts` 和 `list_outbox` 一样收 `Option<AccountId>`；`tests/folders.rs`
+  用两个分隔符不同的假服务器验证合并，`tests/drafts.rs` 验证所有账户的草稿排在一起。
 - `catmail-frontend`：`mailbox/sidebar.rs` 的 `Merged` 把所有账户的文件夹扫描一遍、按身份分组，`row_above` 一处决定
   每个统一文件夹列在哪一行下面，建树和 `Folds::reveal`（跳转时展开所在的账户或各级行）都用它；`refresh.rs` 让统一
   文件夹和所有草稿在账户增删时重读。

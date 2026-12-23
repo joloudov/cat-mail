@@ -86,6 +86,7 @@ pub fn overview(id: i64, folders: Vec<Folder>) -> AccountOverview {
         folders,
         identities: Vec::new(),
         drafts: 0,
+        server_drafts: 0,
         outbox: Vec::new(),
     }
 }

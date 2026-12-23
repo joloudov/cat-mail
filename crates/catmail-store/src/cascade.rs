@@ -173,6 +173,11 @@ impl Db<'_> {
     /// `Message-ID`; empty if `APPEND` did not succeed). Keeps the newest UID as the draft's
     /// server copy and queues older UIDs and any replaced copy for deletion (see
     /// `Drafts::uploaded`). Returns the affected folders and ops.
+    ///
+    /// Queuing a deletion takes the message off the local list at once, except on Gmail:
+    /// there the UID is one of the Drafts label, and the message stays in `All Mail` until a
+    /// sync finds it gone. Taking the label off meanwhile keeps an old copy from being listed
+    /// as a draft of another client.
     pub fn settle_draft_upload(
         &self,
         upload: &DraftUpload,
@@ -182,8 +187,13 @@ impl Db<'_> {
     ) -> Result<Touched> {
         let ops = self.ops();
         let mut touched = Touched::new();
-        for (folder, uidvalidity, uid) in self.drafts().uploaded(upload, uidvalidity, uids)? {
+        let superseded = self.drafts().uploaded(upload, uidvalidity, uids)?;
+        for (folder, uidvalidity, uid) in superseded.copies {
             touched.merge(ops.delete_on_server(upload.account, folder, uidvalidity, uid, now)?);
+        }
+        for message_id in superseded.message_ids {
+            self.messages()
+                .take_label_off(upload.account, upload.folder, &message_id)?;
         }
         Ok(touched)
     }

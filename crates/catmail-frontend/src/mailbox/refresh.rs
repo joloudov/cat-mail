@@ -174,7 +174,10 @@ mod tests {
             (Some(Event::FoldersChanged { account }), Some(search.clone()), BOTH),
             (Some(messages.clone()), Some(Source::Folder(folder)), BOTH),
             (Some(messages.clone()), Some(Source::Folder(elsewhere)), SIDEBAR),
-            (Some(messages.clone()), Some(Source::Drafts(Some(account))), SIDEBAR),
+            // Drafts other clients left on the server are listed with the local ones.
+            (Some(messages.clone()), Some(Source::Drafts(Some(account))), BOTH),
+            (Some(messages.clone()), Some(Source::Drafts(None)), BOTH),
+            (Some(Event::MessagesChanged { account, folder: elsewhere }), Some(Source::Drafts(Some(account))), SIDEBAR),
             (Some(messages.clone()), None, SIDEBAR),
             // Search results include every account.
             (Some(Event::MessagesChanged { account: other, folder: elsewhere }), Some(search.clone()), BOTH),
@@ -207,6 +210,7 @@ mod tests {
             let folders = match shown {
                 Some(Source::Folder(id)) => vec![id],
                 Some(Source::Unified(_)) => vec![folder, inbox],
+                Some(Source::Drafts(_)) => vec![folder],
                 _ => Vec::new(),
             };
             assert_eq!(

@@ -83,6 +83,54 @@ fn subjects(drafts: &[(String, Vec<String>)]) -> Vec<&str> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn server_drafts_from_other_clients_are_listed_without_local_copies() {
+    let mut state = state();
+    state
+        .mailbox_mut("Drafts")
+        .append_text("From phone", "Written elsewhere\r\n");
+    let env = synced_env(state).await;
+    assert_eq!(
+        env.drafts_listed().await,
+        (vec![], vec!["From phone".into()])
+    );
+
+    let id = env.draft("Local").await;
+    env.replay().await;
+    env.client.sync_account(env.account).await.unwrap();
+    // The uploaded copy is shown by its editable local row, not listed again as a message.
+    assert!(env.on_server(id).await);
+    assert_eq!(env.messages("Drafts").await.len(), 2);
+    let both = (vec!["Local".into()], vec!["From phone".into()]);
+    assert_eq!(env.drafts_listed().await, both);
+    let overview = env.client.overview().await.unwrap();
+    assert_eq!((overview[0].drafts, overview[0].server_drafts), (1, 1));
+}
+
+/// The copy outlives its draft until the next upload pass, which offline may be long.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_draft_deleted_or_sent_is_not_listed_as_another_clients() {
+    let env = synced_env(state()).await;
+    let deleted = env.draft("deleted").await;
+    let sent = env.draft("sent").await;
+    env.replay().await;
+    env.client.sync_account(env.account).await.unwrap();
+    assert_eq!(env.messages("Drafts").await.len(), 2);
+
+    env.client.delete_draft(deleted).await.unwrap();
+    assert_eq!(env.drafts_listed().await, (vec!["sent".into()], vec![]));
+
+    env.client.send_draft(sent).await.unwrap();
+    assert_eq!(env.drafts_listed().await, (vec![], vec![]), "being sent");
+    env.flush().await;
+    assert_eq!(env.drafts_listed().await, (vec![], vec![]));
+    assert_eq!(env.messages("Drafts").await.len(), 2, "not deleted yet");
+
+    env.replay().await;
+    assert_eq!(env.drafts_listed().await, (vec![], vec![]));
+    assert!(env.messages("Drafts").await.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn each_change_replaces_the_copy_on_the_server() {
     let env = synced_env(state()).await;
     let id = env.draft("one").await;
@@ -178,6 +226,28 @@ async fn every_accounts_drafts_are_listed_together_newest_first() {
     let mut listed: Vec<_> = drafts.iter().map(|d| (d.id, d.account_id)).collect();
     listed.sort_by_key(|(id, _)| id.0);
     assert_eq!(listed, [(first, bob), (second, env.account)]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn every_accounts_server_drafts_are_listed_together() {
+    let with_draft = |user, subject: &str| {
+        let mut state = ServerState::new(user, "pw");
+        let mut drafts = FakeMailbox::new("Drafts").with_attribute("\\Drafts");
+        drafts.append_simple(subject);
+        state.mailboxes.push(drafts);
+        state
+    };
+    let env = synced_env(with_draft("alice", "alice's")).await;
+    let bobs = with_draft("bob", "bob's");
+    let (_other, bob) = env.add_fake_account(bobs, "bob@example.org").await;
+    let listed = async |account| {
+        let drafts = env.client.list_server_drafts(account).await.unwrap();
+        let mut subjects: Vec<_> = drafts.into_iter().filter_map(|m| m.subject).collect();
+        subjects.sort();
+        subjects
+    };
+    assert_eq!(listed(Some(bob)).await, ["bob's"]);
+    assert_eq!(listed(None).await, ["alice's", "bob's"]);
 }
 
 /// Sent as another account's identity, a new message moves to that account, its copy

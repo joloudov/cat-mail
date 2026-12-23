@@ -183,10 +183,12 @@ impl MailClient {
             for account in db.accounts().list()? {
                 let (own, rest) = outbox.into_iter().partition(|e| e.account_id == account.id);
                 outbox = rest;
+                let folders = db.folders().list(account.id)?;
                 accounts.push(AccountOverview {
                     identities: db.identities().list(account.id)?,
-                    folders: db.folders().list(account.id)?,
                     drafts: db.drafts().count(account.id)?,
+                    server_drafts: server_drafts(db, &folders)?,
+                    folders,
                     outbox: own,
                     account,
                 });
@@ -1068,9 +1070,42 @@ impl MailClient {
         self.read(move |db| db.drafts().list(account)).await
     }
 
-    /// Returns the count of editable drafts returned by [`list_drafts`](Self::list_drafts).
+    /// Lists the drafts of `account` (or all accounts when `None`) written in other clients,
+    /// newest first: the messages in the server Drafts folder that aren't copies of local
+    /// drafts (`Drafts::copies`).
+    pub async fn list_server_drafts(
+        &self,
+        account: Option<AccountId>,
+    ) -> Result<Vec<MessageSummary>> {
+        self.read(move |db| {
+            let accounts = match account {
+                Some(account) => vec![account],
+                None => db.accounts().list()?.iter().map(|a| a.id).collect(),
+            };
+            let mut listed = Vec::new();
+            for account in accounts {
+                let folders = db.folders().list(account)?;
+                let Some(folder) = special_folder(&folders, FolderRole::Drafts) else {
+                    continue;
+                };
+                let copies = db.drafts().copies(folder)?;
+                let messages = db.messages().list(folder.id, &ListQuery::new(u32::MAX))?;
+                listed.extend(messages.into_iter().filter(|m| !copies.contains(&m.id)));
+            }
+            listed.sort_by_key(|m| std::cmp::Reverse(m.date));
+            Ok(listed)
+        })
+        .await
+    }
+
+    /// Counts what [`list_drafts`](Self::list_drafts) and
+    /// [`list_server_drafts`](Self::list_server_drafts) return together.
     pub async fn count_drafts(&self, account: AccountId) -> Result<usize> {
-        self.read(move |db| db.drafts().count(account)).await
+        self.read(move |db| {
+            let folders = db.folders().list(account)?;
+            Ok(db.drafts().count(account)? + server_drafts(db, &folders)?)
+        })
+        .await
     }
 
     /// Deletes draft `id` locally and queues deletion of its server copy.
@@ -1332,6 +1367,14 @@ fn inboxes(db: &Db<'_>) -> catmail_store::Result<Vec<Folder>> {
         inboxes.extend(special_folder(&folders, FolderRole::Inbox).cloned());
     }
     Ok(inboxes)
+}
+
+/// Counts the drafts other clients left in the Drafts folder among an account's `folders`.
+fn server_drafts(db: &Db<'_>, folders: &[Folder]) -> catmail_store::Result<usize> {
+    match special_folder(folders, FolderRole::Drafts) {
+        Some(folder) => db.drafts().count_from_elsewhere(folder),
+        None => Ok(0),
+    }
 }
 
 fn inbox_ids(db: &Db<'_>) -> catmail_store::Result<Vec<FolderId>> {

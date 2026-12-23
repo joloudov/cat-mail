@@ -201,7 +201,7 @@ pub fn select(w: Window, place: Option<Place>) {
     }
 }
 
-/// Returns the folder IDs belonging to the currently selected place (empty for Drafts and Outbox; untracked).
+/// Returns the folder IDs belonging to the currently selected place (empty for Outbox; untracked).
 pub fn shown_folders(w: Window) -> Vec<FolderId> {
     let place = w.local::<SelectedPlace>().with_untracked(|p| p.0.clone());
     let Some(place) = place else {
