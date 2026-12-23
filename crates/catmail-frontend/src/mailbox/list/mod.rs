@@ -18,7 +18,7 @@ use jiff::civil::Date;
 
 use crate::format::{self, Calendar};
 use crate::i18n::Text;
-use crate::mailbox::Source;
+use crate::mailbox::{Place, Source};
 
 pub use model::{Fetch, Line, LineKey, ListModel, Listing, Loaded, Rows, ServerSearch, Typed};
 pub use selection::Select;
@@ -102,14 +102,16 @@ pub(crate) async fn fetch(
         filter,
     };
     Ok(match source {
-        Source::Unified(folder) => page(client.list_unified(folder.clone(), query).await?),
-        Source::Folder(folder) => page(client.list_messages(*folder, query).await?),
+        Source::Place(Place::Unified(folder)) => {
+            page(client.list_unified(folder.clone(), query).await?)
+        }
+        Source::Place(Place::Folder(folder)) => page(client.list_messages(*folder, query).await?),
         Source::Search(text) => {
             let mut search = SearchQuery::paged(text.clone(), query);
             search.found_on_server = found_on_server.to_vec();
             page(client.search(search).await?)
         }
-        Source::Drafts(account) => {
+        Source::Place(Place::Drafts(account)) => {
             let drafts = client.list_drafts(*account).await?;
             let mut rows: Vec<Row> = drafts
                 .into_iter()
@@ -125,7 +127,7 @@ pub(crate) async fn fetch(
             rows.sort_by_key(|row| std::cmp::Reverse(row.date()));
             (rows, false)
         }
-        Source::Outbox(account) => {
+        Source::Place(Place::Outbox(account)) => {
             let entries = client.list_outbox(*account).await?;
             // Display newest first to match message lists.
             (entries.into_iter().rev().map(Row::Outbox).collect(), false)
@@ -311,7 +313,7 @@ pub fn dragged_label(messages: &[MessageSummary]) -> Text {
 pub fn empty_text(source: Option<&Source>, filter: FlagFilter) -> Text {
     Text::key(match source {
         None => "list.empty.no_folder",
-        Some(Source::Unified(_) | Source::Folder(_)) => match filter {
+        Some(Source::Place(Place::Unified(_) | Place::Folder(_))) => match filter {
             FlagFilter::All => "list.empty.all",
             FlagFilter::Read => "list.empty.read",
             FlagFilter::Unread => "list.empty.unread",
@@ -319,8 +321,8 @@ pub fn empty_text(source: Option<&Source>, filter: FlagFilter) -> Text {
             FlagFilter::Unflagged => "list.empty.unflagged",
         },
         Some(Source::Search(_)) => "list.empty.search",
-        Some(Source::Drafts(_)) => "list.empty.drafts",
-        Some(Source::Outbox(_)) => "list.empty.outbox",
+        Some(Source::Place(Place::Drafts(_))) => "list.empty.drafts",
+        Some(Source::Place(Place::Outbox(_))) => "list.empty.outbox",
     })
 }
 

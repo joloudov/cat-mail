@@ -418,7 +418,7 @@ mod tests {
 
     use super::*;
     use crate::fixtures::{account, folder, gmail, gmail_folder, message, standard};
-    use crate::mailbox::Source;
+    use crate::mailbox::{Place, Source};
 
     /// Account 1 has Trash (`standard(1)`), account 2 has no Trash, and account 3 is Gmail.
     fn accounts() -> Vec<AccountEntry> {
@@ -475,7 +475,7 @@ mod tests {
         let messages = [work];
         let (inbox, work) = (FolderId(31), FolderId(34));
         // Viewed in Work, moved to INBOX: removes Work; in All Mail it only adds INBOX.
-        let listed = Source::Folder(work);
+        let listed = Source::Place(Place::Folder(work));
         let change = movable(&messages, &accounts, Some(&listed), inbox);
         assert_eq!(
             (ids(&change), change.failure()),
@@ -510,7 +510,7 @@ mod tests {
         let mut draft = message(1, 3, 32);
         draft.labels = vec![drafts];
         let messages = [draft];
-        let listed = Source::Drafts(Some(AccountId(3)));
+        let listed = Source::Place(Place::Drafts(Some(AccountId(3))));
         let change = movable(&messages, &accounts, Some(&listed), work);
         assert_eq!(
             change.op,
@@ -531,16 +531,16 @@ mod tests {
         let (one, gmail) = (&accounts[0], &accounts[2]);
         #[rustfmt::skip]
         let cases = [
-            (Source::Unified(UnifiedFolder::INBOX), one, Some(11)),
-            (Source::Unified(UnifiedFolder::INBOX), gmail, Some(31)),
-            (Source::Folder(FolderId(12)), one, Some(12)),
+            (Source::Place(Place::Unified(UnifiedFolder::INBOX)), one, Some(11)),
+            (Source::Place(Place::Unified(UnifiedFolder::INBOX)), gmail, Some(31)),
+            (Source::Place(Place::Folder(FolderId(12))), one, Some(12)),
             // Folder belongs to a different account.
-            (Source::Folder(FolderId(12)), gmail, None),
+            (Source::Place(Place::Folder(FolderId(12))), gmail, None),
             (Source::Search("lunch".into()), one, None),
-            (Source::Drafts(Some(gmail.account.id)), gmail, Some(35)),
-            (Source::Drafts(Some(one.account.id)), gmail, None),
-            (Source::Drafts(None), gmail, Some(35)),
-            (Source::Outbox(Some(gmail.account.id)), gmail, None),
+            (Source::Place(Place::Drafts(Some(gmail.account.id))), gmail, Some(35)),
+            (Source::Place(Place::Drafts(Some(one.account.id))), gmail, None),
+            (Source::Place(Place::Drafts(None)), gmail, Some(35)),
+            (Source::Place(Place::Outbox(Some(gmail.account.id))), gmail, None),
         ];
         for (source, entry, expected) in cases {
             let shown_in = source.shown_in(entry);
@@ -552,7 +552,7 @@ mod tests {
             );
         }
         let inbox = gmail.folders.with_role(FolderRole::Inbox).unwrap();
-        let each = Source::Unified(UnifiedFolder::INBOX).shown_in_each(&accounts);
+        let each = Source::Place(Place::Unified(UnifiedFolder::INBOX)).shown_in_each(&accounts);
         assert_eq!(each.get(&AccountId(3)), Some(&inbox.id));
         assert_eq!(each.len(), 3);
         assert!(

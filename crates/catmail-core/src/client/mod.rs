@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::io::Write as _;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -181,7 +182,7 @@ impl MailClient {
             let mut outbox = db.outbox().list(None)?;
             let stored = db.accounts().list()?;
             // Counting these reads through the messages, and only unified folders show them.
-            let unified = stored.len() > 1;
+            let unified = UnifiedFolder::listed_for(stored.len());
             let mut accounts = Vec::new();
             for account in stored {
                 let (own, rest) = outbox.into_iter().partition(|e| e.account_id == account.id);
@@ -631,7 +632,7 @@ impl MailClient {
         query: ListQuery,
     ) -> Result<Vec<MessageSummary>> {
         self.read(move |db| {
-            let inboxes = inboxes(db)?;
+            let inboxes = special_folders(db, FolderRole::Inbox)?;
             let listed = (inboxes.iter())
                 .filter(|f| accounts.as_ref().is_none_or(|a| a.contains(&f.account_id)))
                 .map(UnifiedPart::Folder);
@@ -681,8 +682,11 @@ impl MailClient {
     /// Returns the total unread count across all accounts' `INBOX` folders (or `INBOX`
     /// labels on Gmail).
     pub async fn count_unread_in_inboxes(&self) -> Result<u32> {
-        self.read(move |db| Ok(inboxes(db)?.iter().map(|f| f.unread_count).sum()))
-            .await
+        self.read(move |db| {
+            let inboxes = special_folders(db, FolderRole::Inbox)?;
+            Ok(inboxes.iter().map(|f| f.unread_count).sum())
+        })
+        .await
     }
 
     /// Returns `id` with its body, downloading it via `BODY.PEEK` if needed (leaving it
@@ -1105,21 +1109,15 @@ impl MailClient {
         account: Option<AccountId>,
     ) -> Result<Vec<MessageSummary>> {
         self.read(move |db| {
-            let accounts = match account {
-                Some(account) => vec![account],
-                None => db.accounts().list()?.iter().map(|a| a.id).collect(),
-            };
-            let mut listed = Vec::new();
-            for account in accounts {
-                let folders = db.folders().list(account)?;
-                let Some(folder) = special_folder(&folders, FolderRole::Drafts) else {
-                    continue;
-                };
-                let copies = db.drafts().copies(folder)?;
-                let messages = db.messages().list(folder.id, &ListQuery::new(u32::MAX))?;
-                listed.extend(messages.into_iter().filter(|m| !copies.contains(&m.id)));
+            let mut folders = special_folders(db, FolderRole::Drafts)?;
+            folders.retain(|f| account.is_none_or(|id| id == f.account_id));
+            let mut copies = HashSet::new();
+            for folder in &folders {
+                copies.extend(db.drafts().copies(folder)?);
             }
-            listed.sort_by_key(|m| std::cmp::Reverse(m.date));
+            let parts = folders.iter().map(UnifiedPart::Folder);
+            let mut listed = (db.messages()).list_merged(parts, &ListQuery::new(u32::MAX))?;
+            listed.retain(|m| !copies.contains(&m.id));
             Ok(listed)
         })
         .await
@@ -1386,14 +1384,14 @@ impl MailClient {
     }
 }
 
-/// Returns each account's `INBOX` folder (or `INBOX` label on Gmail), if present.
-fn inboxes(db: &Db<'_>) -> catmail_store::Result<Vec<Folder>> {
-    let mut inboxes = Vec::new();
+/// Returns each account's folder (or label on Gmail) with `role`, if present.
+fn special_folders(db: &Db<'_>, role: FolderRole) -> catmail_store::Result<Vec<Folder>> {
+    let mut found = Vec::new();
     for account in db.accounts().list()? {
         let folders = db.folders().list(account.id)?;
-        inboxes.extend(special_folder(&folders, FolderRole::Inbox).cloned());
+        found.extend(special_folder(&folders, role).cloned());
     }
-    Ok(inboxes)
+    Ok(found)
 }
 
 /// Counts the drafts other clients left in the Drafts folder among an account's `folders`.
@@ -1406,20 +1404,19 @@ fn server_drafts(db: &Db<'_>, folders: &[Folder]) -> catmail_store::Result<usize
 
 fn gathered_unread(db: &Db<'_>, folders: &[Folder]) -> catmail_store::Result<GatheredUnread> {
     let mut unread = GatheredUnread::default();
-    for unified in [UnifiedFolder::ARCHIVE, UnifiedFolder::FLAGGED] {
-        for part in unified.parts_in(folders) {
-            match part {
-                UnifiedPart::Folder(_) => {}
-                UnifiedPart::Archived(_) => unread.archived = db.messages().count_unread(part)?,
-                UnifiedPart::Flagged(_) => unread.flagged = db.messages().count_unread(part)?,
-            }
+    for (_, part) in UnifiedFolder::gathered(folders) {
+        match part {
+            UnifiedPart::Folder(_) => {}
+            UnifiedPart::Archived(_) => unread.archived = db.messages().count_unread(part)?,
+            UnifiedPart::Flagged(_) => unread.flagged = db.messages().count_unread(part)?,
         }
     }
     Ok(unread)
 }
 
 fn inbox_ids(db: &Db<'_>) -> catmail_store::Result<Vec<FolderId>> {
-    Ok(inboxes(db)?.iter().map(|f| f.id).collect())
+    let inboxes = special_folders(db, FolderRole::Inbox)?;
+    Ok(inboxes.iter().map(|f| f.id).collect())
 }
 
 /// Exclusive editor handle returned by [`MailClient::edit_draft`].

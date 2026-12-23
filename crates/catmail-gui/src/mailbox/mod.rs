@@ -24,7 +24,7 @@ use std::rc::Rc;
 
 use catmail_core::{Event, RecvError};
 use catmail_frontend::mailbox::refresh::{Refresh, Throttle};
-use catmail_frontend::mailbox::{Ask, Place, REFRESH_INTERVAL};
+use catmail_frontend::mailbox::{Ask, REFRESH_INTERVAL, Source};
 use futures_util::StreamExt as _;
 use nsh_base::theme;
 use nsh_core::prelude::*;
@@ -129,7 +129,7 @@ fn mailbox(w: Window) -> impl IntoElement {
         // Clear any active search when switching to a sidebar place.
         untracked(|| {
             listing::clear_search(w);
-            listing::show(w, place.map(Place::source));
+            listing::show(w, place.map(Source::Place));
         });
     });
     effect(move || reader::follow_selection(w));
@@ -205,10 +205,6 @@ async fn watch_events(w: Window) {
 }
 
 fn on_event(w: Window, event: Option<&Event>) {
-    if event.is_none() {
-        // Mark missed events before reloading the sidebar so the reload is not treated as stale.
-        sidebar::missed_events(w);
-    }
     let shown = w.local::<Listing>().with_untracked(|l| l.source().cloned());
     let refresh = Refresh::after(event, shown.as_ref(), &sidebar::shown_folders(w));
     let refresh = throttle(w).borrow_mut().ask(refresh);

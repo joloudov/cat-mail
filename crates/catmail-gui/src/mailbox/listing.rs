@@ -325,6 +325,11 @@ fn uncheck(w: Window, ids: &[MessageId]) {
     }
 }
 
+/// Returns the place selected in the sidebar without subscribing to signal updates.
+pub fn selected_place(w: Window) -> Option<Place> {
+    w.local::<SelectedPlace>().with_untracked(|p| p.0.clone())
+}
+
 /// Returns the current list [`Source`] without subscribing to signal updates.
 pub fn source(w: Window) -> Option<Source> {
     w.local::<Listing>().with_untracked(|l| l.source().cloned())
@@ -407,7 +412,7 @@ pub fn typed(w: Window, text: String) {
 
 /// Applies `text` if no newer keystroke arrived since `typed` (`ListModel::paused`).
 pub fn settle(w: Window, typed: Typed, text: &str) {
-    let place = w.local::<SelectedPlace>().with_untracked(|p| p.0.clone());
+    let place = selected_place(w);
     if let Some(source) = reads(w, |model, listing| {
         model.paused(typed, text, place, listing)
     }) {
