@@ -871,6 +871,67 @@ async fn replaced_draft_copies_are_deleted() {
     assert_eq!(ops[0].status, OpStatus::Conflict);
 }
 
+/// Drafts is a label: the copies are stored in All Mail, not at the UIDs the drafts record.
+#[tokio::test(flavor = "multi_thread")]
+async fn copies_of_local_drafts_are_not_listed_as_other_clients() {
+    let mut state = gmail();
+    let all = state.all_mail();
+    let phone = all.append_simple("From phone");
+    all.set_labels(phone, &["\\Draft"]);
+    let env = synced_env(state).await;
+    let elsewhere = || vec!["From phone".to_owned()];
+    assert_eq!(env.drafts_listed().await, (vec![], elsewhere()));
+
+    let content = |subject: &str| common::to_bob(subject, "text");
+    let draft = env
+        .client
+        .create_draft(env.account, None, content("draft one"), Vec::new())
+        .await
+        .unwrap()
+        .id;
+    env.replay().await;
+    env.client.sync_account(env.account).await.unwrap();
+    assert_eq!(env.messages("[Gmail]/Drafts").await.len(), 2);
+    assert_eq!(
+        env.drafts_listed().await,
+        (vec!["draft one".into()], elsewhere())
+    );
+
+    // Replaced, the old copy stays in All Mail until a sync finds it gone.
+    env.edit(draft, content("draft two")).await.unwrap();
+    env.replay().await;
+    assert!(
+        env.subjects(ALL_MAIL)
+            .await
+            .contains(&"draft one".to_owned())
+    );
+    assert_eq!(
+        env.drafts_listed().await,
+        (vec!["draft two".into()], elsewhere())
+    );
+    env.client.sync_account(env.account).await.unwrap();
+    assert!(
+        !env.subjects(ALL_MAIL)
+            .await
+            .contains(&"draft one".to_owned())
+    );
+    assert_eq!(
+        env.drafts_listed().await,
+        (vec!["draft two".into()], elsewhere())
+    );
+
+    // Neither does a deleted one come back, before its copy is deleted or after.
+    env.client.delete_draft(draft).await.unwrap();
+    assert_eq!(env.drafts_listed().await, (vec![], elsewhere()));
+    env.replay().await;
+    assert!(
+        env.subjects(ALL_MAIL)
+            .await
+            .contains(&"draft two".to_owned())
+    );
+    assert_eq!(env.drafts_listed().await, (vec![], elsewhere()));
+}
+
 /// Gmail saves what goes out through its SMTP server to Sent itself.
 #[tokio::test(flavor = "multi_thread")]
 async fn sent_mail_is_not_saved_to_sent_again() {

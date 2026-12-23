@@ -265,7 +265,8 @@ struct Waiting {
 /// late never overwrite newer draft counts.
 #[derive(Debug, Default, Clone)]
 struct DraftCounts {
-    /// Generation counter per account, incremented on `DraftsChanged` and missed events.
+    /// Generation counter per account, incremented on `DraftsChanged`, missed events, and
+    /// the start of an overview read.
     changes: HashMap<AccountId, u64>,
 }
 
@@ -277,10 +278,9 @@ impl DraftCounts {
         *change
     }
 
-    /// Invalidates all in-flight per-account draft counts when events are missed.
-    /// Must be called before starting the recovery overview read so the new read is not
-    /// marked stale.
-    fn missed(&mut self) {
+    /// Invalidates all in-flight per-account draft counts. Must be called before taking the
+    /// overview read's snapshot so the new read is not marked stale.
+    fn outdate(&mut self) {
         for change in self.changes.values_mut() {
             *change += 1;
         }
@@ -328,14 +328,18 @@ pub enum Selection {
 impl SidebarModel {
     /// Marks in-flight draft counts stale after missed events. Call before starting a reload.
     pub fn missed_events(&mut self) {
-        self.draft_counts.missed();
+        self.draft_counts.outdate();
     }
 
     /// Starts an overview read if idle, or queues a follow-up read if one is already running.
+    ///
+    /// The read is newer than any draft count in flight, which may predate a change to the
+    /// server's drafts (`MessagesChanged` reloads the sidebar without a new count).
     pub fn start_read(&mut self) -> Option<Read> {
-        self.reading
-            .start()
-            .then(|| Read(self.draft_counts.clone()))
+        self.reading.start().then(|| {
+            self.draft_counts.outdate();
+            Read(self.draft_counts.clone())
+        })
     }
 
     /// Completes the active overview read and returns whether another read is queued.
@@ -732,6 +736,18 @@ mod tests {
     }
 
     #[test]
+    fn a_draft_count_started_before_the_read_is_not_shown_after_it() {
+        let mut model = SidebarModel::default();
+        // An autosave starts a count, then a sync brings another client's draft.
+        let change = model.drafts_changed(AccountId(1));
+        let mut overview = standard_overview(1);
+        overview.server_drafts = 1;
+        let loaded = load(&mut model, vec![overview], None, None).unwrap();
+        assert_eq!(loaded.accounts[0].drafts, 1);
+        assert!(!model.is_latest_count(AccountId(1), change));
+    }
+
+    #[test]
     fn a_read_asked_for_meanwhile_follows() {
         let mut model = SidebarModel::default();
         let _read = model.start_read().unwrap();
@@ -765,7 +781,7 @@ mod tests {
         let change = counts.changed(account);
         // Missed events invalidate earlier per-account counts, while the subsequent
         // overview read remains current.
-        counts.missed();
+        counts.outdate();
         let read = counts.clone();
         assert!(counts.read_is_latest(&read, account));
         assert!(!counts.is_latest(account, change));

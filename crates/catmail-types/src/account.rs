@@ -321,8 +321,11 @@ pub struct AccountOverview {
     pub folders: Vec<Folder>,
     /// Default identity first, followed by others in creation order.
     pub identities: Vec<Identity>,
-    /// Number of drafts not yet queued in the outbox.
+    /// Number of local drafts not yet queued in the outbox.
     pub drafts: usize,
+    /// Number of drafts written in other clients: messages in the server's Drafts folder that
+    /// aren't copies of local drafts.
+    pub server_drafts: usize,
     /// Unsent outbox entries in creation order.
     pub outbox: Vec<OutboxEntry>,
 }

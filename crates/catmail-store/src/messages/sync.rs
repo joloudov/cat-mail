@@ -312,6 +312,25 @@ impl Messages<'_> {
         Ok(changed)
     }
 
+    /// Takes Gmail label `label` off `account`'s messages with `message_id`, locally only.
+    /// Does nothing on standard accounts, whose folders are locations.
+    pub(crate) fn take_label_off(
+        &self,
+        account: AccountId,
+        label: FolderId,
+        message_id: &str,
+    ) -> Result<()> {
+        self.conn
+            .prepare_cached(
+                "DELETE FROM message_labels
+                 WHERE folder_id = ?2
+                   AND message_id IN (SELECT id FROM messages
+                                      WHERE account_id = ?1 AND message_id_hdr = ?3)",
+            )?
+            .execute(params![account.0, label.0, message_id])?;
+        Ok(())
+    }
+
     /// Records all label/Starred folders showing messages in `folder` before bulk operations
     /// such as a `UIDVALIDITY` reset (see [`touched_labels`](Self::touched_labels)).
     pub fn note_folder_shown(&self, folder: FolderId) -> Result<()> {
