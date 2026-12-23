@@ -22,7 +22,9 @@ GUI 侧栏的 Drafts 原先只列本机 `drafts` 表的可编辑草稿，其他�
 - **`AccountOverview` 分成两个数**：`drafts` 仍是本机草稿（MCP 的 `list_accounts` 要与 `list_drafts` 一致），新增
   `server_drafts`；GUI 显示两者之和。
 - **`Place::folders` 对 Drafts 返回服务器的 Drafts 文件夹**：选中时同步、`MessagesChanged` 时重读列表都沿用其他文件夹
-  的规则，不为 Drafts 另写。
+  的规则，不为 Drafts 另写。`Source::shown_in` 同样返回它，否则在 Gmail 上移动只加目标标签，邮件还留在 Drafts。
+- **侧栏开始读取时，还没返回的单独计数作废**：计数含服务器草稿后，自动保存触发的计数可能早于一次同步开始、晚于侧栏
+  读完返回，用旧数盖掉新数。放弃的方案：本机与服务器两部分分开计数，要多一套先后判断。
 
 ## 方案
 
@@ -30,6 +32,7 @@ GUI 侧栏的 Drafts 原先只列本机 `drafts` 表的可编辑草稿，其他�
   `Drafts::uploaded` 一并返回不再是任何草稿副本的 Message-ID，`Db::settle_draft_upload` 据此去标签
   （`Messages::take_label_off`）。
 - `catmail-core`：`MailClient::list_server_drafts`；`overview` 与 `count_drafts` 计入服务器草稿。
-- `catmail-frontend`：`Source::Drafts` 合并两种行；`Place::folders`。
+- `catmail-frontend`：`Source::Drafts` 合并两种行；`Place::folders`、`Source::shown_in`；`SidebarModel::start_read`。
 - 测试：`tests/drafts.rs`（副本不重复、删除和发出后不重现）、`tests/gmail.rs`（标签、替换后的旧副本），都核对列表与计数
-  一致；`Refresh` 与 `Place::folders` 的表驱动测试；GUI 无头测试覆盖合并显示和显示期间新到的草稿。
+  一致；`Refresh`、`Place::folders` 与 `Source::shown_in` 的表驱动测试，Gmail 上移出 Drafts 和
+  计数先后的模型测试；GUI 无头测试覆盖合并显示和显示期间新到的草稿。

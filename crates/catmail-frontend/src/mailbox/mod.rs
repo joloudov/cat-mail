@@ -193,12 +193,17 @@ impl Source {
 
     /// Returns the folder context in which `entry`'s messages are viewed from this source.
     /// On Gmail, moving a message to another label removes this label, and message rows
-    /// omit it from their label pills. Returns `None` for searches, drafts, and outbox.
+    /// omit it from their label pills. Returns `None` for searches and the outbox.
     pub fn shown_in(&self, entry: &AccountEntry) -> Option<FolderId> {
         match self {
             Source::Inboxes => entry.folders.with_role(FolderRole::Inbox).map(|f| f.id),
             Source::Folder(id) => entry.folders.get(*id).map(|f| f.id),
-            Source::Search(_) | Source::Drafts(_) | Source::Outbox(_) => None,
+            // Other clients' drafts are messages in the account's Drafts folder.
+            Source::Drafts(account) => (*account == entry.account.id)
+                .then(|| entry.folders.with_role(FolderRole::Drafts))
+                .flatten()
+                .map(|f| f.id),
+            Source::Search(_) | Source::Outbox(_) => None,
         }
     }
 

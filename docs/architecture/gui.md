@@ -183,7 +183,8 @@ src/
   `MessagesChanged`（计数）、`OutboxChanged` 重读侧栏。
 - **草稿数**：本机草稿加服务器上其他客户端写的草稿（见[侧栏](#侧栏)）。写信窗口每次停顿都保存，
   `DraftsChanged` 只重数该账户的草稿（`count_drafts`）。它和侧栏的读取没有先后，所以按账户记下收到的次数
-  （`DraftCounts`），开始得比最近一次事件早的读取不改这个账户的草稿数。
+  （`DraftCounts`），开始得比最近一次事件早的读取不改这个账户的草稿数。反过来，侧栏开始读取时，还没返回的单独
+  计数作废：服务器草稿变化只触发 `MessagesChanged`，先开始的计数可能不含它。
 - **列表**：`MessagesChanged` 且列表显示这个文件夹（All Inboxes 是其中一个收件箱，Drafts 是账户的服务器
   Drafts 文件夹），或显示搜索结果（任何文件夹变了都可能影响结果）；账户增删、`FoldersChanged` 也重读
   搜索结果和 All Inboxes；侧栏读完后列表显示的文件夹变了也重读（账户第一次同步时邮件的事件可能早于侧栏读到这个 INBOX）；`DraftsChanged` / `OutboxChanged` 且
@@ -218,7 +219,8 @@ src/
 - **Drafts 合并本机草稿和其他客户端写的草稿**，按时间排在一起：本机草稿（`drafts` 表）是可编辑的草稿行；服务器
   Drafts 文件夹里不是本机草稿副本的邮件（`MailClient::list_server_drafts`，怎样认出副本见
   [草稿与发信](sending.md#同步到服务器)）是普通邮件行，可以读、移动、删除，不能编辑。计数是两者之和。
-  `Place::folders` 对 Drafts 返回这个文件夹，所以和其他文件夹一样，选中时同步、有变化时重读列表。
+  `Place::folders` 对 Drafts 返回这个文件夹，所以和其他文件夹一样，选中时同步、有变化时重读列表。`Source::shown_in`
+  也是它：Gmail 上从这里移到别的标签会去掉草稿标签，移走后就是普通邮件。
 - **Outbox 只在有待发邮件时出现**，有被拒绝或未确认的条目时带警告图标。
 - Sent、Junk、Trash 不显示未读数。
 - **折叠**：只有一个账户时默认展开，多个时默认折叠，选中某处时展开它的账户；有子文件夹的行可以收起。
