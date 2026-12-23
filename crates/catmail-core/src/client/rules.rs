@@ -3,7 +3,6 @@
 
 use std::collections::HashSet;
 use std::sync::Arc;
-use std::time::Duration;
 
 use catmail_store::{Candidates, WordsFound};
 use catmail_types::{
@@ -363,7 +362,7 @@ async fn sync_inbox(engine: &Arc<Engine>, account: AccountId) -> Result<ReplayCo
     };
     // Unlike full-account sync, a server refusal on `INBOX` (or Gmail All Mail) must fail
     // this call rather than leaving stale `INBOX` state.
-    let synced = sync::sync_one_replayed(engine.clone(), inbox, Duration::ZERO).await?;
+    let synced = sync::sync_one_replayed(engine.clone(), inbox, None).await?;
     let Some((report, replayed)) = synced else {
         return Ok(ReplayCounts::default());
     };

@@ -1063,6 +1063,62 @@ async fn a_skipped_folder_sync_leaves_the_account_status_alone() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn sync_folder_leaves_an_account_waiting_out_a_failure_alone() {
+    for over_limit in [true, false] {
+        let env = env(state_with(&["one"])).await;
+        env.sync().await;
+        let inbox = env.folder("INBOX").await.id;
+        {
+            let mut st = env.fake.state();
+            if over_limit {
+                st.faults.login_refusal = Some(GMAIL_OVER_LIMIT.into());
+            } else {
+                st.faults.reject_login = true;
+            }
+        }
+        env.client.sync_account(env.account).await.unwrap_err();
+        let commands = env.fake.state().log.len();
+
+        let skipped = env.client.sync_folder(inbox, Duration::ZERO).await;
+        assert_eq!(skipped.unwrap(), None, "over limit: {over_limit}");
+        assert_eq!(env.fake.state().log.len(), commands);
+        let problem = env.client.account_status(env.account).sync;
+        assert!(problem.is_some_and(|p| p.waited_out()));
+    }
+}
+
+/// Folders opened together, as those of a unified folder are, before the first finds out.
+#[tokio::test(flavor = "multi_thread")]
+async fn folder_syncs_queued_behind_a_rejected_login_dont_log_in_again() {
+    let mut state = state_with(&["one"]);
+    state.mailboxes.push(FakeMailbox::new("Archive"));
+    let env = env(state).await;
+    env.sync().await;
+    let (inbox, archive) = (env.folder("INBOX").await.id, env.folder("Archive").await.id);
+    let logins = {
+        let mut st = env.fake.state();
+        st.faults.reject_login = true;
+        st.drop_open_connections();
+        st.received("LOGIN")
+    };
+
+    let first = env
+        .while_held("LOGIN", move |client| async move {
+            client.sync_folder(inbox, Duration::ZERO).await
+        })
+        .await;
+    let second = env
+        .queued_for_sync(
+            move |client| async move { client.sync_folder(archive, Duration::ZERO).await },
+        )
+        .await;
+    let error = first.finish().await.unwrap_err();
+    assert!(matches!(error, Error::AuthFailed(_)), "{error:?}");
+    assert_eq!(second.await.unwrap().unwrap(), None);
+    assert_eq!(env.fake.state().received("LOGIN"), logins + 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_password_gone_from_the_keyring_is_asked_for_again_not_tried() {
     use catmail_core::SecretStore as _;
     let env = env(state_with(&["one"])).await;
@@ -1257,6 +1313,8 @@ async fn syncing_now_needs_background_sync() {
     let env = env(state_with(&["one"])).await;
     let mut events = env.client.subscribe();
     let error = env.client.sync_now().await.unwrap_err();
+    assert!(matches!(error, Error::NoBackgroundSync), "{error}");
+    let error = env.client.sync_if_older(Duration::ZERO).await.unwrap_err();
     assert!(matches!(error, Error::NoBackgroundSync), "{error}");
     // Nothing shows as syncing, with nobody to end it.
     assert_eq!(env.client.account_status(env.account), Default::default());

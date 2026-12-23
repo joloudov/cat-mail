@@ -182,6 +182,71 @@ async fn syncing_now_syncs_every_folder_on_background_syncs_connection() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn syncing_if_older_syncs_every_folder_unless_just_synced() {
+    let env = watching(state(), schedule(HOUR, HOUR)).await;
+    env.wait_for_idle(1).await;
+    env.wait_until_synced().await;
+    // Flagged by another client, outside the INBOX background sync watches.
+    env.fake
+        .state()
+        .mailbox_mut("Archive")
+        .set_flags(1, &["\\Flagged"]);
+
+    env.client.sync_if_older(HOUR).await.unwrap();
+    assert!(!env.syncing());
+
+    env.client.sync_if_older(Duration::ZERO).await.unwrap();
+    eventually("old to be flagged", async || {
+        env.messages("Archive").await == [("old".into(), Flags::FLAGGED)]
+    })
+    .await;
+    env.wait_until_synced().await;
+    let st = env.fake.state();
+    assert_eq!((st.connections, st.received("LIST")), (1, 2));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn syncing_if_older_is_answered_by_a_full_sync_under_way() {
+    let env = watching(state(), schedule(HOUR, HOUR)).await;
+    env.wait_for_idle(1).await;
+    env.wait_until_synced().await;
+    let (gate, fetches) = {
+        let mut st = env.fake.state();
+        st.mailbox_mut("Archive").append_simple("new");
+        (st.hold_fetches(), st.header_fetches())
+    };
+    // One nobody asked for, so the account doesn't show as syncing.
+    env.client.resume();
+    env.fake
+        .wait_until(|st| st.header_fetches() > fetches)
+        .await;
+
+    env.client.sync_if_older(HOUR).await.unwrap();
+    assert!(!env.syncing());
+    gate.add_permits(Semaphore::MAX_PERMITS);
+    env.wait_for_subjects("Archive", &["new", "old"]).await;
+    env.wait_for_idle(2).await;
+    assert_eq!(env.fake.state().received("LIST"), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn syncing_if_older_leaves_an_account_over_its_limit_alone() {
+    let mut state = state();
+    state.faults.login_refusal = Some(GMAIL_OVER_LIMIT.into());
+    let schedule = SyncSchedule {
+        over_limit: HOUR,
+        ..schedule(HOUR, HOUR)
+    };
+    let env = watching(state, schedule).await;
+    env.wait_for_problem(ServerProblem::over_limit).await;
+
+    env.client.sync_if_older(Duration::ZERO).await.unwrap();
+    assert!(!env.syncing());
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(env.fake.state().received("LOGIN"), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_full_sync_begun_before_syncing_now_is_made_again() {
     let env = watching(state(), schedule(HOUR, HOUR)).await;
     env.wait_for_idle(1).await;

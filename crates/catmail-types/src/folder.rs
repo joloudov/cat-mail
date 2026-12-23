@@ -177,6 +177,12 @@ impl UnifiedFolder {
     /// Lists messages by their flag: few servers have a folder for them.
     pub const FLAGGED: Self = Self::Role(FolderRole::Flagged);
 
+    /// Returns whether this lists messages of any folder, rather than those of folders of its
+    /// own.
+    pub fn spans_folders(&self) -> bool {
+        *self == Self::FLAGGED
+    }
+
     /// Pairs what can be listed of one account with the unified folder it is in, folders in
     /// the order of `folders`, which must hold all of the account's folders.
     pub fn each(folders: &[Folder]) -> impl Iterator<Item = (Self, UnifiedPart<'_>)> {

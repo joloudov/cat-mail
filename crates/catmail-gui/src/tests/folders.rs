@@ -100,6 +100,41 @@ fn unified_folders_lead_the_sidebar_and_fold() {
 }
 
 #[test]
+fn opening_flagged_syncs_an_account_not_synced_lately() {
+    let mail = TestMail::start();
+    let mut bob = ServerState::new("bob", "pw");
+    bob.inbox().append_simple("Bob inbox");
+    let mut archive = FakeMailbox::new("Archive").with_attribute("\\Archive");
+    archive.append_simple("Bob contract");
+    bob.mailboxes.push(archive);
+    let (bob_server, bob_account) = mail.add_account(bob);
+    let (mut desktop, _main) = mail.open();
+    let app = &mut desktop.app;
+    app.wait_for_within("Bob inbox", WAIT).unwrap();
+
+    // A failed sync leaves the account due, and background sync waiting longer than `WAIT`
+    // before it tries again.
+    {
+        let mut state = bob_server.state();
+        state.faults.refuse_connections = usize::MAX;
+        state.drop_open_connections();
+    }
+    pollster::block_on(mail.client.sync_now()).unwrap();
+    wait_until("the sync fails", || {
+        let status = mail.client.account_status(bob_account);
+        status.sync.is_some() && !status.syncing
+    });
+    {
+        let mut state = bob_server.state();
+        state.faults.refuse_connections = 0;
+        state.mailbox_mut("Archive").set_flags(1, &["\\Flagged"]);
+    }
+
+    app.press("Flagged").unwrap();
+    app.wait_for_within("Bob contract", WAIT).unwrap();
+}
+
+#[test]
 fn a_folder_menu_closes_when_its_folder_is_deleted() {
     let mail = TestMail::start();
     let account = mail.account.unwrap();
