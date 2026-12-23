@@ -554,4 +554,15 @@ mod tests {
             Some("https://x.example/a%20b.png")
         );
     }
+
+    #[test]
+    fn old_stored_bodies_lose_viewport_height_styles_when_served() {
+        // Bodies stored before the sanitizer dropped these declarations are re-cleaned
+        // every time they are served to the reader.
+        let stored = r#"<style>.a{min-height:100vh;color:red}</style><p style="min-height:100vh;color:blue">x</p>"#;
+        let served = serve_images(stored, "app:", None);
+        assert!(!served.html.contains("100vh"), "{}", served.html);
+        assert!(served.html.contains("color:red"), "{}", served.html);
+        assert!(served.html.contains("color:blue"), "{}", served.html);
+    }
 }
