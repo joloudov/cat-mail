@@ -4,8 +4,8 @@
 use std::sync::LazyLock;
 
 use catmail_types::{
-    AccountId, FlagFilter, Flags, FolderId, FolderKind, FolderRole, ListFilter, ListQuery, Message,
-    MessageBody, MessageCursor, MessageId, MessageSummary, SearchQuery, UnifiedPart,
+    AccountId, Address, FlagFilter, Flags, FolderId, FolderKind, FolderRole, ListFilter, ListQuery,
+    Message, MessageBody, MessageCursor, MessageId, MessageSummary, SearchQuery, UnifiedPart,
 };
 use rusqlite::{OptionalExtension, Row, named_params};
 
@@ -484,6 +484,33 @@ impl Messages<'_> {
             },
             summary_from_row,
         )?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Returns addresses from the newest `limit` messages' headers for recipient
+    /// autocomplete, in arbitrary order (with duplicates).
+    pub fn address_book(&self, limit: u32) -> Result<Vec<Address>> {
+        let sql = "WITH f AS (SELECT from_json AS j FROM messages
+                              ORDER BY list_date DESC LIMIT ?1),
+                        t AS (SELECT to_json AS j FROM messages
+                              ORDER BY list_date DESC LIMIT ?1),
+                        c AS (SELECT cc_json AS j FROM messages
+                              ORDER BY list_date DESC LIMIT ?1),
+                        r AS (SELECT reply_to_json AS j FROM messages
+                              ORDER BY list_date DESC LIMIT ?1),
+                        all_rows AS (SELECT j FROM f UNION ALL SELECT j FROM t
+                                     UNION ALL SELECT j FROM c UNION ALL SELECT j FROM r)
+                   SELECT json_extract(value, '$.email') AS email,
+                          json_extract(value, '$.name') AS name
+                   FROM all_rows, json_each(all_rows.j)
+                   WHERE json_extract(value, '$.email') IS NOT NULL";
+        let mut stmt = self.conn.prepare_cached(sql)?;
+        let rows = stmt.query_map([limit], |r| {
+            Ok(Address {
+                name: r.get::<_, Option<String>>("name")?,
+                email: r.get::<_, String>("email")?,
+            })
+        })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 

@@ -151,6 +151,24 @@ fn cc_bcc_shows_the_fields_and_focuses_cc() {
     );
 }
 
+#[test]
+fn recipient_autocomplete_suggests_local_contacts() {
+    let mail = TestMail::start();
+    let (mut desktop, main) = mail.open();
+    let composer = compose(&mut desktop, &main);
+    let app = &mut desktop.app;
+    app.type_text(&composer.at("label:To"), "bo").unwrap();
+    app.wait_for_within("id:recipient-suggestions >> text:bob@example.com", WAIT)
+        .unwrap();
+    app.press("id:recipient-suggestions >> text:bob@example.com")
+        .unwrap();
+    app.wait_for_gone("id:recipient-suggestions", WAIT).unwrap();
+    assert_eq!(
+        app.screen().input_text(&composer.at("label:To")).unwrap(),
+        Some("Bob <bob@example.com>")
+    );
+}
+
 /// Clicks quote-bar `button` and verifies the change persists across closing and reopening the draft.
 fn quote_change_is_kept(button: &str) {
     let mail = TestMail::start();

@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use catmail_store::Db;
 use catmail_types::{
-    Account, AccountAuth, AccountId, AccountOverview, AccountStatus, Answer, AttachmentId,
+    Account, AccountAuth, AccountId, AccountOverview, AccountStatus, Address, Answer, AttachmentId,
     BackupManifest, ChangeReport, DeleteMode, Draft, DraftAttachment, DraftAttachmentId,
     DraftChanges, DraftContent, DraftId, DraftSummary, Event, Flags, FlushReport, Folder, FolderId,
     FolderRole, FolderSyncReport, Forwarding, GatheredUnread, GcReport, Identity, IdentityId,
@@ -898,6 +898,91 @@ impl MailClient {
     /// [`search_server`](Self::search_server).
     pub async fn search(&self, query: SearchQuery) -> Result<Vec<MessageSummary>> {
         self.read(move |db| db.messages().search(&query)).await
+    }
+
+    /// Returns recipient suggestions from local correspondents, drafts, and own identities
+    /// matching `query` (name or email substring), most frequent first.
+    pub async fn suggest_recipients(&self, query: &str, limit: usize) -> Result<Vec<Address>> {
+        let query = query.trim().to_lowercase();
+        let limit = limit.clamp(1, 50);
+        self.read(move |db| {
+            let mut seen: std::collections::HashMap<String, (Address, usize)> =
+                std::collections::HashMap::new();
+            let mut add = |address: Address| {
+                let email = address.email.trim();
+                if email.is_empty() || !email.contains('@') {
+                    return;
+                }
+                let key = email.to_ascii_lowercase();
+                let entry = seen.entry(key).or_insert_with(|| {
+                    let clean = Address {
+                        name: address
+                            .name
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|n| !n.is_empty())
+                            .map(str::to_owned),
+                        email: email.to_owned(),
+                    };
+                    (clean, 0)
+                });
+                entry.1 += 1;
+                if entry.0.name.is_none() && address.name.is_some() {
+                    entry.0.name = address.name.clone();
+                }
+            };
+            for address in db.messages().address_book(3000)? {
+                add(address);
+            }
+            for address in db.drafts().address_book(1000)? {
+                add(address);
+            }
+            for account in db.accounts().list()? {
+                for identity in db.identities().list(account.id)? {
+                    add(Address {
+                        name: identity.display_name.clone(),
+                        email: identity.email,
+                    });
+                }
+            }
+            let mut matches: Vec<_> = seen
+                .into_values()
+                .filter(|(address, _)| {
+                    if query.is_empty() {
+                        return true;
+                    }
+                    address.email.to_lowercase().contains(&query)
+                        || address
+                            .name
+                            .as_deref()
+                            .is_some_and(|name| name.to_lowercase().contains(&query))
+                })
+                .collect();
+            matches.sort_by(|(a, ac), (b, bc)| {
+                let rank = |address: &Address| {
+                    let name = address.name.as_deref().unwrap_or_default().to_lowercase();
+                    let email = address.email.to_lowercase();
+                    let prefix = query.is_empty()
+                        || name.starts_with(&query)
+                        || email.starts_with(&query)
+                        || email
+                            .split('@')
+                            .next()
+                            .is_some_and(|local| local.starts_with(&query));
+                    if prefix { 0 } else { 1 }
+                };
+                rank(a)
+                    .cmp(&rank(b))
+                    .then_with(|| bc.cmp(ac))
+                    .then_with(|| a.email.to_lowercase().cmp(&b.email.to_lowercase()))
+            });
+            Ok(matches
+                .into_iter()
+                .take(limit)
+                .map(|(address, _)| address)
+                .collect())
+        })
+        .await
     }
 
     /// Searches servers for `query`'s text across `query.accounts` (or all accounts when
