@@ -183,6 +183,17 @@ impl TestMail {
         self.imap.state().mailbox_names().iter().any(|n| n == name)
     }
 
+    /// Adds and syncs another account on a fake server holding `state`. Returns the server,
+    /// which must be kept alive by the caller.
+    pub fn add_account(&self, state: ServerState) -> (FakeImap, AccountId) {
+        let (username, password) = (state.username.clone(), state.password.clone());
+        let fake = self.servers.block_on(FakeImap::start(state));
+        let mut new = local_account(&username, fake.port(), self.smtp.port());
+        new.email = format!("{username}@example.com");
+        let account = pollster::block_on(add_synced_account(&self.client, new, &password));
+        (fake, account)
+    }
+
     /// Returns raw message payloads received by the fake SMTP server in delivery order.
     pub fn delivered(&self) -> Vec<Vec<u8>> {
         self.smtp
@@ -248,7 +259,7 @@ impl TestMail {
     pub fn drafts_after_quitting(&self) -> Vec<DraftSummary> {
         let client = open_client(self.dir.path(), |b| b);
         let account = self.account.expect("an account");
-        pollster::block_on(client.list_drafts(account)).unwrap()
+        pollster::block_on(client.list_drafts(Some(account))).unwrap()
     }
 }
 

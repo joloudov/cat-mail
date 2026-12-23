@@ -1,5 +1,7 @@
 //! Headless tests for creating, renaming, deleting, and folding folders in the sidebar.
 
+use catmail_testkit::{FakeMailbox, ServerState};
+
 use super::{QUESTION, TestMail, WAIT, answer, wait_until};
 
 #[test]
@@ -40,6 +42,54 @@ fn folders_are_made_renamed_and_deleted_from_the_sidebar() {
     wait_until("Clients is deleted on the server", || {
         !mail.has_folder("Clients")
     });
+}
+
+#[test]
+fn unified_folders_lead_the_sidebar_and_fold() {
+    let mail = TestMail::start();
+    let account = mail.account.unwrap();
+    let projects =
+        pollster::block_on(mail.client.create_folder(account, None, "Projects")).unwrap();
+    assert_eq!(projects.name, "Projects");
+    mail.imap
+        .state()
+        .mailbox_mut("Projects")
+        .append_simple("Alice plan");
+    pollster::block_on(mail.client.sync_account(account)).unwrap();
+
+    let mut bob = ServerState::new("bob", "pw");
+    let mut bob_projects = FakeMailbox::new("Projects");
+    bob_projects.append_simple("Bob plan");
+    bob.mailboxes.push(bob_projects);
+    bob.inbox().append_simple("Bob inbox");
+    let (_bob_server, _bob_account) = mail.add_account(bob);
+
+    let (mut desktop, _main) = mail.open();
+    let app = &mut desktop.app;
+
+    // The role folders lead; the others wait in a collapsed row, as the accounts do.
+    app.wait_for_within("label:Expand Folders", WAIT).unwrap();
+    app.wait_for_within("label:Expand alice@example.com", WAIT)
+        .unwrap();
+    app.wait_for_within("label:Expand bob@example.com", WAIT)
+        .unwrap();
+    for name in ["Inbox", "Drafts", "Trash"] {
+        assert!(app.screen().shows(name), "{name}");
+    }
+    assert!(!app.screen().shows("Projects"));
+    app.wait_for_within("Bob inbox", WAIT).unwrap();
+
+    // A click anywhere on the row expands it.
+    app.press("Folders").unwrap();
+    app.wait_for_within("Projects", WAIT).unwrap();
+
+    // The unified folder lists matching folders of both accounts.
+    app.press("Projects").unwrap();
+    app.wait_for_within("Alice plan", WAIT).unwrap();
+    app.wait_for_within("Bob plan", WAIT).unwrap();
+
+    app.press("label:Collapse Folders").unwrap();
+    app.wait_for_within("label:Expand Folders", WAIT).unwrap();
 }
 
 #[test]

@@ -303,7 +303,7 @@ fn a_message_dropped_on_its_own_folder_stays() {
     let app = &mut desktop.app;
     app.wait_for("3 unread").unwrap();
 
-    // The account's Inbox, below All Inboxes: where the message already is.
+    // The account's Inbox, below the unified one: where the message already is.
     let (row, folder) = ("text:Quarterly report", "text:Inbox >> nth=1");
     let way = way_onto(app, row, folder);
     app.drag(row, way, nsh_testing::DragOptions::default())

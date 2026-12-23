@@ -414,7 +414,7 @@ pub fn refused_change(op: &PendingOp) -> Text {
 
 #[cfg(test)]
 mod tests {
-    use catmail_core::FolderRole;
+    use catmail_core::{FolderRole, UnifiedFolder};
 
     use super::*;
     use crate::fixtures::{account, folder, gmail, gmail_folder, message, standard};
@@ -510,7 +510,7 @@ mod tests {
         let mut draft = message(1, 3, 32);
         draft.labels = vec![drafts];
         let messages = [draft];
-        let listed = Source::Drafts(AccountId(3));
+        let listed = Source::Drafts(Some(AccountId(3)));
         let change = movable(&messages, &accounts, Some(&listed), work);
         assert_eq!(
             change.op,
@@ -531,15 +531,16 @@ mod tests {
         let (one, gmail) = (&accounts[0], &accounts[2]);
         #[rustfmt::skip]
         let cases = [
-            (Source::Inboxes, one, Some(11)),
-            (Source::Inboxes, gmail, Some(31)),
+            (Source::Unified(UnifiedFolder::INBOX), one, Some(11)),
+            (Source::Unified(UnifiedFolder::INBOX), gmail, Some(31)),
             (Source::Folder(FolderId(12)), one, Some(12)),
             // Folder belongs to a different account.
             (Source::Folder(FolderId(12)), gmail, None),
             (Source::Search("lunch".into()), one, None),
-            (Source::Drafts(gmail.account.id), gmail, Some(35)),
-            (Source::Drafts(one.account.id), gmail, None),
-            (Source::Outbox(gmail.account.id), gmail, None),
+            (Source::Drafts(Some(gmail.account.id)), gmail, Some(35)),
+            (Source::Drafts(Some(one.account.id)), gmail, None),
+            (Source::Drafts(None), gmail, Some(35)),
+            (Source::Outbox(Some(gmail.account.id)), gmail, None),
         ];
         for (source, entry, expected) in cases {
             let shown_in = source.shown_in(entry);
@@ -551,7 +552,7 @@ mod tests {
             );
         }
         let inbox = gmail.folders.with_role(FolderRole::Inbox).unwrap();
-        let each = Source::Inboxes.shown_in_each(&accounts);
+        let each = Source::Unified(UnifiedFolder::INBOX).shown_in_each(&accounts);
         assert_eq!(each.get(&AccountId(3)), Some(&inbox.id));
         assert_eq!(each.len(), 3);
         assert!(

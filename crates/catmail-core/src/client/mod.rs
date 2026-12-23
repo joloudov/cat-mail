@@ -8,10 +8,10 @@ use catmail_types::{
     Account, AccountAuth, AccountId, AccountOverview, AccountStatus, Answer, AttachmentId,
     BackupManifest, ChangeReport, DeleteMode, Draft, DraftAttachment, DraftAttachmentId,
     DraftChanges, DraftContent, DraftId, DraftSummary, Event, Flags, FlushReport, Folder, FolderId,
-    FolderRole, FolderSyncReport, Forwarding, GcReport, Identity, IdentityId, ListQuery, Message,
-    MessageId, MessageSummary, NewAccount, NewFile, NewIdentity, OAuthProvider, OutboxEntry,
-    OutboxId, PasswordOf, PendingOp, PendingOpId, ReplayReport, SearchQuery, SyncReport,
-    special_folder,
+    FolderRole, FolderSyncReport, Forwarding, GatheredUnread, GcReport, Identity, IdentityId,
+    ListQuery, Message, MessageId, MessageSummary, NewAccount, NewFile, NewIdentity, OAuthProvider,
+    OutboxEntry, OutboxId, PasswordOf, PendingOp, PendingOpId, ReplayReport, SearchQuery,
+    SyncReport, UnifiedFolder, UnifiedPart, special_folder,
 };
 use secrecy::SecretString;
 use tokio::sync::broadcast;
@@ -179,8 +179,11 @@ impl MailClient {
     pub async fn overview(&self) -> Result<Vec<AccountOverview>> {
         self.read(|db| {
             let mut outbox = db.outbox().list(None)?;
+            let stored = db.accounts().list()?;
+            // Counting these reads through the messages, and only unified folders show them.
+            let unified = stored.len() > 1;
             let mut accounts = Vec::new();
-            for account in db.accounts().list()? {
+            for account in stored {
                 let (own, rest) = outbox.into_iter().partition(|e| e.account_id == account.id);
                 outbox = rest;
                 let folders = db.folders().list(account.id)?;
@@ -188,6 +191,10 @@ impl MailClient {
                     identities: db.identities().list(account.id)?,
                     drafts: db.drafts().count(account.id)?,
                     server_drafts: server_drafts(db, &folders)?,
+                    gathered_unread: match unified {
+                        true => gathered_unread(db, &folders)?,
+                        false => GatheredUnread::default(),
+                    },
                     folders,
                     outbox: own,
                     account,
@@ -603,12 +610,29 @@ impl MailClient {
         query: ListQuery,
     ) -> Result<Vec<MessageSummary>> {
         self.read(move |db| {
-            let inboxes: Vec<FolderId> = inboxes(db)?
-                .iter()
+            let inboxes = inboxes(db)?;
+            let listed = (inboxes.iter())
                 .filter(|f| accounts.as_ref().is_none_or(|a| a.contains(&f.account_id)))
-                .map(|f| f.id)
-                .collect();
-            db.messages().list_merged(&inboxes, &query)
+                .map(UnifiedPart::Folder);
+            db.messages().list_merged(listed, &query)
+        })
+        .await
+    }
+
+    /// Lists a merged page of what `folder` lists of every account
+    /// ([`UnifiedFolder::parts_in`]), paged like [`list_messages`](Self::list_messages).
+    pub async fn list_unified(
+        &self,
+        folder: UnifiedFolder,
+        query: ListQuery,
+    ) -> Result<Vec<MessageSummary>> {
+        self.read(move |db| {
+            let mut accounts = Vec::new();
+            for account in db.accounts().list()? {
+                accounts.push(db.folders().list(account.id)?);
+            }
+            let listed = accounts.iter().flat_map(|folders| folder.parts_in(folders));
+            db.messages().list_merged(listed, &query)
         })
         .await
     }
@@ -1045,25 +1069,37 @@ impl MailClient {
         self.read(move |db| db.drafts().get(id)).await
     }
 
-    /// Lists `account`'s editable drafts most recently modified first, without body HTML
-    /// (use [`get_draft`](Self::get_draft) for full content, or
-    /// [`list_outbox`](Self::list_outbox) for queued sends).
-    pub async fn list_drafts(&self, account: AccountId) -> Result<Vec<DraftSummary>> {
+    /// Lists editable drafts of `account` (or all accounts when `None`) most recently
+    /// modified first, without body HTML (use [`get_draft`](Self::get_draft) for full
+    /// content, or [`list_outbox`](Self::list_outbox) for queued sends).
+    pub async fn list_drafts(&self, account: Option<AccountId>) -> Result<Vec<DraftSummary>> {
         self.read(move |db| db.drafts().list(account)).await
     }
 
-    /// Lists the drafts of `account` written in other clients, newest first: the messages in
-    /// its server Drafts folder that aren't copies of local drafts (`Drafts::copies`).
-    pub async fn list_server_drafts(&self, account: AccountId) -> Result<Vec<MessageSummary>> {
+    /// Lists the drafts of `account` (or all accounts when `None`) written in other clients,
+    /// newest first: the messages in the server Drafts folder that aren't copies of local
+    /// drafts (`Drafts::copies`).
+    pub async fn list_server_drafts(
+        &self,
+        account: Option<AccountId>,
+    ) -> Result<Vec<MessageSummary>> {
         self.read(move |db| {
-            let folders = db.folders().list(account)?;
-            let Some(folder) = special_folder(&folders, FolderRole::Drafts) else {
-                return Ok(Vec::new());
+            let accounts = match account {
+                Some(account) => vec![account],
+                None => db.accounts().list()?.iter().map(|a| a.id).collect(),
             };
-            let copies = db.drafts().copies(folder)?;
-            let mut messages = db.messages().list(folder.id, &ListQuery::new(u32::MAX))?;
-            messages.retain(|m| !copies.contains(&m.id));
-            Ok(messages)
+            let mut listed = Vec::new();
+            for account in accounts {
+                let folders = db.folders().list(account)?;
+                let Some(folder) = special_folder(&folders, FolderRole::Drafts) else {
+                    continue;
+                };
+                let copies = db.drafts().copies(folder)?;
+                let messages = db.messages().list(folder.id, &ListQuery::new(u32::MAX))?;
+                listed.extend(messages.into_iter().filter(|m| !copies.contains(&m.id)));
+            }
+            listed.sort_by_key(|m| std::cmp::Reverse(m.date));
+            Ok(listed)
         })
         .await
     }
@@ -1345,6 +1381,20 @@ fn server_drafts(db: &Db<'_>, folders: &[Folder]) -> catmail_store::Result<usize
         Some(folder) => db.drafts().count_from_elsewhere(folder),
         None => Ok(0),
     }
+}
+
+fn gathered_unread(db: &Db<'_>, folders: &[Folder]) -> catmail_store::Result<GatheredUnread> {
+    let mut unread = GatheredUnread::default();
+    for unified in [UnifiedFolder::ARCHIVE, UnifiedFolder::FLAGGED] {
+        for part in unified.parts_in(folders) {
+            match part {
+                UnifiedPart::Folder(_) => {}
+                UnifiedPart::Archived(_) => unread.archived = db.messages().count_unread(part)?,
+                UnifiedPart::Flagged(_) => unread.flagged = db.messages().count_unread(part)?,
+            }
+        }
+    }
+    Ok(unread)
 }
 
 fn inbox_ids(db: &Db<'_>) -> catmail_store::Result<Vec<FolderId>> {

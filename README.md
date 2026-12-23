@@ -42,7 +42,7 @@
 
 ### Focused & Capable
 
-- **Focused reading and writing**: Three-pane layout, unified All Inboxes, dedicated rich-text composer (with formatting and inline images), keyboard shortcuts, and in-app updates on Linux, macOS, and Windows.
+- **Focused reading and writing**: Three-pane layout, unified folders across accounts, dedicated rich-text composer (with formatting and inline images), keyboard shortcuts, and in-app updates on Linux, macOS, and Windows.
 - **Real-time notifications**: IMAP IDLE push for new mail, unread count in the system tray (menu bar and Dock on macOS), system notifications, and open at login.
 - **Offline operation queue**: Flagging, moving, and deleting apply locally first and replay to the server via a persistent queue when online.
 - **Search & organization**: Full-text search with CJK support, view filters, native Gmail label support, and multiple sending identities per account.

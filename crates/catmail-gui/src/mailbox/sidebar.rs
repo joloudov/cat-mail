@@ -62,7 +62,7 @@ pub fn load(w: Window) {
         let again = reads.borrow_mut().finish_read();
         match loaded {
             Ok(overviews) => {
-                let place = w.local::<SelectedPlace>().with_untracked(|p| p.0);
+                let place = w.local::<SelectedPlace>().with_untracked(|p| p.0.clone());
                 let loaded = w.local::<Accounts>().with_untracked(|shown| {
                     let status = |id| client().account_status(id);
                     let shown = shown.0.as_deref();
@@ -167,10 +167,10 @@ fn update_account(w: Window, account: AccountId, change: impl FnOnce(&mut Accoun
     });
 }
 
-/// Selects `place`, expands its owning account, and triggers an on-demand sync for stale non-INBOX folders.
+/// Selects `place`, expands its owning account or unified row, and triggers an on-demand sync for stale non-INBOX folders.
 pub fn select(w: Window, place: Option<Place>) {
     let selected = w.local::<SelectedPlace>();
-    if selected.with_untracked(|p| p.0) == place && place.is_some() {
+    if place.is_some() && selected.with_untracked(|p| p.0 == place) {
         // Re-clicking the already selected place during a search clears the search and restores that place.
         if matches!(listing::source(w), Some(Source::Search(_))) {
             listing::clear_search(w);
@@ -178,12 +178,14 @@ pub fn select(w: Window, place: Option<Place>) {
         }
         return;
     }
-    let account = w
-        .local::<Accounts>()
-        .with_untracked(|a| Some(place?.account_in(a.0.as_deref()?)?.account.id));
-    if let Some(account) = account {
-        w.local::<Folds>()
-            .update(|f| f.set_account_open(account, true));
+    if let Some(place) = &place {
+        let shown = w.local::<Folds>();
+        let mut folds = shown.with_untracked(Clone::clone);
+        with_accounts(w, |accounts| folds.reveal(place, accounts));
+        // Setting the signal rebuilds the sidebar, so leave it when nothing unfolds.
+        if shown.with_untracked(|shown| *shown != folds) {
+            shown.set(folds);
+        }
     }
     selected.set(SelectedPlace(place));
     for folder in shown_folders(w) {
@@ -199,9 +201,9 @@ pub fn select(w: Window, place: Option<Place>) {
     }
 }
 
-/// Returns the folder IDs belonging to the currently selected place (empty for Outbox; untracked).
+/// Returns the IDs of the folders the selected place lists ([`Place::folders`]; untracked).
 pub fn shown_folders(w: Window) -> Vec<FolderId> {
-    let place = w.local::<SelectedPlace>().with_untracked(|p| p.0);
+    let place = w.local::<SelectedPlace>().with_untracked(|p| p.0.clone());
     let Some(place) = place else {
         return Vec::new();
     };
@@ -210,8 +212,13 @@ pub fn shown_folders(w: Window) -> Vec<FolderId> {
     })
 }
 
-fn toggle_folder(w: Window, key: &str) {
-    w.local::<Folds>().update(|f| f.toggle_folder(key));
+/// Expands or collapses `item` if it has subfolders.
+fn toggle_folder(w: Window, item: ReadSignal<Item>) {
+    let (key, open) = item.with_untracked(|i| (i.key.clone(), i.open));
+    if let Some(open) = open {
+        w.local::<Folds>()
+            .update(|f| f.set_folder_open(&key, !open));
+    }
 }
 
 pub fn sidebar(w: Window) -> impl IntoElement {
@@ -320,7 +327,7 @@ pub fn sidebar(w: Window) -> impl IntoElement {
         )
 }
 
-/// Renders a sidebar group (All Inboxes or an account), adding 8 px vertical spacing around account headings and collapsing its folders smoothly.
+/// Renders a sidebar group (the unified folders or an account), adding 8 px vertical spacing around account headings and collapsing its folders smoothly.
 fn group(w: Window, group: ReadSignal<Group>) -> AnyElement {
     let headed = group.with_untracked(|g| g.heading.is_some());
     let open = move || group.with(|g| g.heading.as_ref().is_none_or(|h| h.open));
@@ -467,10 +474,10 @@ fn menu_entry(w: Window, item: ReadSignal<Item>) -> AnyElement {
 }
 
 fn place_row(w: Window, item: ReadSignal<Item>) -> View {
-    let place = move || item.with(|i| i.place);
+    let place = move || item.with(|i| i.place.clone());
     let selected = move || {
         let place = place();
-        place.is_some() && w.local::<SelectedPlace>().with(|p| p.0) == place
+        place.is_some() && w.local::<SelectedPlace>().with(|p| p.0 == place)
     };
     let open = move || item.with(|i| i.open == Some(true));
     let folder = move || item.with_untracked(|i| i.folder);
@@ -481,18 +488,21 @@ fn place_row(w: Window, item: ReadSignal<Item>) -> View {
         move || item.with(|i| i18n::text(&i.label)),
         lit,
     )
-    // Single-click selects the place; double-click also toggles its subfolder disclosure.
+    // Single-click selects the place; double-click also toggles its subfolder disclosure. A row
+    // that only holds others has nothing to select, so any click toggles it.
     .on_press(move |press: &PressEvent| {
-        if let Some(place) = place() {
-            select(w, Some(place));
+        let place = place();
+        let toggles = place.is_none() || press.clicks == 2;
+        if place.is_some() {
+            select(w, place);
         }
-        if press.clicks == 2 && item.with_untracked(|i| i.open.is_some()) {
-            toggle_folder(w, &item.with_untracked(|i| i.key.clone()));
+        if toggles {
+            toggle_folder(w, item);
         }
     })
     .on_context_menu(move |_: &ContextMenuEvent| {
         let (account, folder) = item.with(|i| (i.account, i.folder));
-        // Virtual places (All Inboxes, Drafts, Outbox) have no folder context menu.
+        // Virtual places (unified folders, Drafts, Outbox) have no folder context menu.
         if let (Some(account), Some(folder)) = (account, folder) {
             folder_menu(w, account, Some(folder));
         }
@@ -517,7 +527,7 @@ fn place_row(w: Window, item: ReadSignal<Item>) -> View {
                 open,
                 move || fold_label(open(), &item.with(|i| i18n::text(&i.label))),
                 Size::Row,
-                move || toggle_folder(w, &item.with_untracked(|i| i.key.clone())),
+                move || toggle_folder(w, item),
             )
             .mr(px(-4.0))
         },

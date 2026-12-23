@@ -57,7 +57,7 @@ src/
   mailbox/         主窗口
     mod.rs         引擎打开前留空、失败的原因、登录页或三栏、引擎事件的刷新
     panes.rs       三栏和拖宽度的把手，右栏按选中的是邮件、草稿还是发件箱条目；右栏共用的返回按钮、字段行
-    sidebar.rs     侧栏：All Inboxes、账户与文件夹、标签、连接说明
+    sidebar.rs     侧栏：统一文件夹、账户与文件夹、标签、连接说明
     folder_commands.rs  文件夹的右键菜单：新建、改名、删除
     listing.rs     列表显示什么：发起读取并交给 frontend 的 ListModel、选中、勾选、视图过滤、搜索、侧栏选中的地方；
                    对邮件的改动（run_change），之后选中跟着移
@@ -185,11 +185,12 @@ src/
   `DraftsChanged` 只重数该账户的草稿（`count_drafts`）。它和侧栏的读取没有先后，所以按账户记下收到的次数
   （`DraftCounts`），开始得比最近一次事件早的读取不改这个账户的草稿数。反过来，侧栏开始读取时，还没返回的单独
   计数作废：服务器草稿变化只触发 `MessagesChanged`，先开始的计数可能不含它。
-- **列表**：`MessagesChanged` 且列表显示这个文件夹（All Inboxes 是其中一个收件箱，Drafts 是账户的服务器
-  Drafts 文件夹），或显示搜索结果（任何文件夹变了都可能影响结果）；账户增删、`FoldersChanged` 也重读
-  搜索结果和 All Inboxes；侧栏读完后列表显示的文件夹变了也重读（账户第一次同步时邮件的事件可能早于侧栏读到这个 INBOX）；`DraftsChanged` / `OutboxChanged` 且
-  显示该账户的草稿 / 发件箱。重读已显示的行，按行的身份保持选中；选中的邮件不见了（被删除、UIDVALIDITY
-  改变）时清空读信区，用户自己移走的除外（见[读与改](#读与改)）。
+- **列表**：`MessagesChanged` 且列表显示这个文件夹（统一文件夹是匹配的文件夹之一，Drafts 是账户的服务器
+  Drafts 文件夹），或显示搜索结果或统一的 Flagged（任何文件夹变了都可能影响结果）；账户增删、`FoldersChanged` 也重读搜索结果、
+  统一文件夹和所有账户的草稿、发件箱（所属文件夹、账户可能变了）；侧栏读完后列表显示的文件夹变了也重读（账户第一次
+  同步时邮件的事件可能早于侧栏读到这个 INBOX）；`DraftsChanged` / `OutboxChanged` 且显示该账户的草稿 / 发件箱。
+  重读已显示的行，按行的身份保持选中；选中的邮件不见了（被删除、UIDVALIDITY 改变）时清空读信区，用户自己移走的
+  除外（见[读与改](#读与改)）。
 - `AccountStatusChanged` 直接更新连接说明；`ChangesRefused` 报告被拒绝的改动；`PendingOpsChanged` 什么也不触发。
   `Lagged` 时整体刷新（侧栏、列表，并查一次被拒绝的改动）。
 - **节流**（`Throttle`）：一次读取之后 200 ms 内的事件攒着，间隔结束时合在一起读一次。单个改动（标记已读）
@@ -205,10 +206,39 @@ src/
 
 `mailbox/sidebar.rs` 只负责把模型结果写入 nsh 的 signal 并渲染出来。各账户的分组子树通过 `Rc` 共享：每当账户变化时只构建一次，向各视图层传递时无需整棵复制。
 
-有多个账户时第一项是 **All Inboxes**（只有一个账户时不列，它就是那个账户的 Inbox）：每个账户的 INBOX（与引擎
-同样按 `special_folder` 挑；Gmail 上是 INBOX 标签）合成一个列表，`MailClient::list_inboxes` 按与单个文件夹相同
-的顺序和游标分页。计数是各收件箱未读之和。打开窗口时默认选中它，原来的位置不在了时也回到这里；选中时同步
-每个收件箱。在这里移动 Gmail 的邮件，看作是在它账户的 INBOX 里看的，移到别的标签会去掉 INBOX。
+有多个账户时最上面一组是**统一文件夹**（只有一个账户时不列），账户分组在它下面，默认折叠。统一的一组依次是：
+
+- **角色文件夹**：和账户里的顺序一样（见下），每行是所有账户的对应文件夹（`Place::Unified`），Inbox、Drafts 和
+  Flagged 总在，其余没有账户有时不列。Drafts（`Place::Drafts(None)`）和账户里的 Drafts 一样，合并本机草稿和其他客户端写的草稿，
+  只是列所有账户的；Outbox（`Place::Outbox(None)`）有待发的邮件时才出现。子文件夹挂在角色文件夹下面，
+  默认收起。
+- **Folders** 和 **Labels**：没有角色的文件夹、Gmail 用户标签各收在一行下面，按层级嵌套，默认收起。这两行本身不能
+  选中，点一下就展开或收起；跳到其中某一项时（`Folds::reveal`）展开它所在的行。
+
+有两样不是（或不全是）整个文件夹，由 `UnifiedPart` 表示，查询在 `Messages::list_part`：
+
+- **Archive** 除了各账户的归档文件夹，还有 Gmail 已归档的邮件（`UnifiedPart::Archived`）。Gmail 归档只是去掉 `\Inbox`
+  （见[标签](labels.md)），没有对应的文件夹，所以取 All Mail 里不带 INBOX、Sent、Drafts 标签的。All Mail 本身还包含收件箱
+  和已发送的邮件，不能并进来，单独一行。Sent 或 Drafts 在 Gmail 设置里对 IMAP 隐藏、本机又没有存下这个标签时（添加账户前就已
+  隐藏，或隐藏时没有邮件带着它），这些邮件会被当成已归档的；同步过之后才隐藏的仍认得出。
+- **Flagged** 按 `\Flagged` 列每个账户的邮件（`UnifiedPart::Flagged`），不管在哪个文件夹，因为少有服务器为它设文件夹；
+  和 Gmail 的"已加星标"一样不含 Trash 和 Junk。服务器上带 `\Flagged` 的虚拟文件夹里是同样的邮件，不再列。它不对应
+  任何文件夹，所以选中时不触发同步，靠后台同步更新；任何文件夹变了都重读（`Source::spans_folders`，和搜索一样）。
+
+两者的未读数没有触发器维护，读侧栏时现数（`AccountOverview::gathered_unread`）；只有一个账户时不列
+统一文件夹，也就不数。
+
+统一文件夹的身份由 `catmail-types` 的 `UnifiedFolder` 决定：有角色的文件夹按角色合并（`Role`），其余文件夹（`Path`）
+和 Gmail 用户标签（`Label`）按层级路径的各段合并，不管服务器用什么分隔符，所以用 `/` 和用
+`.` 分层的同名文件夹会合在一起；标签不和同名文件夹合并。角色文件夹下的子文件夹从最近的角色文件夹算起
+（`Archive/2026` 和 `Archives/2026` 合成 Archive 下的 `2026`）；INBOX 和 Drafts 下的放在最上层，所以 `INBOX.` 前缀的
+服务器上的 `INBOX.Projects` 和别的账户的 `Projects` 合在一起。身份要看整个账户的文件夹才能定，引擎和侧栏都用
+`UnifiedFolder::each`；侧栏一次分好组再算计数，不为每个统一文件夹重新扫描。
+
+`MailClient::list_unified` 按与单个文件夹相同的顺序和游标分页。选中时同步、移动时的 `shown_in` 和刷新都用
+`Place::folders`（Flagged 除外，见上）：在统一的 Inbox 里移动 Gmail 的邮件，看作是在它账户的 INBOX 里看的，移到
+别的标签会去掉 INBOX。打开窗口时默认选中统一的 Inbox，原来的位置不在了时也回到这里。统一文件夹不归某个账户，所以
+没有右键菜单，也不能作为拖动目标。
 
 每个账户先列有角色的文件夹，顺序固定（Inbox、Drafts、Outbox、Sent、Archive、All Mail、Important、Flagged、Junk、Trash），
 名字用角色名（`FolderRole::label`）而不是服务器上的名字；不论嵌套在哪（Dovecot 的 `INBOX.Sent`）都提到这一层，

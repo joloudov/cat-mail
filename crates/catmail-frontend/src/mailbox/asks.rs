@@ -8,7 +8,7 @@ use futures_channel::mpsc;
 use super::{Destination, Place};
 
 /// Action requested of the main window's mailbox by the tray or a notification.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Ask {
     /// Navigate to this destination once folders finish loading.
     GoTo(Destination),
@@ -49,7 +49,7 @@ impl Asks {
         let sent = self
             .mailbox
             .as_ref()
-            .is_some_and(|mailbox| mailbox.unbounded_send(ask).is_ok());
+            .is_some_and(|mailbox| mailbox.unbounded_send(ask.clone()).is_ok());
         if !sent {
             self.mailbox = None;
             self.waiting.push(ask);
@@ -65,7 +65,7 @@ impl Asks {
         self.mailbox = Some(mailbox);
         let mut waiting = std::mem::take(&mut self.waiting);
         if !waiting.iter().any(|ask| matches!(ask, Ask::GoTo(_)))
-            && let Some(place) = self.left_at
+            && let Some(place) = self.left_at.clone()
         {
             waiting.insert(0, Ask::GoTo(Destination::Place(place)));
         }
@@ -128,7 +128,7 @@ mod tests {
     #[test]
     fn where_a_notification_asks_to_go_comes_before_where_the_last_was() {
         let mut asks = Asks::new();
-        asks.left_at(Some(Place::Inboxes));
+        asks.left_at(Some(Place::Drafts(None)));
         asks.ask(Ask::Compose);
         asks.ask(Ask::GoTo(INBOX));
         assert_eq!(asks.follow().0, [Ask::Compose, Ask::GoTo(INBOX)]);

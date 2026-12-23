@@ -397,8 +397,12 @@ impl Env {
     /// other clients. Checks that they are as many as counted.
     #[allow(dead_code)]
     pub async fn drafts_listed(&self) -> (Vec<String>, Vec<String>) {
-        let local = self.client.list_drafts(self.account).await.unwrap();
-        let server = self.client.list_server_drafts(self.account).await.unwrap();
+        let local = self.client.list_drafts(Some(self.account)).await.unwrap();
+        let server = self
+            .client
+            .list_server_drafts(Some(self.account))
+            .await
+            .unwrap();
         let count = self.client.count_drafts(self.account).await.unwrap();
         assert_eq!(count, local.len() + server.len());
         let overview = self.client.overview().await.unwrap();

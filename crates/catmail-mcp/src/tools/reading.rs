@@ -346,7 +346,7 @@ impl Mail {
         let mut drafts = Vec::new();
         for account in self.accounts(p.account).await? {
             let identities = self.client.list_identities(account.id).await?;
-            let listed = self.client.list_drafts(account.id).await?;
+            let listed = self.client.list_drafts(Some(account.id)).await?;
             drafts.extend(
                 listed
                     .iter()
