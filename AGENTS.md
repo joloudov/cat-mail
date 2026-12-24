@@ -176,7 +176,7 @@ schema change is a new numbered file, listed in `MIGRATIONS` in `catmail-store/s
   `rustdoc` on other platforms.
 - Pin new dependencies in the root `[workspace.dependencies]` and reference them with
   `.workspace = true`.
-- Project documentation (`docs/`, notes) is written in Chinese; `README.md` is in English
+- Project documentation (`docs/`) is written in Chinese; `README.md` is in English
   with a Chinese version in `README.zh-CN.md`; code, comments, commit messages and this file
   are in English.
 - Keep all four website locales in sync: English (root), Simplified Chinese (`zh-cn/`),
@@ -205,25 +205,27 @@ by the date (`YYYY-MM-DD`, the day of the change):
 If a file with that name already exists for the same day, extend the title rather than
 overwrite it.
 
-**Content** — brief, in Chinese, using this template:
+**Content** — brief, using this template:
 
 ```markdown
-# <标题>
+# <Title>
 
-- 日期：YYYY-MM-DD
-- 类型：功能 | 重构 | 修复
+- Date: YYYY-MM-DD
+- Type: feature | refactor | fix
 
-## 背景
+## Background
 
-为什么要做：需求、问题现象或触发原因（bug 写清楚复现条件）。
+Why the change is needed: the requirement, the symptom or what triggered it (for a bug, how
+to reproduce it).
 
-## 决策
+## Decisions
 
-做了哪些选择、考虑过但放弃的方案以及原因。
+The choices made, and the alternatives considered and rejected, with the reasons.
 
-## 方案
+## Implementation
 
-改了什么、关键实现点、涉及的主要文件，以及如何验证（新增的测试、手动检查）。
+What changed, the key points, the main files involved, and how it was verified (new tests,
+manual checks).
 ```
 
 Keep it to what a future reader needs to understand the change; the diff holds the
