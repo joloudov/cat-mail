@@ -52,13 +52,9 @@ impl Folds {
             self.set_account_open(entry.account.id, true);
         }
         if let Place::Unified(unified) = place {
-            let mut inner = unified.clone();
-            while let Some(row) = row_above(&inner) {
+            let levels = std::iter::successors(Some(unified.clone()), UnifiedFolder::parent);
+            for row in levels.filter_map(|level| row_above(&level)) {
                 self.set_folder_open(&row, true);
-                match inner.parent() {
-                    Some(parent) => inner = parent,
-                    None => break,
-                }
             }
         }
     }
@@ -172,7 +168,7 @@ impl Item {
 /// Builds sidebar groups in top-to-bottom order.
 pub fn sidebar_groups(accounts: &[AccountEntry], folds: &Folds) -> Vec<Group> {
     let mut groups = Vec::new();
-    if accounts.len() > 1 {
+    if UnifiedFolder::listed_for(accounts.len()) {
         groups.push(Group {
             key: "unified".to_owned(),
             heading: None,
@@ -183,7 +179,7 @@ pub fn sidebar_groups(accounts: &[AccountEntry], folds: &Folds) -> Vec<Group> {
     for (ix, entry) in accounts.iter().enumerate() {
         let account = entry.account.id;
         let open = folds.account_open(accounts, account);
-        let (items, labels) = places(accounts, entry, folds);
+        let (items, labels) = places(entry, folds);
         groups.push(Group {
             key: format!("account-{account}"),
             heading: Some(Heading {
@@ -215,20 +211,13 @@ fn unified_items(accounts: &[AccountEntry], folds: &Folds) -> Vec<Item> {
         let children = merged.below(&item.key, folds);
         nest(item, children, folds, folds.unfold_all)
     };
-    let drafts = accounts.iter().map(|a| a.drafts).sum();
-    let outbox = accounts.iter().map(|a| a.outbox.len()).sum();
     // Listed even while the accounts' first sync has yet to find an inbox.
     let inbox = Item {
         place: Some(Place::Unified(UnifiedFolder::INBOX)),
         ..merged.item(&UnifiedFolder::INBOX)
     };
-    let mut items = vec![inbox, Item::of(Place::Drafts(None), accounts, drafts)];
-    if outbox > 0 {
-        items.push(Item {
-            attention: accounts.iter().any(AccountEntry::outbox_needs_user),
-            ..Item::of(Place::Outbox(None), accounts, outbox)
-        });
-    }
+    let mut items = vec![inbox];
+    items.extend(drafts_and_outbox(None, accounts));
     items.extend(merged.roles().map(|unified| row(merged.item(unified))));
     let gathered = [
         (FOLDERS, "sidebar.folders", FolderIcon::Folder),
@@ -279,9 +268,9 @@ impl Merged {
     fn roles(&self) -> impl Iterator<Item = &UnifiedFolder> {
         let mut roles: Vec<_> = (self.unread.keys())
             .filter_map(|unified| match unified {
-                // Listed above the others, Drafts with the local ones.
-                UnifiedFolder::Role(FolderRole::Inbox | FolderRole::Drafts) => None,
-                UnifiedFolder::Role(role) => Some((folders::role_order(*role), unified)),
+                // Listed above the others, like Drafts, which has no order.
+                UnifiedFolder::Role(FolderRole::Inbox) => None,
+                UnifiedFolder::Role(role) => Some((folders::role_order(*role)?, unified)),
                 UnifiedFolder::Path { .. } | UnifiedFolder::Label(_) => None,
             })
             .collect();
@@ -323,13 +312,28 @@ fn nest(item: Item, children: Vec<Item>, folds: &Folds, at_first: bool) -> Item 
     }
 }
 
+/// Builds the items for the drafts and, unless it is empty, the outbox of `accounts`: the one
+/// `account`, or every one if `None`.
+fn drafts_and_outbox(account: Option<AccountId>, accounts: &[AccountEntry]) -> Vec<Item> {
+    let item = |place, count| Item {
+        account,
+        ..Item::of(place, accounts, count)
+    };
+    let drafts = accounts.iter().map(|a| a.drafts).sum();
+    let outbox = accounts.iter().map(|a| a.outbox.len()).sum();
+    let mut items = vec![item(Place::Drafts(account), drafts)];
+    if outbox > 0 {
+        items.push(Item {
+            attention: accounts.iter().any(AccountEntry::outbox_needs_user),
+            ..item(Place::Outbox(account), outbox)
+        });
+    }
+    items
+}
+
 /// Builds an account's place items and Gmail label items.
 /// Order: Inbox, Drafts, Outbox (if non-empty), remaining role folders, then other folders.
-fn places(
-    accounts: &[AccountEntry],
-    entry: &AccountEntry,
-    folds: &Folds,
-) -> (Rc<[Item]>, Rc<[Item]>) {
+fn places(entry: &AccountEntry, folds: &Folds) -> (Rc<[Item]>, Rc<[Item]>) {
     let account = entry.account.id;
     let path = format!("{account}");
     let item = |node| folder_item(account, &entry.folders, node, &path, folds);
@@ -345,17 +349,10 @@ fn places(
         items.push(item(inbox));
         roles.next();
     }
-    items.push(Item {
-        account: Some(account),
-        ..Item::of(Place::Drafts(Some(account)), accounts, entry.drafts)
-    });
-    if !entry.outbox.is_empty() {
-        items.push(Item {
-            account: Some(account),
-            attention: entry.outbox_needs_user(),
-            ..Item::of(Place::Outbox(Some(account)), accounts, entry.outbox.len())
-        });
-    }
+    items.extend(drafts_and_outbox(
+        Some(account),
+        std::slice::from_ref(entry),
+    ));
     items.extend(roles.chain(&entry.folders.others).map(item));
     let labels = entry.folders.labels.iter().map(item).collect();
     (items.into(), labels)
@@ -420,8 +417,8 @@ struct Waiting {
 /// late never overwrite newer draft counts.
 #[derive(Debug, Default, Clone)]
 struct DraftCounts {
-    /// Generation counter per account, incremented on `DraftsChanged`, missed events, and
-    /// the start of an overview read.
+    /// Generation counter per account, incremented on `DraftsChanged` and the start of an
+    /// overview read.
     changes: HashMap<AccountId, u64>,
 }
 
@@ -481,11 +478,6 @@ pub enum Selection {
 }
 
 impl SidebarModel {
-    /// Marks in-flight draft counts stale after missed events. Call before starting a reload.
-    pub fn missed_events(&mut self) {
-        self.draft_counts.outdate();
-    }
-
     /// Starts an overview read if idle, or queues a follow-up read if one is already running.
     ///
     /// The read is newer than any draft count in flight, which may predate a change to the
@@ -1115,12 +1107,12 @@ mod tests {
     }
 
     #[test]
-    fn missing_events_outdates_the_counts_on_their_way() {
+    fn a_read_outdates_the_counts_on_their_way() {
         let account = AccountId(1);
         let mut counts = DraftCounts::default();
         let change = counts.changed(account);
-        // Missed events invalidate earlier per-account counts, while the subsequent
-        // overview read remains current.
+        // Starting an overview read invalidates earlier per-account counts, while the read
+        // itself is current.
         counts.outdate();
         let read = counts.clone();
         assert!(counts.read_is_latest(&read, account));

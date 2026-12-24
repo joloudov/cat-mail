@@ -17,7 +17,7 @@ mod writing;
 
 use std::sync::Arc;
 
-use catmail_core::test_support::{OAuthFakes, add_synced_account, local_account};
+use catmail_core::test_support::{OAuthFakes, add_fake_account, add_synced_account, local_account};
 use catmail_core::{
     AccountId, Config, DraftSummary, ListQuery, MailClient, MailClientBuilder, MemorySecrets,
     MessageId, OAuthProvider, SyncSchedule,
@@ -186,12 +186,13 @@ impl TestMail {
     /// Adds and syncs another account on a fake server holding `state`. Returns the server,
     /// which must be kept alive by the caller.
     pub fn add_account(&self, state: ServerState) -> (FakeImap, AccountId) {
-        let (username, password) = (state.username.clone(), state.password.clone());
-        let fake = self.servers.block_on(FakeImap::start(state));
-        let mut new = local_account(&username, fake.port(), self.smtp.port());
-        new.email = format!("{username}@example.com");
-        let account = pollster::block_on(add_synced_account(&self.client, new, &password));
-        (fake, account)
+        let email = format!("{}@example.com", state.username);
+        self.servers.block_on(add_fake_account(
+            &self.client,
+            state,
+            &email,
+            self.smtp.port(),
+        ))
     }
 
     /// Returns raw message payloads received by the fake SMTP server in delivery order.

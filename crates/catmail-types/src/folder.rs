@@ -183,6 +183,12 @@ impl UnifiedFolder {
         *self == Self::FLAGGED
     }
 
+    /// Returns whether unified folders are listed with this many accounts: those of a single
+    /// one would only repeat its own folders.
+    pub fn listed_for(accounts: usize) -> bool {
+        accounts > 1
+    }
+
     /// Pairs what can be listed of one account with the unified folder it is in, folders in
     /// the order of `folders`, which must hold all of the account's folders.
     pub fn each(folders: &[Folder]) -> impl Iterator<Item = (Self, UnifiedPart<'_>)> {
@@ -209,8 +215,9 @@ impl UnifiedFolder {
             .map(|(_, part)| part)
     }
 
-    /// Returns the parts that aren't a whole folder.
-    fn gathered(folders: &[Folder]) -> impl Iterator<Item = (Self, UnifiedPart<'_>)> {
+    /// Returns the parts that aren't a whole folder, whose unread are counted apart
+    /// ([`GatheredUnread`]).
+    pub fn gathered(folders: &[Folder]) -> impl Iterator<Item = (Self, UnifiedPart<'_>)> {
         let all_mail = special_folder(folders, FolderRole::All);
         let archived = all_mail.filter(|_| is_gmail(folders));
         let account = folders.first().map(|f| f.account_id);
@@ -224,12 +231,9 @@ impl UnifiedFolder {
         if let Some(role) = folder.role {
             return Self::Role(role);
         }
-        let segments = |path: &str| match folder.delimiter {
-            Some(delimiter) => path.split(delimiter).map(str::to_owned).collect(),
-            None => vec![path.to_owned()],
-        };
+        let owned = |segments: Vec<&str>| segments.into_iter().map(str::to_owned).collect();
         if folder.is_user_label() {
-            return Self::Label(segments(&folder.name));
+            return Self::Label(owned(folder.segments()));
         }
         let above = roles
             .iter()
@@ -241,7 +245,7 @@ impl UnifiedFolder {
             under: above
                 .and_then(|f| f.role)
                 .filter(|role| !matches!(role, FolderRole::Inbox | FolderRole::Drafts)),
-            path: segments(below.unwrap_or(&folder.name)),
+            path: owned(split_path(below.unwrap_or(&folder.name), folder.delimiter)),
         }
     }
 
@@ -265,14 +269,6 @@ impl UnifiedFolder {
         }
     }
 
-    /// Returns the display label of a non-role folder: the last path segment.
-    pub fn leaf(&self) -> Option<&str> {
-        match self {
-            Self::Role(_) => None,
-            Self::Path { path, .. } | Self::Label(path) => path.last().map(String::as_str),
-        }
-    }
-
     /// Returns a string that identifies this folder. Segments are joined by a control
     /// character, which folder names cannot contain.
     pub fn key(&self) -> String {
@@ -286,6 +282,14 @@ impl UnifiedFolder {
             } => format!("under-{}-{}", role.as_str(), join(path)),
             Self::Label(path) => format!("label-{}", join(path)),
         }
+    }
+}
+
+/// Splits a mailbox path into its hierarchy levels: one if the server has no `delimiter`.
+fn split_path(path: &str, delimiter: Option<char>) -> Vec<&str> {
+    match delimiter {
+        Some(delimiter) => path.split(delimiter).collect(),
+        None => vec![path],
     }
 }
 
@@ -315,6 +319,11 @@ impl Folder {
     /// labels (`INBOX`, `Sent`, `Drafts`, `Important`) and labels hidden from IMAP.
     pub fn is_user_label(&self) -> bool {
         self.kind == FolderKind::Label && self.role.is_none() && self.listed
+    }
+
+    /// Returns the segments of the path, never empty.
+    pub fn segments(&self) -> Vec<&str> {
+        split_path(&self.name, self.delimiter)
     }
 
     /// Returns the final path segment (for example, `2026` in `Archive/2026`).
@@ -997,9 +1006,7 @@ mod tests {
         assert_eq!(UnifiedFolder::Label(vec!["Work".into()]).parent(), None);
         let inbox: Vec<_> = UnifiedFolder::INBOX.parts_in(&prefixed).collect();
         assert_eq!(inbox, [UnifiedPart::Folder(&prefixed[0])]);
-        assert_eq!(may.leaf(), Some("May"));
         let parts: Vec<_> = may.parts_in(&folders).collect();
         assert_eq!(parts, [UnifiedPart::Folder(&folders[3])]);
-        assert_eq!(UnifiedFolder::Role(FolderRole::Sent).leaf(), None);
     }
 }

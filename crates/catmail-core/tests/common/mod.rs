@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use catmail_core::test_support::{
-    TestSecrets, add_synced_account, client_builder, local_account, local_server,
+    TestSecrets, add_fake_account, client_builder, local_account, local_server,
 };
 use catmail_core::{
     AccountId, Address, Draft, DraftBody, DraftChanges, DraftContent, DraftId, Event, Flags,
@@ -110,6 +110,16 @@ pub fn to_bob(subject: &str, text: &str) -> DraftContent {
 }
 
 impl Env {
+    /// Creates a draft of the account saying `content`, from its default identity.
+    #[allow(dead_code)]
+    pub async fn new_draft(&self, content: DraftContent) -> DraftId {
+        self.client
+            .create_draft(self.account, None, content, Vec::new())
+            .await
+            .unwrap()
+            .id
+    }
+
     #[allow(dead_code)]
     pub async fn edit(&self, id: DraftId, content: DraftContent) -> catmail_core::Result<Draft> {
         let draft = self.client.get_draft(id).await?.expect("the draft");
@@ -275,12 +285,7 @@ impl Env {
     /// which must be kept running.
     #[allow(dead_code)]
     pub async fn add_fake_account(&self, state: ServerState, email: &str) -> (FakeImap, AccountId) {
-        let (username, password) = (state.username.clone(), state.password.clone());
-        let fake = FakeImap::start(state).await;
-        let mut new = local_account(&username, fake.port(), self.smtp.port());
-        new.email = email.into();
-        let account = add_synced_account(&self.client, new, &password).await;
-        (fake, account)
+        add_fake_account(&self.client, state, email, self.smtp.port()).await
     }
 }
 

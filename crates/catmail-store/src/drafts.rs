@@ -114,6 +114,27 @@ pub struct DraftSnapshot {
     pub blobs: Vec<BlobHash>,
 }
 
+/// See [`Drafts::copies`]. `CROSS JOIN` looks each `Message-ID` up in `messages`: without
+/// statistics SQLite would rather read every message of the account.
+const COPIES: &str = "SELECT m.id FROM drafts d
+     JOIN folders f ON f.id = d.remote_folder_id AND f.uidvalidity = d.remote_uidvalidity
+     JOIN messages m ON m.folder_id = f.id AND m.uid = d.remote_uid
+     WHERE d.account_id = :account AND d.remote_folder_id = :folder
+     UNION
+     SELECT m.id FROM (
+         SELECT remote_message_id AS message_id_hdr FROM drafts
+         WHERE account_id = :account AND remote_folder_id = :folder AND :label
+         UNION
+         SELECT message_id_hdr FROM draft_uploads
+         WHERE account_id = :account AND folder_id = :folder
+     ) copy
+     CROSS JOIN messages m
+         ON m.account_id = :account AND m.message_id_hdr = copy.message_id_hdr
+     WHERE m.folder_id = :folder
+        OR (m.folder_id IN all_mail
+            AND EXISTS (SELECT 1 FROM message_labels
+                        WHERE message_id = m.id AND folder_id = :folder))";
+
 pub struct Drafts<'c> {
     conn: &'c Connection,
 }
@@ -254,25 +275,7 @@ impl<'c> Drafts<'c> {
     /// label while the message is stored in `All Mail`, and an unsettled upload has no known
     /// location: those are told by the `Message-ID`, which every upload gets anew.
     pub fn copies(&self, folder: &Folder) -> Result<HashSet<MessageId>> {
-        let mut stmt = self.conn.prepare_cached(
-            "SELECT m.id FROM drafts d
-             JOIN folders f ON f.id = d.remote_folder_id AND f.uidvalidity = d.remote_uidvalidity
-             JOIN messages m ON m.folder_id = f.id AND m.uid = d.remote_uid
-             WHERE d.account_id = :account AND d.remote_folder_id = :folder
-             UNION
-             SELECT m.id FROM (
-                 SELECT remote_message_id AS message_id_hdr FROM drafts
-                 WHERE account_id = :account AND remote_folder_id = :folder AND :label
-                 UNION
-                 SELECT message_id_hdr FROM draft_uploads
-                 WHERE account_id = :account AND folder_id = :folder
-             ) copy
-             JOIN messages m ON m.account_id = :account AND m.message_id_hdr = copy.message_id_hdr
-             WHERE m.folder_id = :folder
-                OR (m.folder_id IN all_mail
-                    AND EXISTS (SELECT 1 FROM message_labels
-                                WHERE message_id = m.id AND folder_id = :folder))",
-        )?;
+        let mut stmt = self.conn.prepare_cached(COPIES)?;
         let rows = stmt.query_map(
             named_params! {
                 ":account": folder.account_id.0,
@@ -976,6 +979,38 @@ mod tests {
     use crate::test_util::{self, TestStore};
     use crate::touched::Touched;
     use crate::{Db, Store};
+
+    /// Counting the drafts of other clients runs on every sidebar reload, so it must not read
+    /// the whole mailbox to find the copies.
+    #[test]
+    fn copies_are_looked_up_in_an_index() {
+        test_util::store()
+            .read(|db| {
+                let mut stmt = db.conn.prepare(&format!("EXPLAIN QUERY PLAN {COPIES}"))?;
+                for i in 1..=stmt.parameter_count() {
+                    stmt.raw_bind_parameter(i, 1)?;
+                }
+                let mut rows = stmt.raw_query();
+                let mut lookups = Vec::new();
+                while let Some(row) = rows.next()? {
+                    let detail: String = row.get(3)?;
+                    if detail.contains(" m ") {
+                        lookups.push(detail);
+                    }
+                }
+                assert_eq!(lookups.len(), 2, "{lookups:?}");
+                assert!(
+                    lookups[0].contains("(folder_id=? AND uid=?)"),
+                    "{lookups:?}"
+                );
+                assert!(
+                    lookups[1].contains("(account_id=? AND message_id_hdr=?)"),
+                    "{lookups:?}"
+                );
+                Ok(())
+            })
+            .unwrap();
+    }
 
     fn content(subject: &str) -> DraftContent {
         DraftContent {

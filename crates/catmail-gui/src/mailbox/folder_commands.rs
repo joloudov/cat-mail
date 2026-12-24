@@ -9,7 +9,7 @@ use nsh_core::element::desktop::MenuItem;
 use crate::accounts::{self, Accounts, with_account};
 use crate::engine::client;
 use crate::form::{NameRequest, ask_name, asking_name, confirmed};
-use crate::mailbox::listing::SelectedPlace;
+use crate::mailbox::listing;
 use crate::shell::Window;
 use crate::shell::i18n;
 use crate::toast::report;
@@ -118,7 +118,7 @@ pub fn rename_selected(w: Window) {
     if asking_name(w) {
         return;
     }
-    if let Some(Place::Folder(id)) = w.local::<SelectedPlace>().with_untracked(|p| p.0.clone()) {
+    if let Some(Place::Folder(id)) = listing::selected_place(w) {
         rename_folder(w, id);
     }
 }
