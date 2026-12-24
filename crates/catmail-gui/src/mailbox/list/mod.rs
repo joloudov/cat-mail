@@ -324,10 +324,6 @@ fn header(w: Window) -> impl IntoElement {
             )
         })
     });
-    let lists_messages = move || {
-        w.local::<Listing>()
-            .with(|l| l.source().is_some_and(Source::lists_messages))
-    };
     let search = element_ref();
     w.local::<SearchRef>().set(SearchRef(Some(search)));
     view()
@@ -352,7 +348,7 @@ fn header(w: Window) -> impl IntoElement {
                 .h(px(Size::Bar.box_size()))
                 .pl(px(8.0))
                 .pr(px(4.0))
-                .child(when(lists_messages, move || check_all(w)))
+                .child(check_all(w))
                 .child(
                     text(move || title.with(|t| i18n::text(&t.0)))
                         .number_of_lines(1)

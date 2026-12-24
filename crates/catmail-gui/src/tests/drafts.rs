@@ -30,6 +30,10 @@ fn server_and_local_drafts_both_appear_in_drafts() {
     app.press(&main.at("Drafts")).unwrap();
     app.wait_for_within("From another client", WAIT).unwrap();
     app.wait_for_within("Local draft", WAIT).unwrap();
+    // Header selection and filter controls stay available in Drafts too.
+    app.wait_for_within(&main.at("label:Select all"), WAIT)
+        .unwrap();
+    app.wait_for_within(&main.at("label:Filter"), WAIT).unwrap();
 
     // One arriving while they are shown is listed too.
     mail.imap
