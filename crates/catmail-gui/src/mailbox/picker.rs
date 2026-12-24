@@ -213,6 +213,7 @@ fn picker_dialog(w: Window, picker: Picker) -> impl IntoElement {
             .child(
                 input()
                     .placeholder(move || i18n::t(placeholder_key))
+                    .auto_correct(false)
                     .auto_focus(true)
                     .on_change(move |text: &str| {
                         query.set(text.to_owned());

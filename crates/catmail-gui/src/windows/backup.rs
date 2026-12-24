@@ -19,8 +19,8 @@ use catmail_core::backup::{
 use catmail_core::{BackupManifest, BackupScope, Error, SecretString};
 use catmail_frontend::settings::backup;
 use futures_channel::oneshot;
-use nsh_core::element::{pick_paths, pick_save_path};
-use nsh_core::file_dialog::{FileFilter, OpenDialog, SaveDialog};
+use nsh_core::element::file_dialog;
+use nsh_core::file_dialog::FileFilter;
 use nsh_core::prelude::*;
 
 use crate::engine::{self, client};
@@ -250,12 +250,12 @@ async fn save(
     scope: BackupScope,
     passphrase: Option<SecretString>,
 ) -> Result<Option<PathBuf>, String> {
-    let dialog = SaveDialog::new().file_name(backup::file_name());
+    let dialog = file_dialog().file_name(backup::file_name());
     // Omit the filter on Linux because GTK appends the extension twice when the default
     // file name already ends with `.catmailbackup`.
     #[cfg(not(target_os = "linux"))]
     let dialog = dialog.filter(filter());
-    let Some(path) = pick_save_path(dialog).await.map_err(|e| e.to_string())? else {
+    let Some(path) = dialog.save_file().await.map_err(|e| e.to_string())? else {
         return Ok(None);
     };
     let options = BackupOptions {
@@ -281,13 +281,13 @@ pub fn restore(w: Window) {
     if !begin(w) {
         return;
     }
-    let dialog = OpenDialog::files()
+    let picked = file_dialog()
         .filter(filter())
-        .button_label(i18n::t_now("backup.choose"));
-    let picked = pick_paths(dialog);
+        .button_label(i18n::t_now("backup.choose"))
+        .open_file();
     w.spawn(async move {
         let file = match picked.await {
-            Ok(paths) => paths.and_then(|paths| paths.into_iter().next()),
+            Ok(file) => file,
             Err(e) => {
                 report(w, i18n::key("error.choose_file"), e);
                 None

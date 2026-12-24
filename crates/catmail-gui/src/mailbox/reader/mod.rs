@@ -17,8 +17,7 @@ use catmail_core::html::Image;
 use catmail_core::{Attachment, MessageId, safe_filename};
 use catmail_frontend::html::{RemoteImages, browser_page};
 use catmail_frontend::mailbox::reader::{self, Header};
-use nsh_core::element::{ElementRef, Spawned, open_path, pick_save_path};
-use nsh_core::file_dialog::SaveDialog;
+use nsh_core::element::{ElementRef, Spawned, file_dialog, open_path};
 use nsh_core::prelude::*;
 
 use crate::engine::client;
@@ -309,10 +308,10 @@ fn show_page(w: Window, id: MessageId, why: &'static str) {
 /// Prompts for a save location, fetches `attachment` bytes if needed, and writes the file off-thread.
 fn save_attachment(w: Window, attachment: Attachment) {
     let name = safe_filename(attachment.filename.as_deref(), "attachment");
-    let dialog = SaveDialog::new()
+    let path = file_dialog()
         .file_name(name.clone())
-        .directory(reader::download_dir());
-    let path = pick_save_path(dialog);
+        .directory(reader::download_dir())
+        .save_file();
     w.spawn(async move {
         let saved = async {
             let Some(path) = path.await? else {

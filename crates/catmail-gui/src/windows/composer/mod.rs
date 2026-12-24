@@ -29,8 +29,7 @@ use catmail_frontend::composer::{
 use futures_channel::mpsc;
 use nsh_base::rich_editor::view::RichEditorPastedFiles;
 use nsh_core::element::desktop::MenuItem;
-use nsh_core::element::{ElementRef, FileDropEvent, Spawned, pick_paths};
-use nsh_core::file_dialog::OpenDialog;
+use nsh_core::element::{ElementRef, FileDropEvent, Spawned, file_dialog};
 use nsh_core::prelude::*;
 
 use crate::engine::client;
@@ -421,13 +420,11 @@ fn insert_images(w: Window) {
 
 /// Opens a multi-file picker labeled `button` and attaches or inserts the chosen files.
 fn pick(w: Window, button: String, to_text: bool) {
-    let picked = pick_paths(OpenDialog::files().multiple(true).button_label(button));
+    let picked = file_dialog().button_label(button).open_files();
     w.spawn(async move {
         match picked.await {
-            Ok(Some(paths)) => {
-                add_files(w, paths.into_iter().map(NewFile::from).collect(), to_text)
-            }
-            Ok(None) => {}
+            Ok(paths) if paths.is_empty() => {}
+            Ok(paths) => add_files(w, paths.into_iter().map(NewFile::from).collect(), to_text),
             Err(e) => report(w, i18n::key("error.choose_files"), e),
         }
     });

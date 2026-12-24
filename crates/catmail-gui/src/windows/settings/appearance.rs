@@ -13,7 +13,6 @@ use nsh_base::theme;
 use nsh_core::Color;
 use nsh_core::element::desktop::MenuItem;
 use nsh_core::element::open_path;
-use nsh_core::file_dialog::OpenDialog;
 use nsh_core::geometry::relative;
 use nsh_core::prelude::*;
 
@@ -327,15 +326,12 @@ fn theme_card(w: Window, entry: ThemeEntry, dark: bool) -> AnyElement {
 }
 
 fn pick_import(w: Window, import: Signal<Option<Import>>) {
-    let picked = nsh_core::element::pick_paths(
-        OpenDialog::files().button_label(i18n::t_now("common.import")),
-    );
+    let picked = nsh_core::element::file_dialog()
+        .button_label(i18n::t_now("common.import"))
+        .open_file();
     w.spawn(async move {
         let path = match picked.await {
-            Ok(Some(paths)) => match paths.into_iter().next() {
-                Some(path) => path,
-                None => return,
-            },
+            Ok(Some(path)) => path,
             Ok(None) => return,
             Err(e) => {
                 report(w, i18n::key("error.choose_file"), e);
