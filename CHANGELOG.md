@@ -6,8 +6,10 @@ Releasing publishes the content under `Unreleased` as the release notes (for Git
 
 - With several accounts, the top of the sidebar now combines all their folders, not just inboxes: Drafts, Sent, Archive, Flagged, and the rest, with other folders and Gmail labels under **Folders** and **Labels**.
 - **Drafts** also lists drafts written in other mail apps, which you can read, move, or delete.
+- The composer suggests addresses from your mail as you type in **To**, **Cc**, or **Bcc**, listing people you've written to first. Pick one with the arrow keys and `Enter`, or click it.
 - The app icon shows the unread count on the Windows taskbar and on Linux docks that support it, as it already did in the macOS Dock.
 - On macOS, **Settings…** (`Cmd+,`) is in the app menu.
+- On macOS, autocorrect no longer changes addresses, server and folder names, or searches as you type them.
 - Fixed some HTML messages slowing down and going blank while open.
 
 ## 0.1.6 - 2026-12-18
