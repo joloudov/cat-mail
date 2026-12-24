@@ -1,6 +1,6 @@
 # Message templates and quick replies
 
-- Date: 2026-12-22
+- Date: 2026-12-22 (revised after review, 2026-12-24)
 - Type: feature
 
 ## Background
@@ -10,12 +10,15 @@ Users need reusable subjects and bodies that can be inserted quickly in the comp
 ## Decisions
 
 - Templates are frontend preferences stored in the `templates` array of `settings.json` (`MailTemplate`: id, name, default subject, body), not in the engine database, so config-directory backups include them naturally.
-- Settings gets a dedicated Templates section for adding, editing, and deleting templates. The composer footer's Templates menu fills the subject (when non-empty) and inserts the body at the cursor.
-- Body insertion uses the rich-text editor's `insertContentAt` command as normal paragraphs, so saving generates plain text and HTML like any other edit.
+- Settings gets a dedicated Templates section for adding, editing, and deleting templates. Deleting asks first, as for rules and tokens: the text can't be brought back.
+- The composer footer's Templates menu inserts the body at the cursor. The button shows only once there is a template; until then Settings › Templates says where they are used.
+- A template's subject only fills an empty one. Replacing it would drop the "Re:" of a reply, the main use of quick replies, or what the user typed.
+- Body insertion uses the rich-text editor's `insertContentAt` command, so saving generates plain text and HTML like any other edit. Several lines become paragraphs; a single line is inserted as text, since a paragraph would split the sentence at the cursor.
+- Ids are the highest one in use plus one. A stored counter isn't needed, as nothing keeps the id of a deleted template, and a field only `Settings` uses makes the module structure check treat all its fields as leaked.
 
 ## Implementation
 
-- `catmail-frontend/src/settings/templates.rs`: `MailTemplate`, `Settings` helpers, and unit test; `Settings::default` includes `templates` and `next_template_id`.
+- `catmail-frontend/src/settings/templates.rs`: `MailTemplate` (its summary line, filling an empty subject), `Settings` helpers, the delete prompt, and unit tests; `Settings::default` includes `templates`.
 - `catmail-gui/src/windows/settings/templates.rs`: Templates settings page and edit dialog; wired into `windows/settings/mod.rs`.
 - `catmail-gui/src/windows/composer/rich.rs`: `Rich::insert_text`; `composer/mod.rs` and `view.rs`: Templates menu, application logic, and controlled subject input so template subjects update the field.
-- All four locale catalogs include the new settings/composer strings; `catmail-gui/src/tests/settings.rs` covers creating a template in Settings and inserting it in the composer.
+- All four locale catalogs include the new settings/composer strings; `catmail-gui/src/tests/settings.rs` covers creating a template in Settings and inserting it in the composer, keeping a reply's subject, and confirming a deletion; `rich.rs` tests single-line and multi-line insertion.

@@ -1,6 +1,9 @@
-//! Settings › Templates section: manage saved message templates and quick replies.
+//! Settings › Templates section: manage saved message templates.
+
+use std::rc::Rc;
 
 use catmail_frontend::settings::MailTemplate;
+use catmail_frontend::settings::templates::delete_template;
 use nsh_base::theme;
 use nsh_core::prelude::*;
 
@@ -11,71 +14,42 @@ use crate::shell;
 use crate::shell::Window;
 use crate::shell::i18n;
 
-use super::{help, section_title};
+use super::{has_templates, help, lines, prefs, section_title};
 
-#[derive(Clone, Default, PartialEq)]
-struct Editing(Option<EditState>);
-
-#[derive(Clone, PartialEq)]
-struct EditState {
-    id: Option<u64>,
-    name: String,
-    subject: String,
-    body: String,
-}
+/// The template open in the edit dialog, if any.
+type Editing = Signal<Option<MailTemplate>>;
 
 pub fn templates(w: Window) -> impl IntoElement {
-    let listed = computed(move || {
-        w.local::<crate::windows::settings::Prefs>()
-            .with(|p| p.0.templates.clone())
-    });
-    let editing = computed(move || w.local::<Editing>().with(|e| e.0.clone()));
-    let content = view()
+    let editing: Editing = signal(None);
+    view()
         .gap(px(12.0))
         .child(section_title(i18n::key("settings.nav.templates")))
-        .child(help(i18n::key("settings.templates.help")))
+        // The composer has no Templates button until there is one, so say where they go.
+        .child(when(
+            move || !has_templates(w),
+            || help(i18n::key("settings.templates.help")),
+        ))
         .child(each(
-            listed,
+            move || prefs(w, |s| s.templates.clone()),
             |template| template.id,
-            move |template, _| dynamic(move || row(w, &template.get())),
+            move |template, _| dynamic(move || row(w, template.get(), editing)),
         ))
         .child(view().flex_row().child(labelled_button(
             Icon::Plus,
             i18n::key("settings.templates.add"),
             true,
             || true,
-            move || {
-                w.local::<Editing>().set(Editing(Some(EditState {
-                    id: None,
-                    name: String::new(),
-                    subject: String::new(),
-                    body: String::new(),
-                })));
-            },
-        )));
-    view()
-        .gap(px(16.0))
-        .child(content)
+            move || editing.set(Some(shell::settings().new_template())),
+        )))
         .child(dynamic(move || match editing.get() {
-            Some(state) => edit_dialog(w, state).into_element(),
+            Some(template) => edit_dialog(w, template, editing).into_element(),
             None => view().into_element(),
         }))
 }
 
-fn row(w: Window, template: &MailTemplate) -> AnyElement {
+fn row(w: Window, template: MailTemplate, editing: Editing) -> AnyElement {
     let id = template.id;
     let name = template.name.clone();
-    let preview = if !template.subject.trim().is_empty() {
-        template.subject.clone()
-    } else {
-        template.body.lines().next().unwrap_or_default().to_owned()
-    };
-    let state = EditState {
-        id: Some(id),
-        name: template.name.clone(),
-        subject: template.subject.clone(),
-        body: template.body.clone(),
-    };
     view()
         .flex_row()
         .items_center()
@@ -84,30 +58,16 @@ fn row(w: Window, template: &MailTemplate) -> AnyElement {
         .border_b_1()
         .border_color(move || theme().border)
         .child(icon(|| Icon::DocumentText, 16.0).text_color(move || theme().muted_foreground))
-        .child(
-            view()
-                .flex_1()
-                .min_w(px(0.0))
-                .gap(px(2.0))
-                .child(
-                    text(name.clone())
-                        .number_of_lines(1)
-                        .text_sm()
-                        .text_color(move || theme().foreground),
-                )
-                .child(
-                    text(preview)
-                        .number_of_lines(1)
-                        .text_xs()
-                        .text_color(move || theme().muted_foreground),
-                ),
-        )
+        .child(lines(
+            name.clone(),
+            help(template.summary().to_owned()).number_of_lines(1),
+        ))
         .child(icon_button(
             || Icon::PencilSquare,
             i18n::key("settings.templates.edit").arg("name", &name),
             || true,
             Size::Row,
-            move || w.local::<Editing>().set(Editing(Some(state.clone()))),
+            move || editing.set(Some(template.clone())),
         ))
         .child(icon_button(
             || Icon::Trash,
@@ -115,40 +75,43 @@ fn row(w: Window, template: &MailTemplate) -> AnyElement {
             || true,
             Size::Row,
             move || {
-                shell::update_settings(|settings| {
-                    settings.remove_template(id);
+                form::confirm_then(w, delete_template(&name), move || {
+                    shell::update_settings(|s| s.remove_template(id));
                 });
             },
         ))
         .into_element()
 }
 
-fn edit_dialog(w: Window, state: EditState) -> impl IntoElement {
-    let name = signal(state.name.clone());
-    let subject = signal(state.subject.clone());
-    let body = signal(state.body.clone());
-    let id = state.id;
-    let valid = move || !name.get().trim().is_empty();
-    let close = move || {
-        w.local::<Editing>().set(Editing(None));
+fn edit_dialog(w: Window, template: MailTemplate, editing: Editing) -> impl IntoElement {
+    // A saved template always has a name.
+    let title = if template.name.is_empty() {
+        "settings.templates.add_title"
+    } else {
+        "settings.templates.edit_title"
     };
+    let id = template.id;
+    let name = signal(template.name);
+    let subject = signal(template.subject);
+    let body = signal(template.body);
+    let input = |value: Signal<String>| {
+        form::text_input()
+            .default_value(value.get_untracked())
+            .on_change(move |text: &str| value.set(text.to_owned()))
+    };
+    let close = move || editing.set(None);
     let save = move || {
-        if !valid() {
+        let name = name.get_untracked().trim().to_owned();
+        if name.is_empty() {
             return;
         }
-        let (n, s, b) = (
-            name.get_untracked().trim().to_owned(),
-            subject.get_untracked(),
-            body.get_untracked(),
-        );
-        shell::update_settings(|settings| match id {
-            Some(id) => {
-                settings.update_template(id, n, s, b);
-            }
-            None => {
-                settings.add_template(n, s, b);
-            }
-        });
+        let template = MailTemplate {
+            id,
+            name,
+            subject: subject.get_untracked(),
+            body: body.get_untracked(),
+        };
+        shell::update_settings(|s| s.save_template(template));
         close();
     };
     form::modal(
@@ -157,37 +120,24 @@ fn edit_dialog(w: Window, state: EditState) -> impl IntoElement {
         close,
         view()
             .gap(px(12.0))
-            .child(form::title(i18n::key(if id.is_some() {
-                "settings.templates.edit_title"
-            } else {
-                "settings.templates.add_title"
-            })))
-            .child(
-                form::text_input()
-                    .label(|| i18n::t("settings.templates.name"))
-                    .placeholder(|| i18n::t("settings.templates.name"))
-                    .value(move || name.get())
-                    .auto_focus(true)
-                    .on_change(move |t: &str| name.set(t.to_owned())),
-            )
-            .child(
-                form::text_input()
-                    .label(|| i18n::t("settings.templates.subject"))
-                    .placeholder(|| i18n::t("settings.templates.subject"))
-                    .value(move || subject.get())
-                    .on_change(move |t: &str| subject.set(t.to_owned())),
-            )
-            .child(
-                form::text_input()
-                    .multiline(true)
-                    .h(px(180.0))
-                    .label(|| i18n::t("settings.templates.body"))
-                    .placeholder(|| i18n::t("settings.templates.body"))
-                    .value(move || body.get())
-                    .on_change(move |t: &str| body.set(t.to_owned())),
-            )
+            .child(form::title(i18n::key(title)))
+            .child(form::field(
+                i18n::key("settings.templates.name"),
+                None,
+                input(name).auto_focus(true),
+            ))
+            .child(form::field(
+                i18n::key("settings.templates.subject"),
+                None,
+                input(subject).auto_correct(true),
+            ))
+            .child(form::field(
+                i18n::key("settings.templates.body"),
+                None,
+                input(body).auto_correct(true).multiline(true).h(px(180.0)),
+            ))
             .child(form::actions(
-                Some(std::rc::Rc::new(close)),
+                Some(Rc::new(close)),
                 i18n::key("common.save"),
                 || false,
                 save,

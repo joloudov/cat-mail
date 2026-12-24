@@ -476,6 +476,8 @@
   "settings.templates.add": "テンプレートを追加",
   "settings.templates.edit": "%{name} を編集",
   "settings.templates.delete": "%{name} を削除",
+  "settings.templates.delete_title": "テンプレート「%{name}」を削除しますか？",
+  "settings.templates.delete_desc": "すでに挿入したメールはそのまま残ります。",
   "settings.templates.edit_title": "テンプレートを編集",
   "settings.templates.add_title": "新しいテンプレート",
   "settings.templates.name": "名前",

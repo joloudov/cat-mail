@@ -20,12 +20,13 @@ use crate::icons::{Icon, icon};
 use crate::shell::Window;
 use crate::shell::chrome;
 use crate::shell::i18n::{self, Label};
+use crate::windows::settings::has_templates;
 
 use super::{
     Attachments, Composing, Formatting, From, LinkDialog, Shared, Shown, Typed, address_typed,
     ask_link, attach, changed, choose_highlighted, choose_sender, choose_suggestion,
-    close_link_dialog, close_requested, composing, discard, dropped, ending, field_index,
-    follow_identities, format, formatted, formatting_moved, insert_images, link_to,
+    choose_template, close_link_dialog, close_requested, composing, discard, dropped, ending,
+    field_index, follow_identities, format, formatted, formatting_moved, insert_images, link_to,
     load_address_book, pasted, remove_attachment, rich, send, show_cc_bcc, text_changed,
 };
 use crate::shell::theme::SelectableText as _;
@@ -535,13 +536,14 @@ fn footer(w: Window) -> impl IntoElement {
         )
         .child(view().flex_1())
         .child(when(
-            move || !ending(w),
+            move || has_templates(w),
             move || {
-                crate::buttons::menu_button(
-                    Icon::DocumentText,
+                icon_button(
+                    || Icon::DocumentText,
                     i18n::key("composer.templates"),
+                    move || !ending(w),
                     Size::Bar,
-                    move || super::choose_template(w),
+                    move || choose_template(w),
                 )
             },
         ))

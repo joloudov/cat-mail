@@ -476,6 +476,8 @@
   "settings.templates.add": "新增範本",
   "settings.templates.edit": "編輯 %{name}",
   "settings.templates.delete": "刪除 %{name}",
+  "settings.templates.delete_title": "要刪除範本「%{name}」嗎？",
+  "settings.templates.delete_desc": "已經插入過它的郵件不受影響。",
   "settings.templates.edit_title": "編輯範本",
   "settings.templates.add_title": "新範本",
   "settings.templates.name": "名稱",

@@ -26,6 +26,7 @@ use catmail_frontend::composer::{
     AfterAttachment, AfterSave, Closing, Field, FieldError, Fields, Finish, Lifecycle, Opening,
     SAVE_DELAY, SaveStatus, Sender, Written, discard_confirm, error_text, senders, unsendable,
 };
+use catmail_frontend::settings::MailTemplate;
 use futures_channel::mpsc;
 use nsh_base::rich_editor::view::RichEditorPastedFiles;
 use nsh_core::element::desktop::MenuItem;
@@ -303,45 +304,27 @@ fn choose_highlighted(w: Window, field: Field) {
     }
 }
 
-/// Opens the saved-templates menu and applies the chosen template to the draft.
+/// Opens the menu of saved templates to insert one.
 fn choose_template(w: Window) {
-    if untracked(move || ending(w)) {
-        return;
-    }
-    let templates = shell::settings().templates;
-    if templates.is_empty() {
-        return;
-    }
-    let items = templates
+    let items = shell::settings()
+        .templates
         .into_iter()
         .map(|template| {
-            let id = template.id;
-            MenuItem::new(template.name).on_select(move || apply_template(w, id))
+            MenuItem::new(template.name.clone()).on_select(move || apply_template(w, &template))
         })
         .collect();
     w.open_menu(items);
 }
 
-/// Applies the chosen template's subject and body to the draft.
-fn apply_template(w: Window, id: u64) {
-    let Some(template) = shell::settings().templates.into_iter().find(|t| t.id == id) else {
+/// Inserts `template` at the cursor and fills in its subject if the draft has none.
+fn apply_template(w: Window, template: &MailTemplate) {
+    if untracked(move || ending(w)) {
         return;
-    };
-    let mut subject_changed = false;
-    if !template.subject.trim().is_empty() {
-        w.local::<Typed>().update(|t| {
-            if t.subject != template.subject {
-                t.subject = template.subject.clone();
-                subject_changed = true;
-            }
-        });
     }
-    if !template.body.is_empty() {
-        rich(w).insert_text(&template.body);
-    }
-    if subject_changed || !template.body.is_empty() {
-        changed(w);
-    }
+    w.local::<Typed>()
+        .update(|t| template.fill_subject(&mut t.subject));
+    rich(w).insert_text(&template.body);
+    changed(w);
 }
 
 /// Handles a window close request, saving pending edits or flagging invalid addresses first.

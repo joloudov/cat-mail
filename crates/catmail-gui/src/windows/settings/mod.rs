@@ -8,7 +8,7 @@
 //! - `accounts`: connected accounts, sending identities, and default sender selection.
 //! - `reading`: mark-read behavior and remote image cache management.
 //! - `rules`: agent-proposed rule drafts, active sorting rules, and blocked senders.
-//! - `templates`: saved message templates and quick replies.
+//! - `templates`: saved message templates.
 //! - `agents`: local MCP server toggle, port, bearer tokens, and client setup commands.
 //! - `about`: version, build commit, links, and copyright notice.
 
@@ -59,6 +59,11 @@ pub fn follow(w: Window) {
 
 fn prefs<R>(w: Window, f: impl FnOnce(&Settings) -> R) -> R {
     w.local::<Prefs>().with(|p| f(&p.0))
+}
+
+/// Whether any message template is saved.
+pub fn has_templates(w: Window) -> bool {
+    prefs(w, |s| !s.templates.is_empty())
 }
 
 /// Binds the text size shortcuts (`Ctrl` `+` / `−` / `0`) on any window and, on the
@@ -245,6 +250,21 @@ fn help(text_: impl Label) -> Text {
     text(text_.into_label())
         .text_xs()
         .text_color(move || theme().muted_foreground)
+}
+
+/// Renders a row's two lines: its title above a secondary `line` ([`help`]).
+fn lines(title: String, line: Text) -> View {
+    view()
+        .flex_1()
+        .min_w(px(0.0))
+        .gap(px(2.0))
+        .child(
+            text(title)
+                .number_of_lines(1)
+                .text_sm()
+                .text_color(move || theme().foreground),
+        )
+        .child(line)
 }
 
 /// Renders a titled subsection with extra top spacing to separate it from preceding rows.

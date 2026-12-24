@@ -1,10 +1,10 @@
 //! Headless tests for Settings (appearance, language, accounts, About) and background residency.
 
 use catmail_frontend::i18n::{Language, Locale};
-use catmail_frontend::settings::{Appearance, DEFAULT_TEXT_SIZE};
+use catmail_frontend::settings::{Appearance, DEFAULT_TEXT_SIZE, MailTemplate};
 use catmail_frontend::system::tray::Command;
 
-use super::{TestMail, WAIT, compose, wait_until};
+use super::{TestMail, WAIT, answer, compose, parse, reply, wait_until};
 use crate::shell;
 
 #[test]
@@ -212,8 +212,6 @@ fn templates_are_managed_in_settings_and_inserted_in_the_composer() {
     let app = &mut desktop.app;
     app.press(&composer.at("label:Templates")).unwrap();
     app.choose_menu_item("Invoice").unwrap();
-    app.wait_for_within(&composer.at("label:Subject"), WAIT)
-        .unwrap();
     wait_until("the template subject is applied", || {
         app.screen()
             .input_text(&composer.at("label:Subject"))
@@ -222,6 +220,63 @@ fn templates_are_managed_in_settings_and_inserted_in_the_composer() {
     });
     app.wait_for_within(&composer.at("text:Hello from template"), WAIT)
         .unwrap();
+}
+
+/// Saves a template called "Invoice".
+fn save_template(subject: &str, body: &str) {
+    shell::update_settings(|s| {
+        let template = MailTemplate {
+            name: "Invoice".into(),
+            subject: subject.into(),
+            body: body.into(),
+            ..s.new_template()
+        };
+        s.save_template(template);
+    });
+}
+
+#[test]
+fn a_template_keeps_the_subject_of_a_reply() {
+    let mail = TestMail::start();
+    let (mut desktop, main) = mail.open();
+    let composer = reply(&mut desktop, &main);
+    let app = &mut desktop.app;
+    let button = composer.at("label:Templates");
+    assert!(app.press(&button).is_err(), "there is no template yet");
+    save_template("Your invoice", "See you");
+    app.wait_for_within(&button, WAIT).unwrap();
+    app.press(&button).unwrap();
+    app.choose_menu_item("Invoice").unwrap();
+    app.wait_for_within(&composer.at("text:See you"), WAIT)
+        .unwrap();
+    app.press(&composer.at("Send")).unwrap();
+    desktop.wait_closed(&composer);
+
+    wait_until("the reply is delivered", || !mail.delivered().is_empty());
+    let sent = &mail.delivered()[0];
+    let sent = parse(sent);
+    assert_eq!(sent.subject(), Some("Re: Lunch on Friday"));
+    let text = sent.body_text(0).unwrap_or_default();
+    assert!(text.contains("See you"), "{text}");
+}
+
+#[test]
+fn deleting_a_template_asks_first() {
+    let mail = TestMail::start();
+    let (mut desktop, _main) = mail.open();
+    save_template("", "Hello");
+    let app = &mut desktop.app;
+    app.press_key("mod+,").unwrap();
+    app.wait_for_within("id:settings", WAIT).unwrap();
+    app.press("Templates").unwrap();
+    app.wait_for_within("label:Delete Invoice", WAIT).unwrap();
+    app.press("label:Delete Invoice").unwrap();
+    answer(app, "Cancel");
+    assert_eq!(shell::settings().templates.len(), 1);
+    app.press("label:Delete Invoice").unwrap();
+    answer(app, "Delete");
+    app.wait_for_gone("label:Delete Invoice", WAIT).unwrap();
+    assert!(shell::settings().templates.is_empty());
 }
 
 #[test]

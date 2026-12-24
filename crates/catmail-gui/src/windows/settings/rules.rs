@@ -21,12 +21,12 @@ use crate::engine::client;
 use crate::form::{confirm_then, error, submit, text_input};
 use crate::icons::{Icon, icon};
 use crate::shell::Window;
-use crate::shell::i18n::{self, Label};
+use crate::shell::i18n;
 use crate::shell::theme::SelectableText as _;
 use crate::windows::rules::dialog::{self as rule, Request};
 use crate::windows::rules::{Blocked, Rules, attempt, review, unblock};
 
-use super::{bare_toggle, folding_part, help, part, rule_order, section_title};
+use super::{bare_toggle, folding_part, help, lines, part, rule_order, section_title};
 
 pub fn rules(w: Window) -> impl IntoElement {
     let listed = w.local::<Rules>();
@@ -69,21 +69,6 @@ pub fn rules(w: Window) -> impl IntoElement {
         .child(part(i18n::key("settings.rules.blocked")).child(blocked(w)))
 }
 
-/// Renders a two-line row with a primary title above secondary help text.
-fn lines(title: String, line: impl Label) -> View {
-    view()
-        .flex_1()
-        .min_w(px(0.0))
-        .gap(px(2.0))
-        .child(
-            text(title)
-                .number_of_lines(1)
-                .text_sm()
-                .text_color(move || theme().foreground),
-        )
-        .child(help(line))
-}
-
 /// Renders an agent-proposed draft rule row with a review button.
 fn draft_row(w: Window, draft: &Rule) -> AnyElement {
     let id = draft.id;
@@ -95,11 +80,14 @@ fn draft_row(w: Window, draft: &Rule) -> AnyElement {
         .gap(px(12.0))
         .py(px(6.0))
         .child(icon(|| Icon::Sparkles, 16.0).text_color(move || theme().muted_foreground))
-        .child(lines(conditions, move || {
-            with_entry(w, draft.account_id, |entry| {
-                i18n::text(&rules::draft_line(&draft, entry))
-            })
-        }))
+        .child(lines(
+            conditions,
+            help(move || {
+                with_entry(w, draft.account_id, |entry| {
+                    i18n::text(&rules::draft_line(&draft, entry))
+                })
+            }),
+        ))
         .child(text_button(
             i18n::key("rule.review.review"),
             true,
@@ -186,7 +174,7 @@ fn rule_row(w: Window, rule: &Rule) -> AnyElement {
                 false => theme().muted_foreground,
             }),
         )
-        .child(lines(title.clone(), line))
+        .child(lines(title.clone(), help(line)))
         .child(icon_button(
             || Icon::PencilSquare,
             i18n::key("settings.rules.edit").arg("rule", &title),

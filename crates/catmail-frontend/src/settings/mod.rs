@@ -8,7 +8,7 @@
 //! - [`accounts`]: Settings › Accounts prompts and defaults
 //! - [`backup`]: backup and restore dialogs
 //! - [`mcp`]: embedded MCP server host and Settings › Agents helpers
-//! - [`templates`]: saved message templates and quick replies
+//! - [`templates`]: saved message templates
 //! - [`watched`]: thread-safe observable state for UI views
 
 pub mod accounts;
@@ -91,10 +91,8 @@ pub struct Settings {
     pub notify_new_mail: bool,
     /// Embedded MCP server configuration.
     pub mcp: McpSettings,
-    /// Saved message templates and quick replies.
+    /// Saved message templates ([`templates`]).
     pub templates: Vec<MailTemplate>,
-    /// Next template id counter preserved across removals.
-    pub next_template_id: u64,
 }
 
 /// Settings for the app-hosted MCP server ([`mcp`]); `catmail serve` uses CLI flags
@@ -129,7 +127,6 @@ impl Default for Settings {
             notify_new_mail: true,
             mcp: McpSettings::default(),
             templates: Vec::new(),
-            next_template_id: 1,
         }
     }
 }
@@ -373,21 +370,6 @@ mod tests {
     fn a_backup_carries_the_settings_file() {
         // The core backup list is shared with the CLI.
         assert!(catmail_core::backup::carries_config(FILE_NAME));
-    }
-
-    #[test]
-    fn templates_are_added_updated_and_removed() {
-        let mut settings = Settings::default();
-        let id = settings.add_template("Invoice".into(), "Invoice {n}".into(), "Hello".into());
-        assert_eq!(id, 1);
-        assert_eq!(settings.template(id).unwrap().body, "Hello");
-        assert!(settings.update_template(id, "Invoice".into(), "Invoice".into(), "Hi".into()));
-        assert_eq!(settings.template(id).unwrap().body, "Hi");
-        let second = settings.add_template("Reply".into(), String::new(), "Thanks".into());
-        assert_eq!(second, 2);
-        assert!(settings.remove_template(second));
-        assert!(!settings.remove_template(second));
-        assert_eq!(settings.templates.len(), 1);
     }
 
     #[test]

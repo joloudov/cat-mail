@@ -200,11 +200,7 @@ impl Rich {
     /// Inserts `href` as linked text when the selection is empty outside a link, removes the
     /// link when `href` is `None`, and returns `false` if the URI scheme is disallowed.
     pub fn set_link(&self, href: Option<&str>) -> bool {
-        let state = self.session.state();
-        let (from, to, empty) = {
-            let s = state.selection();
-            (s.from(), s.to(), s.empty())
-        };
+        let empty = self.session.state().selection().empty();
         let in_link = self.is_active("link");
         if in_link && empty {
             self.run("extendMarkRange", json!({ "name": "link" }));
@@ -216,39 +212,41 @@ impl Rich {
                 if !is_allowed_uri(href, &[]) {
                     return false;
                 }
-                self.run(
-                    "insertContentAt",
-                    json!({
-                        "position": { "from": from, "to": to },
-                        "content": {
-                            "type": "text",
-                            "text": href,
-                            "marks": [{ "type": "link", "attrs": { "href": href } }],
-                        },
-                    }),
-                )
+                self.insert(json!({
+                    "type": "text",
+                    "text": href,
+                    "marks": [{ "type": "link", "attrs": { "href": href } }],
+                }))
             }
             Some(href) => self.run("setLink", json!({ "href": href })),
         }
     }
 
-    /// Inserts plain-text template content at the cursor (as paragraphs/lines) and marks
-    /// the body edited.
+    /// Inserts `content`, a node's JSON or HTML, over the selection.
+    fn insert(&self, content: Value) -> bool {
+        let state = self.session.state();
+        let selection = state.selection();
+        self.run(
+            "insertContentAt",
+            json!({
+                "position": { "from": selection.from(), "to": selection.to() },
+                "content": content,
+            }),
+        )
+    }
+
+    /// Inserts plain `text` over the selection. A single line goes into the sentence at the
+    /// cursor; more lines become paragraphs of their own.
     pub fn insert_text(&self, text: &str) {
         if text.is_empty() {
             return;
         }
-        let state = self.session.state();
-        let sel = state.selection();
-        let html = text_to_html(text);
-        self.run(
-            "insertContentAt",
-            json!({
-                "position": { "from": sel.from(), "to": sel.to() },
-                "content": html,
-            }),
-        );
-        self.touch();
+        let mut lines = text.lines();
+        let content = match (lines.next(), lines.next()) {
+            (Some(line), None) if !line.is_empty() => json!({ "type": "text", "text": line }),
+            _ => json!(text_to_html(text)),
+        };
+        self.insert(content);
     }
 
     /// Registers `content_id` -> `path` and inserts a `cid:` image node at the selection.
@@ -528,6 +526,26 @@ mod tests {
         paste(&rich, "<p><b>bold</b></p>");
         rich.touch();
         assert!(written(&rich).1.contains("<strong>bold</strong>"));
+    }
+
+    #[test]
+    fn inserted_text_joins_the_line_unless_it_has_several() {
+        let insert = |from: usize, to: usize, text: &str| {
+            let rich = Rich::new(&formatted("<p>Hello world</p>"), Images::default());
+            rich.run(
+                "setTextSelection",
+                json!({ "position": { "from": from, "to": to } }),
+            );
+            rich.insert_text(text);
+            rich.touch();
+            written(&rich).1
+        };
+        assert_eq!(insert(6, 6, " <big>"), "<p>Hello &lt;big&gt; world</p>");
+        assert_eq!(insert(7, 12, "you\n"), "<p>Hello you</p>");
+        assert_eq!(
+            insert(12, 12, "one\n\n  two"),
+            "<p>Hello world</p><p>one</p><p></p><p>  two</p>"
+        );
     }
 
     #[test]

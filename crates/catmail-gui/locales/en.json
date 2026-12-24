@@ -476,6 +476,8 @@
   "settings.templates.add": "Add template",
   "settings.templates.edit": "Edit %{name}",
   "settings.templates.delete": "Delete %{name}",
+  "settings.templates.delete_title": "Delete the template “%{name}”?",
+  "settings.templates.delete_desc": "Messages it was inserted in stay as they are.",
   "settings.templates.edit_title": "Edit template",
   "settings.templates.add_title": "New template",
   "settings.templates.name": "Name",
