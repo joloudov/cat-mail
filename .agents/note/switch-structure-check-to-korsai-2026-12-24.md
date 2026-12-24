@@ -20,8 +20,8 @@ Rust 1.101 自带的 rust-analyzer 给 SCIP 符号多加了一层 target 命名�
 ## Implementation
 
 - `Cargo.toml`：`[workspace.metadata.korsai]` 的 `only`。
-- `.korsai-baseline.json`：Linux 上的 14 条（12 条 `field-leak`，`tangle`、`long-file` 各 1 条）；macOS、Windows 才有的条目按 CI 的结果补。
+- `.korsai-baseline.json`：14 条（12 条 `field-leak`，`tangle`、`long-file` 各 1 条），三个平台的结果相同，没有某个平台才有的条目。
 - `flake.nix` / `flake.lock`：korsai 作为 flake input（`v0.19.0`，nixpkgs 跟随本仓库），放进默认开发环境；去掉 deslop-please 的构建。
 - `.github/workflows/ci.yml`：`structure` 改成三个平台的矩阵，用 korsai 的 action（按提交钉住）；`nix.yml` 的 Dev shell 一步改查 `korsai`。
 - 删除 `.deslop-please.allow`、`scripts/deslop.sh`；`AGENTS.md`、`docs/architecture.md` 改写对应说明；`docs/architecture/mcp.md` 和 `tools/mod.rs` 里解释 `#[tool_router]` 条目的说明随条目一起去掉。
-- 验证：开发环境里 `korsai check --baseline .korsai-baseline.json` 通过；往基线副本里加一条不存在的条目仍然通过。
+- 验证：开发环境里 `korsai check --baseline .korsai-baseline.json` 通过；往基线副本里加一条不存在的条目仍然通过；CI 上三个平台的 `structure` 都是 `no findings (14 baselined)`。
