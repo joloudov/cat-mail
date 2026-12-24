@@ -92,6 +92,7 @@ pub struct Settings {
     /// Embedded MCP server configuration.
     pub mcp: McpSettings,
     /// Saved message templates ([`templates`]).
+    #[serde(deserialize_with = "templates::numbered")]
     pub templates: Vec<MailTemplate>,
 }
 

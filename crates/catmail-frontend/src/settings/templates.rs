@@ -1,6 +1,6 @@
 //! Message templates the user saves to insert in the composer, stored in `settings.json`.
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use super::Settings;
 use crate::confirm::Confirm;
@@ -10,10 +10,22 @@ use crate::i18n::Text;
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MailTemplate {
+    /// Tells it apart while the app runs. Not stored: templates are numbered as they are read.
+    #[serde(skip)]
     pub id: u64,
     pub name: String,
     pub subject: String,
     pub body: String,
+}
+
+/// Reads the templates and numbers them in order. Editing and deleting go by id, so an id
+/// repeated in a file edited by hand would change another template too.
+pub(super) fn numbered<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<MailTemplate>, D::Error> {
+    let mut templates = Vec::<MailTemplate>::deserialize(from)?;
+    for (id, template) in (1..).zip(&mut templates) {
+        template.id = id;
+    }
+    Ok(templates)
 }
 
 impl MailTemplate {
@@ -95,6 +107,18 @@ mod tests {
         assert_eq!(settings.templates.len(), 1);
         assert_eq!(settings.templates[0].name, "Thanks");
         assert_ne!(settings.new_template().id, settings.templates[0].id);
+    }
+
+    #[test]
+    fn templates_read_from_a_file_have_ids_of_their_own() {
+        let mut settings: Settings = serde_json::from_str(
+            r#"{"templates": [{"id": 7, "name": "A"}, {"id": 7, "name": "B"}, {"name": "C"}]}"#,
+        )
+        .unwrap();
+        settings.remove_template(settings.templates[1].id);
+        let names: Vec<_> = settings.templates.iter().map(|t| &t.name).collect();
+        assert_eq!(names, ["A", "C"]);
+        assert!(!serde_json::to_string(&settings).unwrap().contains("\"id\""));
     }
 
     #[test]
