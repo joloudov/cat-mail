@@ -4,6 +4,8 @@ Releasing publishes the content under `Unreleased` as the release notes (for Git
 
 ## Unreleased
 
+## 0.1.7 - 2026-12-24
+
 - With several accounts, the top of the sidebar now combines all their folders, not just inboxes: Drafts, Sent, Archive, Flagged, and the rest, with other folders and Gmail labels under **Folders** and **Labels**.
 - **Drafts** also lists drafts written in other mail apps, which you can read, move, or delete.
 - The composer suggests addresses from your mail as you type in **To**, **Cc**, or **Bcc**, listing people you've written to first. Pick one with the arrow keys and `Enter`, or click it.
