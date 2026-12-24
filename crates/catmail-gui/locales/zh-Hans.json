@@ -251,6 +251,8 @@
   "reader.loading": "正在加载邮件…",
   "reader.unnamed_attachment": "未命名附件",
   "reader.attachment_label": "%{name} · %{size}",
+  "reader.quotes.show": "显示引用内容",
+  "reader.quotes.hide": "隐藏引用内容",
   "reader.save_attachment_tooltip": "保存“%{name}”",
   "reader.saved_attachment": "已保存“%{name}”",
   "reader.sender_blocked": "你已屏蔽此发件人",

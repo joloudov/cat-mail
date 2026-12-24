@@ -382,6 +382,11 @@ src/
 web view、图片的应答、远程图片的下载在 `web/`，写信窗口的引文用同一套（见[写信窗口](#写信窗口)）；每个视图在
 自己的线程上，各有一份。
 
+- **折叠末尾引用**：读信区渲染前用 `catmail_html::fold_trailing_quote`（纯函数，在清洗之后）把邮件最末尾最外层的
+  `<blockquote>` 和它前面的署名行（以 `wrote:` 结尾）包进原生闭合的 `<details class="catmail-quote-fold">`，
+  `<summary>` 里的显示/隐藏文字由当前语言传入，切换语言会像切换主题一样重建页面。引用前面没有可见正文（转发）、
+  引用后面还有正文（行内回复）、没有可识别的署名或拿不准时不折叠。写信窗口的引文预览不调用它。
+
 - **断网**：WebKit 有自己的网络，nsh 只检查顶层导航，不管页面的子资源，所以由页面自己断网：`<head>` 最前面
   一条 CSP `default-src 'none'; img-src data: catmail-image:; style-src 'unsafe-inline'; font-src data:;
   form-action 'none'; base-uri 'none'`（后两项不回落到 `default-src`），加 `no-referrer`。要显示的图片都改写成

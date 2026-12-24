@@ -47,7 +47,7 @@ pub(crate) fn sanitizer(on_image: Option<ImageHook>, recolor: Option<Recolor>) -
     let palette = recolor.as_ref().map(|r| r.palette);
     let mut builder = Builder::default();
     builder
-        .add_tags(["font"])
+        .add_tags(["details", "font", "summary"])
         // Strip `<title>` content completely so ammonia does not render it as leading body
         // text.
         .add_clean_content_tags(["title"])
