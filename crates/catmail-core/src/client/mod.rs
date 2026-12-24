@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use catmail_store::Db;
 use catmail_types::{
-    Account, AccountAuth, AccountId, AccountOverview, AccountStatus, Answer, AttachmentId,
+    Account, AccountAuth, AccountId, AccountOverview, AccountStatus, Address, Answer, AttachmentId,
     BackupManifest, ChangeReport, DeleteMode, Draft, DraftAttachment, DraftAttachmentId,
     DraftChanges, DraftContent, DraftId, DraftSummary, Event, Flags, FlushReport, Folder, FolderId,
     FolderRole, FolderSyncReport, Forwarding, GatheredUnread, GcReport, Identity, IdentityId,
@@ -19,6 +19,7 @@ use tokio::sync::broadcast;
 
 use self::backup::{BackupOptions, StagedRestore};
 use crate::body::images::RemoteImageStream;
+use crate::drafts::address_book;
 use crate::engine::Engine;
 use crate::engine::runtime::Runtime;
 use crate::html::RemoteImage;
@@ -902,6 +903,12 @@ impl MailClient {
     /// [`search_server`](Self::search_server).
     pub async fn search(&self, query: SearchQuery) -> Result<Vec<MessageSummary>> {
         self.read(move |db| db.messages().search(&query)).await
+    }
+
+    /// Returns the addresses to suggest as recipients, best first: those the user wrote to, then
+    /// the others in recent mail (Junk and Trash aside) and their own. Reads local data only.
+    pub async fn address_book(&self) -> Result<Vec<Address>> {
+        self.read(address_book::read).await
     }
 
     /// Searches servers for `query`'s text across `query.accounts` (or all accounts when

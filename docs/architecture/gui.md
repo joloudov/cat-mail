@@ -500,6 +500,11 @@ web view、图片的应答、远程图片的下载在 `web/`，写信窗口的�
   发送 / 删除 / 关窗"。
 - **地址**：只存解析得了的（`parse_addresses`，与发送时同一规则），显示用 `format_addresses`。自动保存时解析
   不了的栏保留上次存下的值；发送时报错；关闭时有解析不了的栏就提示并不关窗。
+- **收件人建议**：开窗时读一次 `MailClient::address_book`（只读本地：最近的邮件，不含垃圾邮件和已删除；草稿；自己的
+  身份；写过信的排在前面），之后每次编辑都在内存里同步过滤（`composer::recipients`），所以建议总是对应屏幕上的文字。
+  只看最后一个地址，拆分用 `split_addresses`，与 `parse_addresses` 同一规则。Enter 取高亮的一项：默认是第一项，但已经
+  输完整的地址不高亮任何项，按 Enter 不会被换掉，要用方向键选。列表是 `focusable(false)`：点它不会让输入框失焦
+  （失焦就收起建议）。
 - **From**：`draft_senders` 给的身份，不止一个时是下拉框（原生 `popup_menu`）；选了别的账户的身份，草稿搬到那个
   账户。收到账户的增删改（或漏了事件）时重读身份和存下的草稿，已输入的内容不动。
 - **关窗**：关窗按钮、Ctrl+W、Escape 都走同一流程。GTK 的 `close-request`（macOS 的 `windowShouldClose:`）总是

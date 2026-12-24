@@ -17,9 +17,10 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use catmail_core::{
-    DraftAttachment, DraftAttachmentId, DraftEditor, DraftId, Event, Identity, IdentityId, NewFile,
-    RecvError, named_as_image,
+    Address, DraftAttachment, DraftAttachmentId, DraftEditor, DraftId, Event, Identity, IdentityId,
+    NewFile, RecvError, named_as_image,
 };
+use catmail_frontend::composer::recipients::{self, Suggestions};
 use catmail_frontend::composer::rich_text::link_href;
 use catmail_frontend::composer::{
     AfterAttachment, AfterSave, Closing, Field, FieldError, Fields, Finish, Lifecycle, Opening,
@@ -79,9 +80,8 @@ fn editor(w: Window) -> DraftEditor {
 /// Current text in the header inputs; [`Composing::rich`] holds the body text separately.
 #[derive(Clone, Default)]
 struct Typed {
-    to: String,
-    cc: String,
-    bcc: String,
+    /// The To, Cc, and Bcc text, by [`field_index`].
+    addresses: [String; 3],
     subject: String,
 }
 
@@ -153,10 +153,11 @@ fn written(w: Window) -> (Written, Option<FieldError>) {
         .rich
         .written()
         .unwrap_or_else(|| saved.content.body.clone());
+    let [to, cc, bcc] = &typed.addresses;
     let fields = Fields {
-        to: &typed.to,
-        cc: &typed.cc,
-        bcc: &typed.bcc,
+        to,
+        cc,
+        bcc,
         subject: &typed.subject,
         body,
         quoted: quote::quoted(w),
@@ -255,6 +256,51 @@ fn send(w: Window) {
     match unsendable(&written, problem) {
         Some(problem) => show_field_error(w, problem),
         None => finish(w, Finish::Send),
+    }
+}
+
+/// Reads the addresses to suggest as recipients.
+async fn load_address_book(w: Window) {
+    match client().address_book().await {
+        Ok(addresses) => w.local::<Suggestions>().update(|s| {
+            s.load(addresses, |field| {
+                w.local::<Typed>()
+                    .with_untracked(|t| t.addresses[field_index(field)].clone())
+            })
+        }),
+        Err(error) => tracing::warn!(%error, "couldn't read the addresses to suggest"),
+    }
+}
+
+/// Records `text` typed in an address field and suggests recipients for it.
+fn address_typed(w: Window, field: Field, text: String) {
+    let typed = w.local::<Typed>();
+    let before = typed.with_untracked(|t| t.addresses[field_index(field)].clone());
+    w.local::<Suggestions>()
+        .update(|s| s.edited(field, &before, &text));
+    typed.update(|t| t.addresses[field_index(field)] = text);
+}
+
+/// Completes the address being typed in `field` with `address`.
+fn choose_suggestion(w: Window, field: Field, address: &Address) {
+    w.local::<Suggestions>().update(Suggestions::hide);
+    if untracked(move || ending(w)) {
+        return;
+    }
+    w.local::<Typed>().update(|t| {
+        let text = &mut t.addresses[field_index(field)];
+        *text = recipients::complete(text, address);
+    });
+    changed(w);
+}
+
+/// Takes the highlighted suggestion, if any (Enter in an address field).
+fn choose_highlighted(w: Window, field: Field) {
+    let chosen = w
+        .local::<Suggestions>()
+        .with_untracked(|s| s.chosen(field).cloned());
+    if let Some(address) = chosen {
+        choose_suggestion(w, field, &address);
     }
 }
 

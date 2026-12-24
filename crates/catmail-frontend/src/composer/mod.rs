@@ -11,6 +11,7 @@
 //! before the next save starts, and sending or closing waits for active saves to complete so
 //! older content cannot overwrite sent content.
 
+pub mod recipients;
 pub mod rich_text;
 
 use std::collections::{HashMap, HashSet};

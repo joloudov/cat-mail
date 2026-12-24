@@ -1,7 +1,7 @@
 use catmail_types::{
-    AccountId, BlobHash, Draft, DraftAttachment, DraftAttachmentId, DraftBody, DraftContent,
-    DraftId, DraftSummary, Folder, FolderId, FolderRole, Identity, IdentityId, MessageId, OutboxId,
-    Quote,
+    AccountId, Address, BlobHash, Draft, DraftAttachment, DraftAttachmentId, DraftBody,
+    DraftContent, DraftId, DraftSummary, Folder, FolderId, FolderRole, Identity, IdentityId,
+    MessageId, OutboxId, Quote,
 };
 use std::collections::HashSet;
 
@@ -140,6 +140,22 @@ pub struct Drafts<'c> {
 }
 
 impl<'c> Drafts<'c> {
+    /// Returns the recipients of the `limit` drafts changed last, latest first and with repeats.
+    pub fn address_book(&self, limit: u32) -> Result<Vec<Address>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT to_json, cc_json, bcc_json FROM drafts
+             ORDER BY updated_at DESC, id DESC LIMIT ?1",
+        )?;
+        let mut rows = stmt.query([limit])?;
+        let mut found = Vec::new();
+        while let Some(row) = rows.next()? {
+            for column in ["to_json", "cc_json", "bcc_json"] {
+                found.extend(json::<Vec<Address>>(row, column)?);
+            }
+        }
+        Ok(found)
+    }
+
     pub(crate) fn new(conn: &'c Connection) -> Self {
         Self { conn }
     }

@@ -14,7 +14,7 @@ pub fn parse_addresses(input: &str) -> Result<Vec<Address>> {
     if input.contains(['\r', '\n']) {
         return Err(Error::InvalidInput("addresses must be on one line".into()));
     }
-    split_entries(input)
+    split_addresses(input)
         .into_iter()
         .map(str::trim)
         .filter(|e| !e.is_empty())
@@ -45,8 +45,9 @@ pub fn format_addresses(list: &[Address]) -> String {
         .join(", ")
 }
 
-/// Splits `input` at unquoted, unbracketed commas and semicolons.
-fn split_entries(input: &str) -> Vec<&str> {
+/// Splits `input` into the entries [`parse_addresses`] reads, untrimmed: at unquoted, unbracketed
+/// commas and semicolons. The last one is what is being typed at the end of a field.
+pub fn split_addresses(input: &str) -> Vec<&str> {
     let (mut quoted, mut escaped, mut bracketed, mut start) = (false, false, false, 0);
     let mut entries = Vec::new();
     for (i, c) in input.char_indices() {

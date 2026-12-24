@@ -4,8 +4,8 @@
 use std::sync::LazyLock;
 
 use catmail_types::{
-    AccountId, FlagFilter, Flags, FolderId, FolderKind, FolderRole, ListFilter, ListQuery, Message,
-    MessageBody, MessageCursor, MessageId, MessageSummary, SearchQuery, UnifiedPart,
+    AccountId, Address, FlagFilter, Flags, FolderId, FolderKind, FolderRole, ListFilter, ListQuery,
+    Message, MessageBody, MessageCursor, MessageId, MessageSummary, SearchQuery, UnifiedPart,
 };
 use rusqlite::{OptionalExtension, Row, named_params};
 
@@ -13,6 +13,7 @@ use super::attachments::Attachments;
 use super::{Messages, fts};
 use crate::Result;
 use crate::columns::{id_list, json, parse_opt_text, parse_text, to_json};
+use crate::identities::Identities;
 
 /// Summary columns for `messages m`; label IDs use a primary-key lookup on `message_labels`.
 const SUMMARY_COLUMNS: &str = "m.id, m.account_id, m.folder_id, m.subject, m.from_json, m.to_json,
@@ -487,6 +488,43 @@ impl Messages<'_> {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// Returns the addresses in the newest `limit` messages, newest first and with repeats, each
+    /// with whether the user wrote to it: a recipient of a message from one of their own
+    /// addresses. Junk, Trash and Drafts are left out.
+    pub fn address_book(&self, limit: u32) -> Result<Vec<(Address, bool)>> {
+        let own = Identities::new(self.conn).own_addresses()?;
+        // Only IDs and dates are sorted: this looks at every message, and the rows are large.
+        // Gmail's Drafts is a label, looked up for the newest alone.
+        let mut stmt = self.conn.prepare_cached(
+            "WITH newest AS MATERIALIZED (
+                 SELECT id, list_date FROM messages
+                 WHERE folder_id NOT IN
+                     (SELECT id FROM folders WHERE role IN ('trash', 'junk', 'drafts'))
+                 ORDER BY list_date DESC, id DESC LIMIT ?1)
+             SELECT m.from_json, m.reply_to_json, m.to_json, m.cc_json
+             FROM newest JOIN messages m ON m.id = newest.id
+             WHERE NOT EXISTS (SELECT 1 FROM message_labels l JOIN folders f ON f.id = l.folder_id
+                               WHERE l.message_id = m.id AND f.role = 'drafts')
+             ORDER BY newest.list_date DESC, newest.id DESC",
+        )?;
+        let mut rows = stmt.query([limit])?;
+        let mut found = Vec::new();
+        while let Some(row) = rows.next()? {
+            let from: Vec<Address> = json(row, "from_json")?;
+            let sent = from.iter().any(|a| own.contains(&a.email.to_lowercase()));
+            found.extend(from.into_iter().map(|a| (a, false)));
+            for (column, written_to) in [
+                ("reply_to_json", false),
+                ("to_json", sent),
+                ("cc_json", sent),
+            ] {
+                let addresses: Vec<Address> = json(row, column)?;
+                found.extend(addresses.into_iter().map(|a| (a, written_to)));
+            }
+        }
+        Ok(found)
+    }
+
     /// Returns `(uid, id)` pairs for `uids` in location `folder` in arbitrary order.
     pub fn at_uids(&self, folder: FolderId, uids: &[u32]) -> Result<Vec<(u32, MessageId)>> {
         if uids.is_empty() {
@@ -603,6 +641,7 @@ mod tests {
 
     use super::*;
     use crate::Store;
+    use crate::folders::RemoteFolder;
     use crate::messages::NewMessage;
 
     use crate::messages::fixtures::{body, copy, folders, inbox, labelled, message, setup, user};
@@ -990,6 +1029,97 @@ mod tests {
             subjects(g["Work"], FlagFilter::Flagged),
             ["subject 24", "subject 21"]
         );
+    }
+
+    #[test]
+    fn the_address_book_tells_whom_the_user_wrote_to() {
+        let store = test_util::store();
+        let account = test_util::account(&store, "me@example.com");
+        let f = folders(
+            &store,
+            account,
+            &[
+                ("INBOX", Some(FolderRole::Inbox)),
+                ("Sent", Some(FolderRole::Sent)),
+                ("Junk", Some(FolderRole::Junk)),
+                ("Trash", Some(FolderRole::Trash)),
+                ("Drafts", Some(FolderRole::Drafts)),
+            ],
+        );
+        let to = |email: &str| {
+            vec![Address {
+                name: None,
+                email: email.into(),
+            }]
+        };
+        let mail = |uid: u32, from: &str, recipient: &str| NewMessage {
+            from: to(from),
+            to: to(recipient),
+            ..message(uid, Some(uid.into()), Flags::empty())
+        };
+        for (folder, message) in [
+            ("INBOX", mail(1, "news@example.com", "me@example.com")),
+            ("Sent", mail(2, "Me@Example.com", "bob@example.com")),
+            ("Junk", mail(3, "junk@example.com", "me@example.com")),
+            ("Trash", mail(4, "trash@example.com", "me@example.com")),
+            ("Drafts", mail(5, "me@example.com", "half@example.co")),
+        ] {
+            store
+                .write(|db| db.messages().upsert(account, f[folder], &[message]))
+                .unwrap();
+        }
+        let book = |limit| {
+            store
+                .read(|db| db.messages().address_book(limit))
+                .unwrap()
+                .into_iter()
+                .map(|(a, written_to)| (a.email, written_to))
+                .collect::<Vec<_>>()
+        };
+        let sent = [
+            ("Me@Example.com".to_owned(), false),
+            ("bob@example.com".to_owned(), true),
+        ];
+        let received = [
+            ("news@example.com".to_owned(), false),
+            ("me@example.com".to_owned(), false),
+        ];
+        assert_eq!(book(1), sent);
+        assert_eq!(book(10), [sent, received].concat());
+
+        // On Gmail, Drafts is a label of messages in All Mail.
+        let gmail = test_util::account(&store, "me@gmail.com");
+        let remote = [
+            ("All Mail", FolderRole::All, FolderKind::Location),
+            ("Gmail Drafts", FolderRole::Drafts, FolderKind::Label),
+        ]
+        .map(|(name, role, kind)| RemoteFolder {
+            remote_name: name.into(),
+            name: name.into(),
+            delimiter: None,
+            role: Some(role),
+            kind,
+            selectable: true,
+            inferiors: true,
+        });
+        store
+            .write(|db| {
+                db.reconcile_folders(gmail, &remote)?;
+                let all_mail = db.folders().list(gmail)?;
+                let all_mail = all_mail.iter().find(|f| f.name == "All Mail").unwrap().id;
+                let draft = NewMessage {
+                    from: to("me@gmail.com"),
+                    to: to("half@example.co"),
+                    ..labelled(
+                        20,
+                        Flags::empty(),
+                        vec![GmailLabel::System(FolderRole::Drafts)],
+                    )
+                };
+                db.messages().upsert(gmail, all_mail, &[draft])
+            })
+            .unwrap();
+        assert_eq!(book(10).len(), 4);
     }
 
     #[test]

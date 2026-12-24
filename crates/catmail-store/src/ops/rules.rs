@@ -16,6 +16,7 @@ use rusqlite::{Connection, OptionalExtension, Row, named_params, params};
 use super::PendingOps;
 use crate::columns::{json, parse_text, to_json};
 use crate::folders::Folders;
+use crate::identities::Identities;
 use crate::messages::{Candidates, Messages, WordsFound};
 use crate::touched::Touched;
 use crate::{Error, Result};
@@ -411,7 +412,7 @@ impl<'c> Rules<'c> {
     pub fn block(&self, address: &str, now: i64) -> Result<bool> {
         let address = BlockedSender::normalize(address)
             .ok_or_else(|| Error::Invalid(format!("`{address}` is no address or @domain")))?;
-        if let Some(own) = (self.own_addresses()?.into_iter())
+        if let Some(own) = (Identities::new(self.conn).own_addresses()?.into_iter())
             .find(|own| BlockedSender::entries_for(own).any(|e| e == address))
         {
             return Err(Error::Invalid(format!(
@@ -431,16 +432,7 @@ impl<'c> Rules<'c> {
     /// Returns `true` if `email` matches any account or identity address.
     pub fn is_own(&self, email: &str) -> Result<bool> {
         let email = email.to_lowercase();
-        Ok(self.own_addresses()?.contains(&email))
-    }
-
-    /// Returns all account and identity addresses in lowercase.
-    fn own_addresses(&self) -> Result<HashSet<String>> {
-        let mut stmt = self.conn.prepare_cached(
-            "SELECT lower(email) FROM accounts UNION SELECT lower(email) FROM identities",
-        )?;
-        let rows = stmt.query_map([], |r| r.get(0))?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        Ok(Identities::new(self.conn).own_addresses()?.contains(&email))
     }
 
     /// Unblocks `address`, returning `false` if it was not blocked.

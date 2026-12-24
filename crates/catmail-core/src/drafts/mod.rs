@@ -1,9 +1,10 @@
 //! Local draft storage, composition, attachments, server sync ([`draft_sync`]), and
 //! submission to the outbox ([`send`](crate::send)).
 //!
-//! Address parsing and validation live in [`addresses`]; reply and forward construction
-//! live in [`answer`].
+//! Address parsing and validation live in [`addresses`], the recipients to suggest in
+//! [`address_book`]; reply and forward construction live in [`answer`].
 
+pub(crate) mod address_book;
 pub(crate) mod addresses;
 pub(crate) mod answer;
 pub(crate) mod draft_sync;

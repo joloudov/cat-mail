@@ -3,13 +3,15 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use catmail_core::{DraftAttachment, format_addresses};
+use catmail_core::{Address, DraftAttachment, format_addresses};
+use catmail_frontend::composer::recipients::Suggestions;
 use catmail_frontend::composer::{Field, Finish, Lifecycle, Opening, senders, window_title};
 use catmail_frontend::format;
 use futures_util::StreamExt as _;
 use nsh_base::rich_editor::view::rich_editor;
 use nsh_base::theme;
-use nsh_core::element::input;
+use nsh_core::element::{SubmitBehavior, input};
+use nsh_core::keymap::When;
 use nsh_core::prelude::*;
 
 use crate::buttons::{Size, icon_button, primary_button, separator};
@@ -20,10 +22,11 @@ use crate::shell::chrome;
 use crate::shell::i18n::{self, Label};
 
 use super::{
-    Attachments, Composing, Formatting, From, LinkDialog, Shared, Shown, Typed, ask_link, attach,
-    changed, choose_sender, close_link_dialog, close_requested, composing, discard, dropped,
-    ending, field_index, follow_identities, format, formatted, formatting_moved, insert_images,
-    link_to, pasted, remove_attachment, rich, send, show_cc_bcc, text_changed,
+    Attachments, Composing, Formatting, From, LinkDialog, Shared, Shown, Typed, address_typed,
+    ask_link, attach, changed, choose_highlighted, choose_sender, choose_suggestion,
+    close_link_dialog, close_requested, composing, discard, dropped, ending, field_index,
+    follow_identities, format, formatted, formatting_moved, insert_images, link_to,
+    load_address_book, pasted, remove_attachment, rich, send, show_cc_bcc, text_changed,
 };
 use crate::shell::theme::SelectableText as _;
 
@@ -54,9 +57,7 @@ pub fn composer(
         })))));
     w.local::<Formatting>().set(Formatting::default());
     w.local::<Typed>().set(Typed {
-        to: format_addresses(&content.to),
-        cc: format_addresses(&content.cc),
-        bcc: format_addresses(&content.bcc),
+        addresses: [&content.to, &content.cc, &content.bcc].map(|list| format_addresses(list)),
         subject: content.subject.clone(),
     });
     w.local::<From>().set(From {
@@ -76,6 +77,8 @@ pub fn composer(
             close_requested(w);
         }
     });
+    w.local::<Suggestions>().set(Suggestions::default());
+    spawn(load_address_book(w));
     spawn(follow_identities(w, draft.id));
     let title =
         computed(move || i18n::text(&w.local::<Typed>().with(|t| window_title(&t.subject))));
@@ -147,15 +150,10 @@ fn field_row(label: impl Label) -> View {
 }
 
 /// Borderless header input that becomes read-only once sending or closing begins.
-fn header_input(
-    w: Window,
-    value: String,
-    on_change: impl Fn(&mut Typed, String) + 'static,
-) -> Input {
+fn header_input(w: Window, on_change: impl Fn(String) + 'static) -> Input {
     input()
-        .default_value(value)
         .on_change(move |text: &str| {
-            w.local::<Typed>().update(|t| on_change(t, text.to_owned()));
+            on_change(text.to_owned());
             changed(w);
         })
         .readonly(move || ending(w))
@@ -165,7 +163,7 @@ fn header_input(
 }
 
 fn fields(w: Window, focus_body: bool) -> impl IntoElement {
-    let typed = w.local::<Typed>().with_untracked(Clone::clone);
+    let subject = w.local::<Typed>().with_untracked(|t| t.subject.clone());
     let border = move || theme().border;
     let cc_bcc = move || w.local::<Shown>().with(|s| s.cc_bcc);
     view()
@@ -181,7 +179,6 @@ fn fields(w: Window, focus_body: bool) -> impl IntoElement {
             w,
             i18n::key("field.to"),
             Field::To,
-            typed.to,
             !focus_body,
             when(
                 move || !cc_bcc(),
@@ -202,14 +199,12 @@ fn fields(w: Window, focus_body: bool) -> impl IntoElement {
             .into_element(),
         ))
         .child(when(cc_bcc, move || {
-            let typed = w.local::<Typed>().with_untracked(Clone::clone);
             let focus = w.local::<Shown>().with_untracked(|s| s.cc_bcc_focus);
             view()
                 .child(address_row(
                     w,
                     i18n::key("field.cc"),
                     Field::Cc,
-                    typed.cc,
                     focus == Some(Field::Cc),
                     view().into_element(),
                 ))
@@ -217,7 +212,6 @@ fn fields(w: Window, focus_body: bool) -> impl IntoElement {
                     w,
                     i18n::key("field.bcc"),
                     Field::Bcc,
-                    typed.bcc,
                     focus == Some(Field::Bcc),
                     view().into_element(),
                 ))
@@ -227,9 +221,12 @@ fn fields(w: Window, focus_body: bool) -> impl IntoElement {
                 .border_b_1()
                 .border_color(border)
                 .child(
-                    header_input(w, typed.subject, |t, text| t.subject = text)
-                        .label(|| i18n::t("field.subject"))
-                        .placeholder(|| i18n::t("field.subject")),
+                    header_input(w, move |text| {
+                        w.local::<Typed>().update(|t| t.subject = text)
+                    })
+                    .default_value(subject)
+                    .label(|| i18n::t("field.subject"))
+                    .placeholder(|| i18n::t("field.subject")),
                 ),
         )
 }
@@ -274,7 +271,6 @@ fn address_row(
     w: Window,
     label: impl Label,
     field: Field,
-    value: String,
     auto_focus: bool,
     trailing: AnyElement,
 ) -> impl IntoElement {
@@ -289,24 +285,31 @@ fn address_row(
                 .map(|(_, message)| message.clone())
         })
     };
-    let on_change = move |t: &mut Typed, text: String| match field {
-        Field::To => t.to = text,
-        Field::Cc => t.cc = text,
-        Field::Bcc => t.bcc = text,
-    };
     view()
         .border_b_1()
         .border_color(move || theme().border)
         .child(
             field_row(label.clone())
                 .child(
-                    header_input(w, value, on_change)
+                    header_input(w, move |text| address_typed(w, field, text))
+                        .value(move || {
+                            w.local::<Typed>()
+                                .with(|t| t.addresses[field_index(field)].clone())
+                        })
+                        // Enter takes a suggestion and typing goes on in the field.
+                        .submit_behavior(SubmitBehavior::Submit)
+                        .on_submit(move |_: &str| choose_highlighted(w, field))
+                        .on_blur(move || w.local::<Suggestions>().update(Suggestions::hide))
                         .label(label)
                         .auto_focus(auto_focus)
                         .element_ref(&input_ref),
                 )
                 .child(trailing),
         )
+        .child(when(
+            move || !w.local::<Suggestions>().with(|s| s.under(field).is_empty()),
+            move || suggestions(w, field),
+        ))
         .child(when(
             move || error().is_some(),
             move || {
@@ -317,6 +320,80 @@ fn address_row(
                     .text_xs()
                     .text_color(move || theme().destructive)
             },
+        ))
+}
+
+/// Renders the recipient suggestions under address field `field`.
+fn suggestions(w: Window, field: Field) -> impl IntoElement {
+    let suggested = w.local::<Suggestions>();
+    // The keys work while the address input keeps the focus, and only while this is shown.
+    let keys = KeyOptions {
+        when: When::Always,
+        ..KeyOptions::default()
+    };
+    on_key_with("down", keys, move |_| {
+        suggested.update(|s| s.highlight_next())
+    });
+    on_key_with("up", keys, move |_| {
+        suggested.update(|s| s.highlight_previous())
+    });
+    on_key_with("escape", keys, move |_| {
+        w.local::<Suggestions>().update(Suggestions::hide)
+    });
+    let row = move |address: ReadSignal<Address>, ix: ReadSignal<usize>| {
+        let name = move || address.with(|a| a.name.clone().unwrap_or_default());
+        view()
+            .flex_row()
+            .items_center()
+            .gap(px(8.0))
+            .px(px(10.0))
+            .py(px(6.0))
+            .bg(move || {
+                if suggested.with(|s| s.highlighted()) == Some(ix.get()) {
+                    theme().accent
+                } else {
+                    AdaptiveColor::TRANSPARENT
+                }
+            })
+            .hover(|s| s.bg(move || theme().accent))
+            .on_press(move || choose_suggestion(w, field, &address.get_untracked()))
+            .child(when(
+                move || !name().is_empty(),
+                move || {
+                    text(name)
+                        .number_of_lines(1)
+                        .flex_shrink(1.0)
+                        .text_sm()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(move || theme().popover_foreground)
+                },
+            ))
+            .child(
+                text(move || address.with(|a| a.email.clone()))
+                    .number_of_lines(1)
+                    .flex_shrink(1.0)
+                    .text_xs()
+                    .text_color(move || theme().muted_foreground),
+            )
+    };
+    view()
+        // A press in it leaves the focus in the input, whose blur would hide it first.
+        .focusable(false)
+        .flex_col()
+        .ml(px(76.0))
+        .mt(px(4.0))
+        .mb(px(6.0))
+        .rounded(px(8.0))
+        .border_1()
+        .border_color(move || theme().border)
+        .bg(move || theme().popover)
+        .shadow_lg()
+        .overflow_hidden()
+        .test_id("recipient-suggestions")
+        .child(each(
+            move || suggested.with(|s| s.under(field).to_vec()),
+            |address| address.email.clone(),
+            row,
         ))
 }
 
