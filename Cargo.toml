@@ -11,6 +11,11 @@ authors = ["Kexuan Yang"]
 repository = "https://github.com/yangkx1024/cat-mail"
 homepage = "https://catmail.yangkx.net"
 
+# The module structure rules korsai checks (`korsai check`; the `structure` job in ci.yml).
+# Its other rules stay off until each has been looked at.
+[workspace.metadata.korsai]
+only = ["module-cycle", "tangle", "field-leak", "wide-directory", "long-file"]
+
 [workspace.dependencies]
 catmail-types = { path = "crates/catmail-types" }
 catmail-store = { path = "crates/catmail-store" }

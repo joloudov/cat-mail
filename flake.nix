@@ -1,10 +1,18 @@
 {
   description = "catmail - a cross-platform email client";
 
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    # Checks module structure (`korsai check`), with the nightly compiler it is built
+    # against. The release CI runs (`structure` in ci.yml): the baseline follows it.
+    korsai = {
+      url = "github:PfauLabs/korsai/v0.19.0";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+  };
 
   outputs =
-    { nixpkgs, ... }:
+    { nixpkgs, korsai, ... }:
     let
       systems = [
         "x86_64-linux"
@@ -29,17 +37,6 @@
             "CARGO_TARGET_${pkgs.stdenv.hostPlatform.rust.cargoEnvVarTarget}_RUSTFLAGS" =
               "-C link-arg=-fuse-ld=mold";
           };
-          # Checks module structure (scripts/deslop.sh). Not in nixpkgs. The version CI
-          # installs (`structure` in ci.yml): the list of findings follows it.
-          deslop-please = pkgs.rustPlatform.buildRustPackage rec {
-            pname = "deslop-please";
-            version = "0.1.6";
-            src = pkgs.fetchCrate {
-              inherit pname version;
-              hash = "sha256-qrjrcBggGceZyEpyvIoiJdPayYQuk1gJCnaDQGE9N28=";
-            };
-            cargoHash = "sha256-59Wz17juYJk3drM+qi7xuvtL4pbmSnmPnyDXO6sv9XM=";
-          };
           default = pkgs.mkShell {
             packages =
               with pkgs;
@@ -50,7 +47,7 @@
                 rustfmt
                 rust-analyzer
                 cargo-deny
-                deslop-please
+                korsai.packages.${pkgs.stdenv.hostPlatform.system}.default
                 mold
                 pkg-config
                 # packaging/release-notes.py

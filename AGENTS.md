@@ -35,18 +35,19 @@ Before reporting work as done, `cargo fmt`, `clippy -D warnings`, `cargo doc` wi
 `-D warnings` and the full test suite must pass. Say so explicitly if any of them could
 not be run.
 
-Module structure is checked by [`deslop-please`](https://github.com/deterministic-machines/deslop-please)
-(in the Nix dev shell; on macOS `cargo install deslop-please --version 0.1.6`, run with
-`RUSTUP_TOOLCHAIN=1.100.1` and that toolchain's `rust-analyzer` and `rust-src` components, as
-1.101's names symbols differently):
-`scripts/deslop.sh` runs it for macOS, Linux and Windows from any host (`--target`: code
-behind another OS's `cfg` isn't indexed otherwise), against `.deslop-please.allow`. The
-list holds the debt that was there when the check was introduced; a new finding fails CI.
+Module structure is checked by [`korsai`](https://github.com/PfauLabs/korsai) (in the Nix
+dev shell; on macOS the standalone bundle of the release `ci.yml` pins, from its releases
+page; it brings its own compiler): `korsai check --baseline .korsai-baseline.json` checks
+the host's OS, and CI runs it on macOS, Linux and Windows, as code behind another OS's
+`cfg` isn't compiled otherwise. `[workspace.metadata.korsai]` in `Cargo.toml` names the
+rules that run (module cycles, tangles, field leaks, wide directories, long files). The
+baseline holds the debt that was there when the check was introduced, on every OS; a new
+finding fails CI.
 Fix it in the design rather than shuffling code until the warning disappears—consider
 which layer each module belongs to, why other code needs a type's fields or a module's
-functions, and what narrower interface could hide them. Don't add new findings to the list. When a fix
-removes entries, write it again with `scripts/deslop.sh --update` (every OS's findings,
-merged), not `deslop-please --update-allow`, which would keep only the host's.
+functions, and what narrower interface could hide them. Don't add new findings to the
+baseline. When a fix removes an entry, delete it from the file by hand:
+`--write-baseline` would keep only the host's findings.
 
 The project website (`website/`, Astro + Starlight, deployed to Cloudflare; see
 [docs/architecture/packaging.md](docs/architecture/packaging.md#网站)) has its own shell:
