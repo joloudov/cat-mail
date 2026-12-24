@@ -36,8 +36,9 @@ Before reporting work as done, `cargo fmt`, `clippy -D warnings`, `cargo doc` wi
 not be run.
 
 Module structure is checked by [`deslop-please`](https://github.com/deterministic-machines/deslop-please)
-(in the Nix dev shell; on macOS `cargo install deslop-please --version 0.1.6`, with the
-`rust-analyzer` component):
+(in the Nix dev shell; on macOS `cargo install deslop-please --version 0.1.6`, run with
+`RUSTUP_TOOLCHAIN=1.100.1` and that toolchain's `rust-analyzer` and `rust-src` components, as
+1.101's names symbols differently):
 `scripts/deslop.sh` runs it for macOS, Linux and Windows from any host (`--target`: code
 behind another OS's `cfg` isn't indexed otherwise), against `.deslop-please.allow`. The
 list holds the debt that was there when the check was introduced; a new finding fails CI.

@@ -47,15 +47,22 @@ jobs:
   # `--target`, from this one host: the way the list is written, from any host. The
   # version is pinned, as its findings, and so the list, follow it; `flake.nix` builds the
   # same one for the dev shell.
+  #
+  # So is Rust, for its rust-analyzer: 1.101's names symbols by target as well
+  # (`catmail_core::lib::client`), so nothing in the list matches. The variable goes before
+  # `rust-toolchain.toml`, which asks for stable.
   structure:
     name: Module structure
     runs-on: ubuntu-latest
+    env:
+      RUSTUP_TOOLCHAIN: "1.100.1"
     steps:
       - uses: actions/checkout@v7
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
         with:
-          components: rust-analyzer
+          toolchain: ${{ env.RUSTUP_TOOLCHAIN }}
+          components: rust-analyzer, rust-src
 
       - uses: Swatinem/rust-cache@v2
         with:
