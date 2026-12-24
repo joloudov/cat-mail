@@ -18,8 +18,9 @@ use std::rc::Rc;
 
 use catmail_core::{
     Address, DraftAttachment, DraftAttachmentId, DraftEditor, DraftId, Event, Identity, IdentityId,
-    NewFile, RecvError, format_addresses, named_as_image,
+    NewFile, RecvError, named_as_image,
 };
+use catmail_frontend::composer::recipients::{self, Suggestions};
 use catmail_frontend::composer::rich_text::link_href;
 use catmail_frontend::composer::{
     AfterAttachment, AfterSave, Closing, Field, FieldError, Fields, Finish, Lifecycle, Opening,
@@ -79,9 +80,8 @@ fn editor(w: Window) -> DraftEditor {
 /// Current text in the header inputs; [`Composing::rich`] holds the body text separately.
 #[derive(Clone, Default)]
 struct Typed {
-    to: String,
-    cc: String,
-    bcc: String,
+    /// The To, Cc, and Bcc text, by [`field_index`].
+    addresses: [String; 3],
     subject: String,
 }
 
@@ -110,16 +110,6 @@ struct Shown {
     cc_bcc: bool,
     /// Field to focus automatically when the Cc and Bcc rows expand.
     cc_bcc_focus: Option<Field>,
-}
-
-/// Recipient autocomplete dropdown state for one header field.
-#[derive(Clone, Default, PartialEq)]
-struct SuggestionState {
-    field: Option<Field>,
-    token: String,
-    items: Vec<Address>,
-    chosen: usize,
-    generation: u64,
 }
 
 /// Non-inline attachments shown in the attachment strip (excludes inline body images).
@@ -163,10 +153,11 @@ fn written(w: Window) -> (Written, Option<FieldError>) {
         .rich
         .written()
         .unwrap_or_else(|| saved.content.body.clone());
+    let [to, cc, bcc] = &typed.addresses;
     let fields = Fields {
-        to: &typed.to,
-        cc: &typed.cc,
-        bcc: &typed.bcc,
+        to,
+        cc,
+        bcc,
         subject: &typed.subject,
         body,
         quoted: quote::quoted(w),
@@ -268,92 +259,48 @@ fn send(w: Window) {
     }
 }
 
-/// Fetches recipient suggestions for the trailing comma-separated token in `text`.
-fn suggest(w: Window, field: Field, text: &str) {
-    let token = text
-        .rsplit([',', ';'])
-        .next()
-        .unwrap_or_default()
-        .trim()
-        .to_owned();
-    w.local::<SuggestionState>().update(|s| {
-        s.generation = s.generation.wrapping_add(1);
-        s.chosen = 0;
-        if token.is_empty() {
-            s.field = None;
-            s.token.clear();
-            s.items.clear();
-        } else {
-            s.field = Some(field);
-            s.token = token.clone();
-        }
-    });
-    let generation = w
-        .local::<SuggestionState>()
-        .with_untracked(|s| s.generation);
-    if token.is_empty() {
+/// Reads the addresses to suggest as recipients.
+async fn load_address_book(w: Window) {
+    match client().address_book().await {
+        Ok(addresses) => w.local::<Suggestions>().update(|s| {
+            s.load(addresses, |field| {
+                w.local::<Typed>()
+                    .with_untracked(|t| t.addresses[field_index(field)].clone())
+            })
+        }),
+        Err(error) => tracing::warn!(%error, "couldn't read the addresses to suggest"),
+    }
+}
+
+/// Records `text` typed in an address field and suggests recipients for it.
+fn address_typed(w: Window, field: Field, text: String) {
+    let typed = w.local::<Typed>();
+    let before = typed.with_untracked(|t| t.addresses[field_index(field)].clone());
+    w.local::<Suggestions>()
+        .update(|s| s.edited(field, &before, &text));
+    typed.update(|t| t.addresses[field_index(field)] = text);
+}
+
+/// Completes the address being typed in `field` with `address`.
+fn choose_suggestion(w: Window, field: Field, address: &Address) {
+    w.local::<Suggestions>().update(Suggestions::hide);
+    if untracked(move || ending(w)) {
         return;
     }
-    w.spawn(async move {
-        timer(std::time::Duration::from_millis(120)).await;
-        let Ok(items) = client().suggest_recipients(&token, 8).await else {
-            return;
-        };
-        w.local::<SuggestionState>().update(|s| {
-            if s.generation == generation && s.field == Some(field) && s.token == token {
-                s.items = items;
-                s.chosen = 0;
-            }
-        });
+    w.local::<Typed>().update(|t| {
+        let text = &mut t.addresses[field_index(field)];
+        *text = recipients::complete(text, address);
     });
-}
-
-fn hide_suggestions(w: Window) {
-    w.local::<SuggestionState>().update(|s| {
-        s.generation = s.generation.wrapping_add(1);
-        s.field = None;
-        s.token.clear();
-        s.items.clear();
-        s.chosen = 0;
-    });
-}
-
-/// Replaces the active token in `field` with the selected `address`.
-fn choose_suggestion(w: Window, field: Field, address: Address) {
-    let formatted = format_addresses(std::slice::from_ref(&address));
-    let typed = w.local::<Typed>();
-    typed.update(|t| {
-        let text = match field {
-            Field::To => &mut t.to,
-            Field::Cc => &mut t.cc,
-            Field::Bcc => &mut t.bcc,
-        };
-        let start = text.rfind([',', ';']).map(|i| i + 1).unwrap_or(0);
-        let prefix = text[..start].trim_end();
-        *text = if prefix.is_empty() {
-            formatted.clone()
-        } else {
-            format!("{prefix} {formatted}")
-        };
-    });
-    hide_suggestions(w);
     changed(w);
-    focus(w, field);
 }
 
-/// Chooses the currently highlighted suggestion (Enter in an address field).
+/// Takes the highlighted suggestion, if any (Enter in an address field).
 fn choose_highlighted(w: Window, field: Field) {
-    let chosen = w.local::<SuggestionState>().with(|s| {
-        (s.field == Some(field))
-            .then(|| {
-                s.items
-                    .get(s.chosen.min(s.items.len().saturating_sub(1)))
-                    .cloned()
-            })
-            .flatten()
-    });
+    let chosen = w
+        .local::<Suggestions>()
+        .with_untracked(|s| s.chosen(field).cloned());
     if let Some(address) = chosen {
-        choose_suggestion(w, field, address);
+        choose_suggestion(w, field, &address);
     }
 }
 

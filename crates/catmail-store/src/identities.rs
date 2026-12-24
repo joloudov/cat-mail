@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use catmail_types::{AccountId, Identity, IdentityId, NewIdentity};
 use rusqlite::{Connection, OptionalExtension, Row, named_params};
 
@@ -130,6 +132,16 @@ impl<'c> Identities<'c> {
             format!("SELECT {COLUMNS} FROM identities ORDER BY account_id, is_default DESC, id");
         let mut stmt = self.conn.prepare_cached(&sql)?;
         let rows = stmt.query_map([], from_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Returns every address of the user's own in lower case: identities, and accounts even if
+    /// their identity was removed.
+    pub(crate) fn own_addresses(&self) -> Result<HashSet<String>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT lower(email) FROM accounts UNION SELECT lower(email) FROM identities",
+        )?;
+        let rows = stmt.query_map([], |r| r.get(0))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 

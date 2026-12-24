@@ -1,8 +1,11 @@
 //! Headless tests for composing, sending, replying, link insertion, and draft persistence.
 
+use nsh_testing::Headless;
+
 use super::{
     QUESTION, TestMail, WAIT, answer, asked, compose, parse, reopen_draft, reply, wait_until,
 };
+use crate::shell::headless::TestWindow;
 
 #[test]
 fn sends_a_new_message() {
@@ -151,22 +154,80 @@ fn cc_bcc_shows_the_fields_and_focuses_cc() {
     );
 }
 
+const SUGGESTIONS: &str = "id:recipient-suggestions";
+
+/// Types `text` in `composer`'s To field and waits for suggestions.
+fn type_recipient(app: &mut Headless, composer: &TestWindow, text: &str) {
+    app.type_text(&composer.at("label:To"), text).unwrap();
+    app.wait_for_within(SUGGESTIONS, WAIT).unwrap();
+}
+
+fn assert_to(app: &Headless, composer: &TestWindow, expected: &str) {
+    let to = app.screen().input_text(&composer.at("label:To")).unwrap();
+    assert_eq!(to, Some(expected));
+}
+
 #[test]
-fn recipient_autocomplete_suggests_local_contacts() {
+fn a_suggested_recipient_is_taken_by_a_press_or_enter() {
     let mail = TestMail::start();
     let (mut desktop, main) = mail.open();
     let composer = compose(&mut desktop, &main);
     let app = &mut desktop.app;
-    app.type_text(&composer.at("label:To"), "bo").unwrap();
-    app.wait_for_within("id:recipient-suggestions >> text:bob@example.com", WAIT)
+    type_recipient(app, &composer, "bo");
+    app.press(&format!("{SUGGESTIONS} >> text:bob@example.com"))
         .unwrap();
-    app.press("id:recipient-suggestions >> text:bob@example.com")
-        .unwrap();
-    app.wait_for_gone("id:recipient-suggestions", WAIT).unwrap();
-    assert_eq!(
-        app.screen().input_text(&composer.at("label:To")).unwrap(),
-        Some("Bob <bob@example.com>")
+    app.wait_for_gone(SUGGESTIONS, WAIT).unwrap();
+    assert_to(app, &composer, "Bob <bob@example.com>");
+
+    // Enter leaves the focus in the field, for the next recipient.
+    type_recipient(app, &composer, ", ali");
+    app.press_key("enter").unwrap();
+    app.wait_for_gone(SUGGESTIONS, WAIT).unwrap();
+    assert_to(
+        app,
+        &composer,
+        "Bob <bob@example.com>, Alice <alice@example.com>",
     );
+    app.press_key(";").unwrap();
+    assert_to(
+        app,
+        &composer,
+        "Bob <bob@example.com>, Alice <alice@example.com>;",
+    );
+}
+
+#[test]
+fn enter_keeps_an_address_typed_whole() {
+    let mail = TestMail::start();
+    let (mut desktop, main) = mail.open();
+    let composer = compose(&mut desktop, &main);
+    let app = &mut desktop.app;
+    // Part of bob@example.com, which is suggested but not highlighted.
+    type_recipient(app, &composer, "ob@example.com");
+    app.press_key("enter").unwrap();
+    assert_to(app, &composer, "ob@example.com");
+    app.press_key("down").unwrap();
+    app.press_key("enter").unwrap();
+    app.wait_for_gone(SUGGESTIONS, WAIT).unwrap();
+    assert_to(app, &composer, "Bob <bob@example.com>");
+}
+
+#[test]
+fn suggestions_go_with_escape_and_with_the_focus() {
+    let mail = TestMail::start();
+    let (mut desktop, main) = mail.open();
+    let composer = compose(&mut desktop, &main);
+    let app = &mut desktop.app;
+    type_recipient(app, &composer, "b");
+    app.press_key("escape").unwrap();
+    app.wait_for_gone(SUGGESTIONS, WAIT).unwrap();
+    assert_to(app, &composer, "b");
+
+    type_recipient(app, &composer, "o");
+    app.type_text(&composer.at("label:Subject"), "Hello")
+        .unwrap();
+    app.wait_for_gone(SUGGESTIONS, WAIT).unwrap();
+    assert_to(app, &composer, "bo");
 }
 
 /// Clicks quote-bar `button` and verifies the change persists across closing and reopening the draft.
