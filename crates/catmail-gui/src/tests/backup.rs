@@ -46,7 +46,7 @@ fn a_note_hovered_in_the_settings_still_expires_after_they_close() {
     let (mut desktop, _main) = mail.open();
     let app = &mut desktop.app;
     let dir = tempfile::tempdir().unwrap();
-    app.on_pick_save_path(Some(dir.path().join("mail.catmailbackup")))
+    app.on_save_dialog(Some(dir.path().join("mail.catmailbackup")))
         .unwrap();
     app.press_key("mod+,").unwrap();
     app.press("Back up").unwrap();
@@ -72,7 +72,7 @@ fn backs_up_from_the_settings() {
     let file = dir.path().join("mail.catmailbackup");
     // Pre-create the file so the save dialog simulates confirming an overwrite.
     std::fs::write(&file, "an older one").unwrap();
-    app.on_pick_save_path(Some(file.clone())).unwrap();
+    app.on_save_dialog(Some(file.clone())).unwrap();
 
     app.press_key("mod+,").unwrap();
     app.press("Back up").unwrap();
@@ -90,15 +90,15 @@ fn backs_up_from_the_settings() {
     assert!(app.screen().shows("Back up"));
 
     // Cancelling either save or open file pickers leaves state unchanged and re-enables buttons.
-    app.on_pick_save_path(None).unwrap();
+    app.on_save_dialog(None).unwrap();
     app.press("Back up").unwrap();
     app.press("Continue").unwrap();
-    app.on_pick_paths(Vec::new()).unwrap();
+    app.on_open_dialog(Vec::new()).unwrap();
     app.press("Restore").unwrap();
     // Selecting an invalid file shows an error immediately without prompting for confirmation.
     let not = dir.path().join("notes.catmailbackup");
     std::fs::write(&not, "some notes").unwrap();
-    app.on_pick_paths(vec![not]).unwrap();
+    app.on_open_dialog(vec![not]).unwrap();
     app.press("Restore").unwrap();
     app.wait_for_within(
         "role:dialog >> text:Couldn't restore the backup: this file is not a catmail backup",
@@ -116,7 +116,7 @@ fn asks_over_the_settings_before_restoring_from_them() {
     let mail = TestMail::start();
     let (mut desktop, _main) = mail.open();
     let app = &mut desktop.app;
-    app.on_pick_paths(vec![file]).unwrap();
+    app.on_open_dialog(vec![file]).unwrap();
 
     app.press_key("mod+,").unwrap();
     app.press("Restore").unwrap();
@@ -136,7 +136,7 @@ fn a_restore_question_keeps_its_buttons_in_a_short_window() {
     let mail = TestMail::start();
     let (mut desktop, _main) = mail.open();
     let app = &mut desktop.app;
-    app.on_pick_paths(vec![file]).unwrap();
+    app.on_open_dialog(vec![file]).unwrap();
     // Shorter than the question with all its description: that scrolls, the buttons stay.
     let height = 200.0;
     app.set_viewport(Size::new(Points(480.0), Points(height)))
@@ -157,7 +157,7 @@ fn backs_up_with_the_mail_kept_here_when_asked_to() {
     let app = &mut desktop.app;
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("full.catmailbackup");
-    app.on_pick_save_path(Some(file.clone())).unwrap();
+    app.on_save_dialog(Some(file.clone())).unwrap();
 
     app.press_key("mod+,").unwrap();
     app.press("Back up").unwrap();
@@ -175,7 +175,7 @@ fn backs_up_with_the_mail_kept_here_when_asked_to() {
 
     // Opening Back up again must reset the scope checkbox to settings-only.
     let other = dir.path().join("other.catmailbackup");
-    app.on_pick_save_path(Some(other.clone())).unwrap();
+    app.on_save_dialog(Some(other.clone())).unwrap();
     app.press_key("mod+,").unwrap();
     app.press("Back up").unwrap();
     app.press("Continue").unwrap();
@@ -214,7 +214,7 @@ fn a_backup_with_the_mail_says_it_is_under_way_and_stops_when_cancelled() {
     std::fs::remove_file(&blob).unwrap();
     let made = std::process::Command::new("mkfifo").arg(&blob).status();
     assert!(made.unwrap().success());
-    app.on_pick_save_path(Some(file.clone())).unwrap();
+    app.on_save_dialog(Some(file.clone())).unwrap();
 
     app.press_key("mod+,").unwrap();
     app.press("Back up").unwrap();
@@ -235,7 +235,7 @@ fn a_backup_with_the_mail_says_it_is_under_way_and_stops_when_cancelled() {
     assert!(!app.screen().shows("Couldn't back up"));
     // Confirm Settings remains interactive after cancellation.
     let again = dir.path().join("again.catmailbackup");
-    app.on_pick_save_path(Some(again.clone())).unwrap();
+    app.on_save_dialog(Some(again.clone())).unwrap();
     app.press_key("mod+,").unwrap();
     app.press("Back up").unwrap();
     app.press("Continue").unwrap();
@@ -252,7 +252,7 @@ fn restores_a_backup_with_the_mail_in_it_and_starts_again() {
     let (mut desktop, _main) = mail.open_window();
     *shell::lock(&shell::TEST_CONFIG_DIR) = Some(dir.path().join("config"));
     let app = &mut desktop.app;
-    app.on_pick_paths(vec![file]).unwrap();
+    app.on_open_dialog(vec![file]).unwrap();
 
     app.wait_for_within("Restore from a backup", WAIT).unwrap();
     app.press("Restore from a backup").unwrap();
@@ -283,7 +283,7 @@ fn restores_a_backup_where_there_is_no_account_and_starts_again() {
     let config = dir.path().join("config");
     *shell::lock(&shell::TEST_CONFIG_DIR) = Some(config.clone());
     let app = &mut desktop.app;
-    app.on_pick_paths(vec![file]).unwrap();
+    app.on_open_dialog(vec![file]).unwrap();
 
     // Declining the confirmation prompt leaves no accounts configured.
     app.wait_for_within("Restore from a backup", WAIT).unwrap();
@@ -334,7 +334,7 @@ fn restores_a_backup_over_mail_data_that_cannot_be_opened() {
     // Selecting an invalid file shows an error while keeping the recovery page open.
     let not = dir.path().join("notes.catmailbackup");
     std::fs::write(&not, "some notes").unwrap();
-    app.on_pick_paths(vec![not]).unwrap();
+    app.on_open_dialog(vec![not]).unwrap();
     app.press("Restore from a backup").unwrap();
     app.wait_for_within(
         "Couldn't restore the backup: this file is not a catmail backup",
@@ -342,7 +342,7 @@ fn restores_a_backup_over_mail_data_that_cannot_be_opened() {
     )
     .unwrap();
 
-    app.on_pick_paths(vec![file]).unwrap();
+    app.on_open_dialog(vec![file]).unwrap();
     app.press("Restore from a backup").unwrap();
     // Verify the confirmation warns that restoring replaces existing data.
     let question = asked(app);
@@ -369,7 +369,7 @@ fn asks_for_the_passphrase_over_mail_data_that_cannot_be_opened() {
     let app = &mut desktop.app;
     app.wait_for_within("Couldn't open the mail data", WAIT)
         .unwrap();
-    app.on_pick_paths(vec![file]).unwrap();
+    app.on_open_dialog(vec![file]).unwrap();
     // Cancelling the passphrase prompt re-enables Restore.
     app.press("Restore from a backup").unwrap();
     app.wait_for_within("Passphrase of the backup", WAIT)
@@ -405,7 +405,7 @@ fn says_that_the_settings_of_a_backup_could_not_be_written_and_starts_again() {
     std::fs::write(&in_the_way, "").unwrap();
     *shell::lock(&shell::TEST_CONFIG_DIR) = Some(in_the_way.join("config"));
     let app = &mut desktop.app;
-    app.on_pick_paths(vec![file]).unwrap();
+    app.on_open_dialog(vec![file]).unwrap();
 
     app.wait_for_within("Restore from a backup", WAIT).unwrap();
     app.press("Restore from a backup").unwrap();
@@ -444,7 +444,7 @@ fn the_dialog_of_a_restore_is_gone_once_there_is_nothing_left_to_stop() {
     std::fs::write(&in_the_way, "").unwrap();
     *shell::lock(&shell::TEST_CONFIG_DIR) = Some(in_the_way.join("config"));
     let app = &mut desktop.app;
-    app.on_pick_paths(vec![file]).unwrap();
+    app.on_open_dialog(vec![file]).unwrap();
 
     app.wait_for_within("Restore from a backup", WAIT).unwrap();
     app.press("Restore from a backup").unwrap();
@@ -473,7 +473,7 @@ fn a_restore_agreed_to_goes_on_when_its_window_is_closed() {
     let in_the_way = dir.path().join("in-the-way");
     std::fs::write(&in_the_way, "").unwrap();
     *shell::lock(&shell::TEST_CONFIG_DIR) = Some(in_the_way.join("config"));
-    desktop.app.on_pick_paths(vec![file]).unwrap();
+    desktop.app.on_open_dialog(vec![file]).unwrap();
     desktop
         .app
         .wait_for_within("Restore from a backup", WAIT)
@@ -499,7 +499,7 @@ fn backs_up_with_the_passwords_under_a_passphrase_typed_twice() {
     let app = &mut desktop.app;
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("sealed.catmailbackup");
-    app.on_pick_save_path(Some(file.clone())).unwrap();
+    app.on_save_dialog(Some(file.clone())).unwrap();
 
     app.press_key("mod+,").unwrap();
     app.press("Back up").unwrap();
@@ -530,7 +530,7 @@ fn backs_up_with_the_passwords_under_a_passphrase_typed_twice() {
 
     // Toggling "Include passwords" off and back on clears previously entered passphrases.
     let hidden = dir.path().join("hidden.catmailbackup");
-    app.on_pick_save_path(Some(hidden.clone())).unwrap();
+    app.on_save_dialog(Some(hidden.clone())).unwrap();
     app.press_key("mod+,").unwrap();
     app.press("Back up").unwrap();
     app.wait_for_within("Include passwords", WAIT).unwrap();
@@ -547,7 +547,7 @@ fn backs_up_with_the_passwords_under_a_passphrase_typed_twice() {
 
     // Cancelling the backup options dialog writes nothing and keeps Settings working.
     let other = dir.path().join("other.catmailbackup");
-    app.on_pick_save_path(Some(other.clone())).unwrap();
+    app.on_save_dialog(Some(other.clone())).unwrap();
     app.press_key("mod+,").unwrap();
     app.press("Back up").unwrap();
     app.wait_for_within("Include passwords", WAIT).unwrap();
@@ -572,7 +572,7 @@ fn restores_an_encrypted_backup_once_given_its_passphrase() {
     let (mut desktop, _main) = mail.open_window();
     *shell::lock(&shell::TEST_CONFIG_DIR) = Some(dir.path().join("config"));
     let app = &mut desktop.app;
-    app.on_pick_paths(vec![file]).unwrap();
+    app.on_open_dialog(vec![file]).unwrap();
 
     // Cancelling the passphrase prompt aborts restore without showing confirmation.
     app.wait_for_within("Restore from a backup", WAIT).unwrap();

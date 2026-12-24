@@ -292,6 +292,7 @@ fn address_row(
             field_row(label.clone())
                 .child(
                     header_input(w, move |text| address_typed(w, field, text))
+                        .auto_correct(false)
                         .value(move || {
                             w.local::<Typed>()
                                 .with(|t| t.addresses[field_index(field)].clone())

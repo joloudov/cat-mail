@@ -395,6 +395,7 @@ fn search_field(w: Window, search: ElementRef) -> impl IntoElement {
                 .value(move || w.local::<SearchText>().with(|t| t.0.clone()))
                 .label(|| i18n::t("list.search"))
                 .placeholder(|| i18n::t("list.search"))
+                .auto_correct(false)
                 .on_change(move |text: &str| typed(w, text.to_owned()))
                 .on_focus(move || connect_ahead(w))
                 .element_ref(&search)
