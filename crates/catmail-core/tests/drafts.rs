@@ -41,11 +41,7 @@ fn state() -> ServerState {
 
 impl Env {
     async fn draft(&self, subject: &str) -> DraftId {
-        self.client
-            .create_draft(self.account, None, content(subject), Vec::new())
-            .await
-            .unwrap()
-            .id
+        self.new_draft(content(subject)).await
     }
 
     fn server_drafts(&self) -> Vec<(String, Vec<String>)> {

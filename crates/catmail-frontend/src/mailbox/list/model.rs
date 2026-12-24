@@ -375,7 +375,7 @@ impl ListModel {
         }
         let text = text.trim();
         let source = if text.is_empty() {
-            place.map(Place::source)
+            place.map(Source::Place)
         } else {
             Some(Source::Search(text.to_owned()))
         };
@@ -476,7 +476,7 @@ impl ListModel {
         // Trim paged sources back to the previous last visible row (or `listing.rows.len()`
         // if that row vanished, with a minimum of one page) so arrivals do not drop tail
         // rows; anything beyond belongs to the next page. Drafts and outbox load whole.
-        let paged = !matches!(fetch.source, Source::Drafts(_) | Source::Outbox(_));
+        let paged = fetch.source.lists_messages();
         let page = PAGE as usize;
         let keep = listing
             .rows
@@ -570,7 +570,7 @@ mod tests {
         RowId::Message(MessageId(id))
     }
 
-    const FOLDER: Source = Source::Folder(FolderId(1));
+    const FOLDER: Source = Source::Place(Place::Folder(FolderId(1)));
 
     /// Bundles `ListModel`, `Listing`, `selected`, and `checked` to mirror frontend state.
     struct List {
@@ -643,7 +643,9 @@ mod tests {
         // Switching sources drops stale in-flight fetches from the previous source.
         let stale = list.model.refresh(&list.listing).unwrap();
         let (listing, next) = list.model.show(
-            Some(Source::Unified(catmail_core::UnifiedFolder::INBOX)),
+            Some(Source::Place(Place::Unified(
+                catmail_core::UnifiedFolder::INBOX,
+            ))),
             FlagFilter::All,
         );
         list.listing = listing;
@@ -690,7 +692,9 @@ mod tests {
 
         // Switching to another source resets the flag filter to All.
         let (listing, fetch) = list.model.show(
-            Some(Source::Unified(catmail_core::UnifiedFolder::INBOX)),
+            Some(Source::Place(Place::Unified(
+                catmail_core::UnifiedFolder::INBOX,
+            ))),
             FlagFilter::All,
         );
         assert_eq!(listing.filter(), FlagFilter::All);
@@ -755,7 +759,9 @@ mod tests {
     fn the_outbox_keeps_every_row_past_a_page() {
         let mut model = ListModel::default();
         let (mut listing, fetch) = model.show(
-            Some(Source::Outbox(Some(catmail_core::AccountId(1)))),
+            Some(Source::Place(Place::Outbox(Some(catmail_core::AccountId(
+                1,
+            ))))),
             FlagFilter::All,
         );
         let fetch = fetch.unwrap();

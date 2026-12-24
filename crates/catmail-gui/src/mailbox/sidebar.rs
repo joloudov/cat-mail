@@ -46,11 +46,6 @@ fn reads(w: Window) -> Rc<RefCell<SidebarModel>> {
     w.local::<Reads>().with_untracked(|r| r.0.clone())
 }
 
-/// Marks that engine events were dropped (possibly `DraftsChanged`) before the next sidebar reload (`SidebarModel::missed_events`).
-pub fn missed_events(w: Window) {
-    reads(w).borrow_mut().missed_events();
-}
-
 /// Reloads accounts, folders, drafts, and outbox counts, coalescing overlapping requests.
 pub fn load(w: Window) {
     let reads = reads(w);
@@ -62,7 +57,7 @@ pub fn load(w: Window) {
         let again = reads.borrow_mut().finish_read();
         match loaded {
             Ok(overviews) => {
-                let place = w.local::<SelectedPlace>().with_untracked(|p| p.0.clone());
+                let place = listing::selected_place(w);
                 let loaded = w.local::<Accounts>().with_untracked(|shown| {
                     let status = |id| client().account_status(id);
                     let shown = shown.0.as_deref();
@@ -174,7 +169,7 @@ pub fn select(w: Window, place: Option<Place>) {
         // Re-clicking the already selected place during a search clears the search and restores that place.
         if matches!(listing::source(w), Some(Source::Search(_))) {
             listing::clear_search(w);
-            listing::show(w, place.map(Place::source));
+            listing::show(w, place.map(Source::Place));
         }
         return;
     }
@@ -210,8 +205,7 @@ pub fn select(w: Window, place: Option<Place>) {
 
 /// Returns the IDs of the folders the selected place lists ([`Place::folders`]; untracked).
 pub fn shown_folders(w: Window) -> Vec<FolderId> {
-    let place = w.local::<SelectedPlace>().with_untracked(|p| p.0.clone());
-    let Some(place) = place else {
+    let Some(place) = listing::selected_place(w) else {
         return Vec::new();
     };
     with_accounts(w, |accounts| {

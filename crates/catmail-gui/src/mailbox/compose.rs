@@ -7,7 +7,7 @@ use nsh_core::prelude::*;
 
 use crate::accounts::with_accounts;
 use crate::engine::client;
-use crate::mailbox::listing::{self, SelectedPlace};
+use crate::mailbox::listing;
 use crate::shell;
 use crate::shell::Window;
 use crate::shell::i18n;
@@ -30,7 +30,7 @@ pub fn open(w: Window, from: ComposeFrom) {
 
 /// Starts a new message using the currently selected place's account, or the first account.
 pub fn new_message(w: Window) {
-    let place = w.local::<SelectedPlace>().with_untracked(|p| p.0.clone());
+    let place = listing::selected_place(w);
     let account = with_accounts(w, |accounts| new_message_account(place, accounts));
     if let Some(account) = account {
         open(w, ComposeFrom::New(account));

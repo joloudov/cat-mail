@@ -100,33 +100,14 @@ fn is_refused(token: &Token<'_>) -> bool {
 ///   test media features, both past the checks on units and `@media`.
 fn depends_on_viewport_height(token: &Token<'_>) -> bool {
     match token {
-        Token::Dimension { unit, .. } => matches!(
-            unit.to_ascii_lowercase().as_str(),
-            "vh" | "svh"
-                | "lvh"
-                | "dvh"
-                | "vb"
-                | "svb"
-                | "lvb"
-                | "dvb"
-                | "vi"
-                | "svi"
-                | "lvi"
-                | "dvi"
-                | "vmin"
-                | "svmin"
-                | "lvmin"
-                | "dvmin"
-                | "vmax"
-                | "svmax"
-                | "lvmax"
-                | "dvmax"
-                | "cqh"
-                | "cqb"
-                | "cqi"
-                | "cqmin"
-                | "cqmax"
-        ),
+        Token::Dimension { unit, .. } => {
+            let unit = unit.to_ascii_lowercase();
+            // The small, large and dynamic viewports have the same units (`svh`, `lvh`, `dvh`).
+            matches!(
+                unit.strip_prefix(['s', 'l', 'd']).unwrap_or(&unit),
+                "vh" | "vb" | "vi" | "vmin" | "vmax" | "cqh" | "cqb" | "cqi" | "cqmin" | "cqmax"
+            )
+        }
         Token::Function(name) => {
             name.eq_ignore_ascii_case("attr") || name.eq_ignore_ascii_case("if")
         }

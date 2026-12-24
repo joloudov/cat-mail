@@ -7,7 +7,7 @@ use std::pin::pin;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
 use catmail_proto::oauth::Registration;
-use catmail_testkit::{FakeGraph, FakeTokenEndpoint, ServerState, SmtpState};
+use catmail_testkit::{FakeGraph, FakeImap, FakeTokenEndpoint, ServerState, SmtpState};
 use catmail_types::OAuthProvider;
 use secrecy::{ExposeSecret, SecretString};
 use tokio::runtime::Handle;
@@ -63,6 +63,22 @@ pub async fn add_synced_account(
         .id;
     client.sync_account(id).await.unwrap();
     id
+}
+
+/// Adds and syncs an account `email` on a fake IMAP server of its own holding `state` (logging
+/// in as its user). Returns the server, which must be kept alive.
+pub async fn add_fake_account(
+    client: &MailClient,
+    state: ServerState,
+    email: &str,
+    smtp_port: u16,
+) -> (FakeImap, AccountId) {
+    let (username, password) = (state.username.clone(), state.password.clone());
+    let fake = FakeImap::start(state).await;
+    let mut new = local_account(&username, fake.port(), smtp_port);
+    new.email = email.into();
+    let account = add_synced_account(client, new, &password).await;
+    (fake, account)
 }
 
 /// Fake OAuth provider endpoints running on the current Tokio runtime.

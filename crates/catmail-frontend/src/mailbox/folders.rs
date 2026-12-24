@@ -18,8 +18,8 @@ pub enum FolderIcon {
 }
 
 /// Returns the display order for role folders at the top of an account section.
-/// Drafts returns `None` because the sidebar displays local drafts instead of the
-/// server's Drafts folder.
+/// Drafts returns `None` because its row ([`Place::Drafts`](super::Place::Drafts)) lists
+/// local drafts too and isn't built from the server's folder.
 pub(crate) fn role_order(role: FolderRole) -> Option<u8> {
     Some(match role {
         FolderRole::Inbox => 0,
@@ -76,8 +76,8 @@ impl AccountFolders {
         let mut roles = Vec::new();
         take_roles(&mut others, &mut roles);
         roles.sort_by_key(|node| node.role().and_then(role_order));
-        // Replace the server Drafts folder with local drafts, but keep any subfolders
-        // under Drafts as regular folders.
+        // Drafts has a row of its own, not built from the server's folder, but any subfolders
+        // under it are kept as regular folders.
         let mut kept = Vec::new();
         for node in roles {
             if node.role() == Some(FolderRole::Drafts) {
@@ -332,10 +332,7 @@ pub fn unread<'a>(folders: impl IntoIterator<Item = &'a Folder>) -> u32 {
 fn folder_tree(folders: &[Folder]) -> Vec<FolderNode> {
     let mut roots = Vec::new();
     for folder in folders {
-        let segments: Vec<&str> = match folder.delimiter {
-            Some(delimiter) => folder.name.split(delimiter).collect(),
-            None => vec![&folder.name],
-        };
+        let segments = folder.segments();
         let (leaf, parents) = segments.split_last().expect("split yields one segment");
         let mut level = &mut roots;
         for parent in parents {
@@ -370,10 +367,7 @@ fn folder_tree(folders: &[Folder]) -> Vec<FolderNode> {
 
 /// Formats a folder's server path with ` / ` between hierarchy segments (`Clients / Invoices`).
 fn server_path(folder: &Folder) -> String {
-    match folder.delimiter {
-        Some(delimiter) => folder.name.split(delimiter).collect::<Vec<_>>().join(" / "),
-        None => folder.name.clone(),
-    }
+    folder.segments().join(" / ")
 }
 
 #[cfg(test)]

@@ -1400,6 +1400,10 @@ mod tests {
                     (&*UNREAD_IN_LABEL, "messages_unread", true),
                     (&*FLAGGED_IN_FOLDER, "messages_flagged", true),
                     (&*FLAGGED_IN_LABEL, "messages_flagged", true),
+                    (&*LIST_FLAGGED, "messages_flagged", false),
+                    (&*LIST_ARCHIVED, "messages_folder_date", false),
+                    (&*UNREAD_ARCHIVED, "messages_unread", true),
+                    (&*FLAGGED_ARCHIVED, "messages_flagged", true),
                 ] {
                     for sql in [&page.same_date, &page.older] {
                         let mut stmt = db.conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;

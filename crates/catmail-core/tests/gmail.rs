@@ -482,11 +482,7 @@ async fn messages_of_hidden_sent_and_drafts_are_not_archived() {
     };
     assert_eq!(archived().await, (vec!["two".to_owned()], 1));
 
-    let content = common::to_bob("local", "");
-    env.client
-        .create_draft(env.account, None, content, Vec::new())
-        .await
-        .unwrap();
+    env.new_draft(common::to_bob("local", "")).await;
     env.replay().await;
     assert_eq!(env.fake.state().received("APPEND"), 0);
     let drafts = (vec!["local".to_owned()], vec!["written".to_owned()]);
@@ -903,12 +899,7 @@ async fn replaced_draft_copies_are_deleted() {
         subject: subject.into(),
         ..Default::default()
     };
-    let draft = env
-        .client
-        .create_draft(env.account, None, content("draft one"), Vec::new())
-        .await
-        .unwrap()
-        .id;
+    let draft = env.new_draft(content("draft one")).await;
     env.replay().await;
     assert_eq!(env.on_server("draft one").1, ["\\Draft"]);
 
@@ -956,12 +947,7 @@ async fn copies_of_local_drafts_are_not_listed_as_other_clients() {
     assert_eq!(env.drafts_listed().await, (vec![], elsewhere()));
 
     let content = |subject: &str| common::to_bob(subject, "text");
-    let draft = env
-        .client
-        .create_draft(env.account, None, content("draft one"), Vec::new())
-        .await
-        .unwrap()
-        .id;
+    let draft = env.new_draft(content("draft one")).await;
     env.replay().await;
     env.client.sync_account(env.account).await.unwrap();
     assert_eq!(env.messages("[Gmail]/Drafts").await.len(), 2);
@@ -1016,12 +1002,7 @@ async fn draft_copies_are_found_again_when_drafts_has_another_name() {
     all.set_labels(first, &["\\Draft"]);
     let env = synced_env(state).await;
     let content = |text: &str| common::to_bob("mine", text);
-    let draft = env
-        .client
-        .create_draft(env.account, None, content("one"), Vec::new())
-        .await
-        .unwrap()
-        .id;
+    let draft = env.new_draft(content("one")).await;
     env.replay().await;
     let uids = |name: &str| -> Vec<u32> {
         let mut state = env.fake.state();

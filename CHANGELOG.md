@@ -4,6 +4,12 @@ Releasing publishes the content under `Unreleased` as the release notes (for Git
 
 ## Unreleased
 
+- With several accounts, the top of the sidebar now combines all their folders, not just inboxes: Drafts, Sent, Archive, Flagged, and the rest, with other folders and Gmail labels under **Folders** and **Labels**.
+- **Drafts** also lists drafts written in other mail apps, which you can read, move, or delete.
+- The app icon shows the unread count on the Windows taskbar and on Linux docks that support it, as it already did in the macOS Dock.
+- On macOS, **Settings…** (`Cmd+,`) is in the app menu.
+- Fixed some HTML messages slowing down and going blank while open.
+
 ## 0.1.6 - 2026-12-18
 
 - The **Text size** setting is back in **Settings › Appearance**, along with `Ctrl++`, `Ctrl+-`, and `Ctrl+0` (`Cmd` on macOS) in any window. **Default** follows your system's text size, and message bodies keep their own sizes.
