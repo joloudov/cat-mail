@@ -209,18 +209,37 @@ fn show_loaded(w: Window, loaded: Loaded) {
         w.local::<Listing>()
             .update(|listing| rows.apply(listing, &calendar));
     }
-    match loaded.select {
-        Select::Keep => {}
-        Select::Open(row) => open(w, row),
-        Select::Follow(row) => follow(w, row),
-        Select::Clear => w.local::<Selected>().set(Selected(None)),
-    }
+    select(w, loaded.select);
     if replaced {
         open_from_env(w);
     }
     if loaded.again {
         refresh(w);
     }
+}
+
+/// Makes the change to the selection that the list's model asks for.
+fn select(w: Window, select: Select) {
+    match select {
+        Select::Keep => {}
+        Select::Open(row) => open(w, row),
+        Select::OpenUnder(row, id) => open_under(w, row, id),
+        Select::Follow(row) => follow(w, row),
+        Select::Clear => w.local::<Selected>().set(Selected(None)),
+    }
+}
+
+/// Selects `row` and opens `id`, one of the other messages it stands for, as the reader
+/// does from a conversation's lines.
+fn open_under(w: Window, row: RowId, id: MessageId) {
+    let (RowId::Message(under), Some(message)) = (row, untracked(|| message(w, id))) else {
+        return open(w, row);
+    };
+    state(w, |s| s.model.opened());
+    w.local::<FromReader>()
+        .set(FromReader(Some(Opened::new(under, &message))));
+    w.local::<Selected>().set(Selected(Some(row)));
+    mark_read_on_open(w, &message);
 }
 
 /// Selects `row`, which now stands for the selected row's message (a newer message of
@@ -259,11 +278,11 @@ fn open_from_env(w: Window) {
 
 /// Opens `id` immediately if already listed, or queues a reveal for the next reload; cancels if missing, source changes, or the user selects another row.
 pub fn reveal(w: Window, id: MessageId) {
-    let (row, again) = reads(w, |model, listing| model.reveal(id, listing));
-    tracing::info!(message = %id, listed = row.is_some(), read_again = again,
+    let (found, again) = reads(w, |model, listing| model.reveal(id, listing));
+    tracing::info!(message = %id, listed = found.is_some(), read_again = again,
         "revealing a message");
-    if let Some(row) = row {
-        open(w, row);
+    if let Some(found) = found {
+        select(w, found);
     }
     if again {
         refresh(w);

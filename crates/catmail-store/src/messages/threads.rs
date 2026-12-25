@@ -294,6 +294,23 @@ mod tests {
             .unwrap();
         assert_eq!(list(after(&second[0])), []);
 
+        // A row that is shown stays the row of its conversation on the next page: "d", kept
+        // in view though it is read. Without that, "c" would follow as a row of its own.
+        let unread = |also: Vec<MessageId>, after| ListQuery {
+            filter: ListFilter {
+                also,
+                ..ListFilter::new(FlagFilter::Unread)
+            },
+            after,
+            ..by_conversation(10)
+        };
+        let (shown, cursor) = (vec![first[0].id], Some(first[0].cursor()));
+        assert_eq!(list(unread(shown, cursor)), [row("other", &[])]);
+        assert_eq!(
+            list(unread(Vec::new(), cursor)),
+            [row("c", &["d", "a"]), row("other", &[])]
+        );
+
         // Filtered, the row is the newest that the filter lets through, whichever index
         // the filter reads; it still stands for all the list holds.
         for flags in [FlagFilter::Unread, FlagFilter::Unflagged] {

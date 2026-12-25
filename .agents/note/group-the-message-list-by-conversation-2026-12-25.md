@@ -33,6 +33,11 @@ default, with a setting to turn it off, as most mail clients do.
   removals keep working on message ids. When a newer message arrives in the conversation
   being read, the selection follows to its row without opening it (`Select::Follow`):
   the reader stays on what was being read, recorded as opened from the reader.
+- **A notification's message opens itself**, under the row of its conversation, when it
+  is no longer the newest (`Select::OpenUnder`); the row's own message is left unread.
+- **The next page of a filtered list is told which rows are shown** (`ListFilter::also`,
+  until now sent with refreshes only): a row stays the row of its conversation, or an
+  older message that still matches would come back as a second row for the same messages.
 - **Searches are not grouped**: results span folders, and a row there is a hit. The CLI
   and MCP don't set the field.
 - **Opening a row marks only its own message read**; the row shows unread while any of

@@ -17,6 +17,9 @@ pub enum Select {
     /// Select and open the given row (either the neighbor after a removal or a revealed
     /// notification target).
     Open(RowId),
+    /// Select the given row and open the given message, one of the others the row stands
+    /// for: a revealed notification target that isn't the newest of its conversation.
+    OpenUnder(RowId, MessageId),
     /// Select the given row without opening it: the selected row's message is now one of
     /// those it stands for (a newer message of its conversation arrived), and what is
     /// being read stays open.
@@ -196,6 +199,11 @@ impl Reveal {
 
     pub fn forget(&mut self) {
         self.0 = None;
+    }
+
+    /// Returns the message waited for.
+    pub fn asked(&self) -> Option<MessageId> {
+        self.0.map(|(id, _)| id)
     }
 
     /// Checks `rows` from `read` for the target message, returning its index if found.

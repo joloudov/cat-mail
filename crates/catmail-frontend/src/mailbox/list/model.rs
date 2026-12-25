@@ -429,8 +429,12 @@ impl ListModel {
         });
         // Keep already-shown messages visible across refreshes even if their flags no
         // longer match the filter (for example, opening an unread message in Unread view).
+        // The next page is told of them too: in a list by conversation a row that is shown
+        // stays the row of its conversation, or an older message of it that still matches
+        // would come back further down as a second row for the same messages. The cursor
+        // keeps the shown rows themselves out of that page.
         let mut filter = ListFilter::new(listing.filter);
-        if read.is_some() && listing.filter != FlagFilter::All {
+        if listing.filter != FlagFilter::All {
             filter.also = listing.messages().map(|m| m.id).collect();
         }
         Some(Fetch {
@@ -501,8 +505,8 @@ impl ListModel {
         if let Select::Open(_) = loaded.select {
             // Advancing from a user-removed message takes precedence over a pending reveal.
             self.reveal.forget();
-        } else if let Some(at) = self.reveal.read(read, shown) {
-            loaded.select = Select::Open(shown[at].id());
+        } else if let Some(select) = self.revealed(read, shown) {
+            loaded.select = select;
         }
         if !unchanged {
             loaded.rows = Some(Rows::Replace(rows, more));
@@ -517,17 +521,27 @@ impl ListModel {
 
     /// Requests opening message `id` in the current source.
     ///
-    /// Returns `(Some(row), false)` if `id` is already in `listing`, or `(None, true)`
+    /// Returns how to open it and `false` if `id` is already in `listing`, or `(None, true)`
     /// to trigger a refresh and open it once loaded. Cancels if the next read still lacks
     /// `id`, the source changes, or the user opens another row first.
-    pub fn reveal(&mut self, id: MessageId, listing: &Listing) -> (Option<RowId>, bool) {
+    pub fn reveal(&mut self, id: MessageId, listing: &Listing) -> (Option<Select>, bool) {
         // Expect `id` by the next refresh read after any currently running read.
         self.reveal.ask(id, self.reads + 1);
-        let open = self
-            .reveal
-            .read(self.reads, &listing.rows)
-            .map(|at| listing.rows[at].id());
+        let open = self.revealed(self.reads, &listing.rows);
         (open, self.reveal.is_waiting())
+    }
+
+    /// Looks for the message to reveal in `rows` as read by `read`: how to open it, the
+    /// row itself or, when its row is its conversation's and another message's, that
+    /// message under the row.
+    fn revealed(&mut self, read: u64, rows: &[Row]) -> Option<Select> {
+        let id = self.reveal.asked()?;
+        let row = rows[self.reveal.read(read, rows)?].id();
+        Some(if row == RowId::Message(id) {
+            Select::Open(row)
+        } else {
+            Select::OpenUnder(row, id)
+        })
     }
 
     /// Records that `ids` are about to be moved or deleted, returning a removal token if
@@ -617,6 +631,70 @@ mod tests {
     }
 
     #[test]
+    fn a_message_asked_for_opens_under_the_row_of_its_conversation() {
+        let (mut list, fetch) = List::new();
+        let rows = vec![conversation(5, &[3]), conversation(4, &[])];
+        let loaded = list.model.loaded(
+            &fetch,
+            Some((rows, false)),
+            &list.listing,
+            None,
+            &list.checked,
+        );
+        loaded
+            .unwrap()
+            .rows
+            .unwrap()
+            .apply(&mut list.listing, &utc());
+        // Not the newest of its conversation by now: that message, not the row's own.
+        assert_eq!(
+            list.model.reveal(MessageId(3), &list.listing),
+            (Some(Select::OpenUnder(m(5), MessageId(3))), false)
+        );
+        assert_eq!(
+            list.model.reveal(MessageId(5), &list.listing),
+            (Some(Select::Open(m(5))), false)
+        );
+        // Found by a later read, the same.
+        list.model.reveal(MessageId(2), &list.listing);
+        let fetch = list.model.refresh(&list.listing).unwrap();
+        let rows = vec![conversation(5, &[3, 2]), conversation(4, &[])];
+        let loaded = list.model.loaded(
+            &fetch,
+            Some((rows, false)),
+            &list.listing,
+            None,
+            &list.checked,
+        );
+        assert_eq!(
+            loaded.unwrap().select,
+            Select::OpenUnder(m(5), MessageId(2))
+        );
+    }
+
+    #[test]
+    fn the_next_page_of_a_filtered_list_is_told_which_rows_are_shown() {
+        let mut model = ListModel::default();
+        let (mut listing, fetch) = model.show(Some(FOLDER), FlagFilter::Unread);
+        let fetch = fetch.unwrap();
+        assert!(fetch.filter.also.is_empty());
+        let page: Vec<i64> = (1..=i64::from(PAGE)).rev().collect();
+        let loaded = model.loaded(
+            &fetch,
+            Some((rows(&page), true)),
+            &listing,
+            None,
+            &HashSet::new(),
+        );
+        loaded.unwrap().rows.unwrap().apply(&mut listing, &utc());
+        // A row shown stays the row of its conversation on the pages after it, whatever
+        // has happened to its flags since.
+        let more = model.more(&listing).unwrap();
+        assert_eq!(more.filter.also.len(), page.len());
+        assert!(more.filter.also.contains(&MessageId(1)));
+    }
+
+    #[test]
     fn the_selection_follows_a_message_under_the_row_of_its_conversation() {
         let (mut list, fetch) = List::new();
         list.load(&fetch, &[3, 2, 1]);
@@ -678,6 +756,7 @@ mod tests {
             match loaded.select {
                 Select::Keep => {}
                 Select::Open(row) => self.open(row),
+                Select::OpenUnder(row, _) => self.open(row),
                 Select::Follow(row) => self.selected = Some(row),
                 Select::Clear => self.selected = None,
             }
@@ -889,7 +968,7 @@ mod tests {
         // Already present in the listing: open immediately without refreshing.
         assert_eq!(
             list.model.reveal(MessageId(2), &list.listing),
-            (Some(m(2)), false)
+            (Some(Select::Open(m(2))), false)
         );
         // Missing from listing: trigger refresh and open once loaded.
         assert_eq!(list.model.reveal(MessageId(5), &list.listing), (None, true));
