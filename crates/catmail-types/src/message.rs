@@ -3,7 +3,7 @@ use std::ops::{BitOr, BitOrAssign};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{AccountId, AttachmentId, FolderId, FolderRole, MessageId};
+use crate::{AccountId, AttachmentId, FolderId, FolderRole, MessageId, ThreadId};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Address {
@@ -166,6 +166,8 @@ pub struct MessageSummary {
     pub id: MessageId,
     pub account_id: AccountId,
     pub folder_id: FolderId,
+    /// The message's conversation; rows with the same one belong together.
+    pub thread_id: ThreadId,
     pub subject: Option<String>,
     pub from: Vec<Address>,
     pub to: Vec<Address>,

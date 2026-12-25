@@ -147,6 +147,7 @@ pub fn message(id: i64, account: i64, folder: i64) -> MessageSummary {
         id: MessageId(id),
         account_id: AccountId(account),
         folder_id: FolderId(folder),
+        thread_id: catmail_core::ThreadId(id),
         subject: Some(format!("Message {id}")),
         from: Vec::new(),
         to: Vec::new(),

@@ -38,7 +38,7 @@ pub use folder::{
 };
 pub use ids::{
     AccountId, AttachmentId, BlobHash, DraftAttachmentId, DraftId, FolderId, IdentityId, MessageId,
-    OutboxId, PendingOpId,
+    OutboxId, PendingOpId, ThreadId,
 };
 pub use message::{
     Address, Attachment, FlagState, Flags, GmailLabel, Message, MessageBody, MessageCursor,

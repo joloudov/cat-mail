@@ -967,6 +967,7 @@ mod tests {
             id: MessageId(42),
             account_id: AccountId(1),
             folder_id: FolderId(3),
+            thread_id: catmail_core::ThreadId(7),
             subject: Some("周报".into()),
             from: vec![Address {
                 name: Some("张三".into()),

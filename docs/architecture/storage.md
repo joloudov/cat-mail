@@ -63,8 +63,9 @@ touched、columns
 
 目录：
 
-- `messages/`：邮件行，和挂在邮件行上的东西。`Messages` 分三个文件：同步存进来、改动和删除的（`sync.rs`），
-  列表、搜索、读一封邮件和新邮件（`lists.rs`），正文、预览、搜索索引和从服务器哪里取（`bodies.rs`）。同一目录里
+- `messages/`：邮件行，和挂在邮件行上的东西。`Messages` 分几个文件：同步存进来、改动和删除的（`sync.rs`），
+  列表、搜索、读一封邮件和新邮件（`lists.rs`），正文、预览、搜索索引和从服务器哪里取（`bodies.rs`），把邮件分到
+  会话里和读一个会话（`threads.rs`，见[会话](#会话)）。同一目录里
   还有正文的附件（`attachments.rs`）、搜索索引的分词（`fts.rs`，只有邮件用）、正文预取记下的东西（`prefetch.rs`）。
 - `ops/`：本地改动和回放的队列，见[操作队列](op-queue.md)。
 - 其余的 repository（账户、身份、文件夹、草稿、发件箱）、级联（`cascade.rs`）、`touched.rs` 和 `columns.rs`
@@ -82,12 +83,12 @@ touched、columns
 - 移动得到新的 UID：服务器给出 COPYUID 时同一行改为新的（文件夹, UID），否则旧行删除、同步时成为
   新的一行。本地移动过来、服务器还没移动的行 `uid` 为空。
 - 普通账户上不同文件夹里的副本不关联：`EMAILID`（RFC 8474）相同的副本 flags 仍各自独立，只能用于分组。
-- **先存下、还没有用到的列**：`gm_thrid`（`X-GM-THRID`）、`in_reply_to_hdr`、`internal_date`
-  （INTERNALDATE 本身；`date` 仍是 Date 头，没有时才用它）。同步本来就取到了它们，存下只多几十个字节；
-  不存的话，以后要用就得让每个用户把所有邮件的头重新拉一遍，加列本身反而便宜。会话分组怎么做还没定
-  （Gmail 之外要靠 In-Reply-To / References，或 `THREADID`，后者协议层能取到、还没存）；列表现在按 Date
-  头排序，它由发件人填写，日期写在未来的邮件会一直排在最前，要改成按收信时间或拿它修正，靠的是
-  `internal_date`。现在没有查询读这三列，也没有为它们建索引。
+- **先存下、还没有用到的列**：`internal_date`（INTERNALDATE 本身；`date` 仍是 Date 头，没有时才用它）。
+  同步本来就取到了它，存下只多几个字节；不存的话，以后要用就得让每个用户把所有邮件的头重新拉一遍，加列
+  本身反而便宜。列表现在按 Date 头排序，它由发件人填写，日期写在未来的邮件会一直排在最前，要改成按收信
+  时间或拿它修正，靠的是 `internal_date`。现在没有查询读这一列，也没有为它建索引。`gm_thrid`
+  （`X-GM-THRID`）和 `in_reply_to_hdr` 当初也是这样先存下的，[会话](#会话)分组用的就是它们：已有的邮件
+  不用重新取头。
 - 索引只为现有查询而建：每条索引都让同步的每次插入、删除多一棵 B 树要改。按账户整体列出邮件的索引已
   删除，多账户合并视图（`list_inboxes` 与统一文件夹的 `list_unified`）复用各文件夹 / 标签索引分页；
   统一的 Flagged 用 `messages_flagged`，Gmail 已归档的邮件沿 All Mail 的 `messages_folder_date` 逐封排除带 INBOX、Sent、
@@ -102,6 +103,27 @@ touched、columns
 → `folders`），数据库层面就不可能把账户 A 的邮件挂到账户 B 的文件夹下。`ON DELETE SET NULL` 的关联
 （如 `drafts.reply_to_message_id`）没法用复合外键，因为 SET NULL 会连 `account_id` 一起置空，这类
 关联由 repository 校验。
+
+## 会话
+
+一个会话是同一账户里属于一起的邮件，不论在哪个文件夹：收件箱里的来信，和已发送里自己的回复。分组在 store 里做并存下来（`messages.thread_id` → `threads`），不由前端按已加载的行现算：前端只看得到列表读出的那几页，别的文件夹里的看不到，会话的大小还会随翻页变；列表要按会话分页，也得有一个存下来的 id（#556）。
+
+- **Gmail**：`threads` 一行是一个 `X-GM-THRID`（`UNIQUE (account_id, gm_thrid)`），不看邮件头。Gmail 自己会拆开、合并会话，跟着它才和网页版一致。
+- **普通账户**：`thread_refs` 把账户里见过的每个 Message-ID 映到一个会话，包括邮件自己的，和它在 In-Reply-To / References 里提到的（被提到的那封存没存都记）。存一封邮件时查它的这些 ID（`Messages::thread_of`）：
+  - 都没见过就新开一个会话；见过就加入那个会话。
+  - 分属几个会话时（回复先于原信存下，或一封信同时提到两个会话），把它们并进 id 最小的那个，邮件行和 `thread_refs` 一起改。所以结果与到达的先后、所在的文件夹无关。
+  - 没有任何 ID 的邮件自成一个会话。
+  - 只看这三个头：主题相同不合并，改了主题也不拆开；`THREADID`（RFC 8474）没有用。两者都是 #556 里还开着的问题。
+  - 只并不拆：起连接作用的那封删掉后，其余的仍在一个会话里。同一 Message-ID 的副本（两个文件夹各一封）在同一个会话里各是一行，显示时合不合由前端定，行从不合并。
+- **与存入在同一个事务里**：`Messages::upsert` 插入一行后立即分组（`group_new`），读不到"存了还没分组"的行。Gmail 上被别的客户端移走的行换位置、不换会话。
+- **随最后一封邮件删除**：会话的最后一行删掉时，触发器 `messages_thread_delete` 删掉 `threads` 行，`thread_refs` 随它级联，不论是谁删的（同步、本地删除、文件夹或账户删除、UIDVALIDITY 重建）。会话只要还有一封邮件，它提到过的 ID 就都还认得。`ThreadId` 和 `MessageId` 一样不跨重建：文件夹重建后重新分组，得到新的 id。
+- **已有的邮件**：迁移 `0003` 只加表和列，旧行由 `Store::open` 在迁移之后补上（`Store::group_stored`，每批调 `Messages::group_some`），用的就是存入时那段代码和已经存下的头，不取任何东西。每 2000 行一个事务，中途被杀下次打开接着做；补完之后每次打开只在 `messages_thread` 里查一下有没有 `thread_id` 为空的行（空值排在这棵索引的最前面）。
+  - 没有写成迁移里的一步：迁移里跑 Rust，跑的是今天的代码对着当年的 schema，以后这几张表一改，从旧版本直接升上来的库就会坏，除非把当年的分组代码另存一份。放在迁移之后，永远是今天的代码对今天的 schema。
+  - 实测（release）20 万封的库补一次约 4.4 秒，只在升级后第一次打开时发生；没有可补的行时不影响打开。
+- **读**：`Messages::conversation`（`MailClient::conversation`）返回一封邮件所在会话的所有行，旧的在前；`MessageSummary.thread_id` 让列表认出同一会话的行。去掉已删除和垃圾邮件、把副本显示成一封，是前端显示时的事。
+  - 一封邮件到达任何文件夹都可能加入会话，或把两个会话并起来，而事件只说到达的那个文件夹变了：显示会话的前端在同账户任一文件夹变化后重读。让 store 自己报出受影响的文件夹见 #566，要在列表按会话分组之前定下来。
+- **代价**：每封新邮件多三四条语句（查 ID、建会话、记 ID、写 `thread_id`），多改 `messages_thread`、`thread_refs` 的主键和 `thread_refs_thread` 三棵 B 树，实测每封约 20 µs。
+- 两张表都由缓存的邮件头推出来，备份时属于缓存（`schema/backup.rs` 的 `CACHE`），不带邮件的备份里没有。
 
 ## 列表顺序与分页
 
