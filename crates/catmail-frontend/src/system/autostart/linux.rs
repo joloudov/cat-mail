@@ -38,7 +38,7 @@ pub fn set(config: Option<&Path>, on: bool) -> (State, Result<(), Error>) {
     let done = if on {
         std::env::current_exe().and_then(|exe| enable(&path, &exe))
     } else {
-        crate::fs::remove_if_present(&path)
+        catmail_core::remove_if_exists(&path).map(drop)
     };
     let done = done.map_err(|e| {
         tracing::warn!(on, error = %e, path = %path.display(), "couldn't change the autostart entry");
@@ -201,7 +201,7 @@ mod tests {
                 .contains("/elsewhere/")
         );
 
-        crate::fs::remove_if_present(&path).unwrap();
+        catmail_core::remove_if_exists(&path).unwrap();
         assert!(!path.exists());
         assert_eq!(state_of(&path), State::Off);
     }

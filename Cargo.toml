@@ -11,10 +11,40 @@ authors = ["Kexuan Yang"]
 repository = "https://github.com/yangkx1024/cat-mail"
 homepage = "https://catmail.yangkx.net"
 
-# The module structure rules korsai checks (`korsai check`; the `structure` job in ci.yml).
-# Its other rules stay off until each has been looked at.
+# The rules korsai checks (`korsai check`; the `structure` job in ci.yml): module structure
+# first, then the ones that find nothing here or little worth keeping. Its other rules stay
+# off until each has been looked at.
 [workspace.metadata.korsai]
-only = ["module-cycle", "tangle", "field-leak", "wide-directory", "long-file"]
+only = [
+    "module-cycle",
+    "tangle",
+    "field-leak",
+    "wide-directory",
+    "long-file",
+    "held-across-await",
+    "test-only-api",
+    "single-impl-trait",
+    "forwarding-wrapper",
+    "log-and-swallow",
+    "fake-implementation",
+    "inert-config-field",
+    "stringly-matched-error",
+    "unshared-pointer",
+    "impl-away-from-type",
+    "accessor-beside-pub-field",
+    "synonym-function",
+    "dependency-for-one-item",
+    "duplicate-body",
+    "needless-clone",
+    "needless-owned-param",
+    "error-source-erasure",
+    "detached-fallible-task",
+    "unwired-code",
+]
+
+# The fake servers exist for tests: nothing in production calls them.
+[workspace.metadata.korsai.rules.unwired-code]
+exclude_packages = ["catmail-testkit"]
 
 [workspace.dependencies]
 catmail-types = { path = "crates/catmail-types" }

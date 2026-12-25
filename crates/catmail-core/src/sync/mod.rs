@@ -195,7 +195,7 @@ pub(crate) async fn sync_one_replayed(
                             &engine,
                             session,
                             account,
-                            locations.clone(),
+                            &locations,
                             &replayed.folders,
                         )
                         .await?;
@@ -609,12 +609,12 @@ async fn sync_locations(
     engine: &Arc<Engine>,
     session: &mut Session,
     account: AccountId,
-    ids: Vec<FolderId>,
+    ids: &[FolderId],
     replayed: &HashMap<FolderId, ReplayReport>,
 ) -> Result<Vec<FolderSyncReport>> {
     let mut unit = Unit::new(AccountMode::Gmail);
     let mut reports = Vec::new();
-    for &id in &ids {
+    for &id in ids {
         // Reload state at each location because earlier locations may have moved rows.
         let Some(location) = engine.read(move |db| db.folders().sync_state(id)).await? else {
             continue;
@@ -623,7 +623,7 @@ async fn sync_locations(
         reports
             .push(sync_reported(engine, session, account, &location, replayed, &mut unit).await?);
     }
-    finish(engine, session, account, &mut unit, &ids, &mut reports).await?;
+    finish(engine, session, account, &mut unit, ids, &mut reports).await?;
     Ok(reports)
 }
 
@@ -715,7 +715,7 @@ pub(crate) async fn sync_inbox(
         return Ok(false);
     };
     if mode == Some(AccountMode::Gmail) {
-        sync_locations(engine, session, account_id, locations, &HashMap::new()).await?;
+        sync_locations(engine, session, account_id, &locations, &HashMap::new()).await?;
         session.examine(&inbox.remote_name).await?;
         return Ok(true);
     }

@@ -36,9 +36,10 @@ pub use body::images::RemoteImageStream;
 pub use catmail_proto::TlsConfig;
 #[cfg(feature = "test-support")]
 pub use catmail_proto::oauth::Registration;
-/// Helpers that create user-only files and directories, used for frontend data stored
-/// outside the data directory (such as MCP tokens in the config directory).
-pub use catmail_store::{create_private_dir, private_file_options};
+/// Helpers that create user-only files and directories, and remove a file that may be
+/// gone already, used for frontend data stored outside the data directory (such as MCP
+/// tokens in the config directory).
+pub use catmail_store::{create_private_dir, private_file_options, remove_if_exists};
 pub use catmail_types::*;
 pub use client::backup;
 pub use client::{DraftEditor, MailClient, MailClientBuilder};

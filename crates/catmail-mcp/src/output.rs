@@ -9,17 +9,10 @@ use std::collections::HashMap;
 use catmail_core::{
     AccountMode, AccountOverview, Address, Attachment, DraftAttachment, DraftSummary, Flags,
     Folder, FolderId, FolderRole, FolderSyncReport, Identity, Message, MessageSummary, OpKind,
-    OutboxEntry, PendingOp, ReportedError, Rule, special_folder,
+    OutboxEntry, PendingOp, ReportedError, Rule, display, special_folder,
 };
 use schemars::JsonSchema;
 use serde::Serialize;
-
-/// Formats a Unix timestamp (seconds) as UTC RFC 3339.
-fn time(unix: i64) -> Option<String> {
-    jiff::Timestamp::from_second(unix)
-        .ok()
-        .map(|t| t.to_string())
-}
 
 /// Truncates `text` to at most `max_chars` Unicode scalar values, returning whether it
 /// was cut.
@@ -155,7 +148,7 @@ impl MessageOut {
             folder_name: folders.get(&m.folder_id).cloned(),
             subject: m.subject.clone(),
             from: addresses(&m.from),
-            date: m.date.and_then(time),
+            date: m.date.and_then(display::rfc3339),
             snippet: m.snippet.clone(),
             unread: !m.flags.contains(Flags::SEEN),
             flagged: m.flags.contains(Flags::FLAGGED),
@@ -288,7 +281,7 @@ impl UploadOut {
         Self {
             upload,
             url,
-            expires_at: time(expires),
+            expires_at: display::rfc3339(expires),
         }
     }
 }
@@ -337,7 +330,7 @@ impl DraftOut {
             quote: d.quote.clone(),
             attachments: d.attachments.iter().map(Into::into).collect(),
             replying_to: d.reply_to.map(|id| id.0),
-            updated_at: time(d.updated_at),
+            updated_at: display::rfc3339(d.updated_at),
         }
     }
 }
@@ -373,7 +366,7 @@ impl From<&OutboxEntry> for OutboxOut {
             status: e.status.as_str(),
             attempts: e.attempts,
             last_error: e.last_error.clone(),
-            next_attempt_at: e.next_attempt_at.and_then(time),
+            next_attempt_at: e.next_attempt_at.and_then(display::rfc3339),
         }
     }
 }
@@ -530,7 +523,7 @@ impl RuleOut {
             proposed_by: r.proposed_by.clone(),
             replaces: r.replaces.map(|id| id.0),
             hits: r.hits,
-            last_hit: r.last_hit_at.and_then(time),
+            last_hit: r.last_hit_at.and_then(display::rfc3339),
         }
     }
 }

@@ -93,7 +93,7 @@ fn keep(record: &Path, entry: bool) -> std::io::Result<()> {
     if entry {
         crate::fs::write_atomically(record, b"")
     } else {
-        crate::fs::remove_if_present(record)
+        catmail_core::remove_if_exists(record).map(drop)
     }
 }
 

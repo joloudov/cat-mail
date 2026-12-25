@@ -21,10 +21,16 @@ pub struct Folds {
     /// The same per item key; see [`nest`] for defaults.
     folders: HashMap<String, bool>,
     /// Expands all accounts and unified rows by default instead of only a single account.
-    pub unfold_all: bool,
+    unfold_all: bool,
 }
 
 impl Folds {
+    /// Expands every account and unified row the user hasn't collapsed, instead of only a
+    /// single account's.
+    pub fn unfold_all(&mut self) {
+        self.unfold_all = true;
+    }
+
     /// Returns whether `account`'s places are expanded in the sidebar.
     /// Defaults to expanded when there is only one account or [`unfold_all`](Self::unfold_all)
     /// is set.
@@ -780,7 +786,7 @@ mod tests {
             ]
         );
         assert!(folds.account_open(&accounts, AccountId(2)));
-        folds.unfold_all = true;
+        folds.unfold_all();
         assert!(folds.account_open(&accounts, AccountId(1)));
         // What the user collapsed stays so, as with accounts.
         let folders_open = |folds: &Folds| sidebar_groups(&accounts, folds)[0].items[9].open;

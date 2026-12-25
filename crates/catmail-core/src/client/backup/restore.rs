@@ -11,7 +11,9 @@ use std::fs;
 use std::io::{self, Read, Write};
 use std::path::Path;
 
-use catmail_store::{BlobStore, SecretUses, Store, private_file_options, schema_version_of};
+use catmail_store::{
+    BlobStore, SecretUses, Store, private_file_options, remove_if_exists, schema_version_of,
+};
 use catmail_types::{BackupManifest, Restored};
 use secrecy::SecretString;
 use secrecy::zeroize::Zeroizing;
@@ -152,7 +154,7 @@ fn discard(dir: &Path, secrets: Option<&dyn SecretStore>) -> io::Result<()> {
 /// `MADE` without `READY` and trick the next run into deleting live passwords.
 fn remove_staging(dir: &Path) -> io::Result<()> {
     if dir.join(MADE).is_file() {
-        remove_file(&dir.join(MADE))?;
+        remove_if_exists(&dir.join(MADE))?;
         sync_dir(dir)?;
     }
     remove_dir(dir)
@@ -407,13 +409,6 @@ fn remove_dir(dir: &Path) -> io::Result<()> {
     }
 }
 
-fn remove_file(file: &Path) -> io::Result<()> {
-    match fs::remove_file(file) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
-        _ => Ok(()),
-    }
-}
-
 /// Swaps a ready staged restore into the live database and blob locations under the data
 /// directory lock before opening SQLite, returning `true` if a restore occurred.
 ///
@@ -442,7 +437,7 @@ pub(crate) fn swap_in(config: &Config, secrets: &dyn SecretStore) -> Result<bool
         for suffix in ["-wal", "-shm", ""] {
             let mut file = live.as_os_str().to_owned();
             file.push(suffix);
-            remove_file(Path::new(&file))?;
+            remove_if_exists(Path::new(&file))?;
         }
         fs::rename(&staged, &live)?;
         sync_dir(data)?;

@@ -29,7 +29,10 @@ pub(crate) fn to_latest(conn: &mut Connection, migrations: &[&str]) -> Result<()
     }
     for (i, sql) in migrations.iter().enumerate().skip(found) {
         tx.execute_batch(sql)
-            .map_err(|e| Error::Migration(format!("migration {}: {e}", i + 1)))?;
+            .map_err(|source| Error::MigrationSql {
+                number: i + 1,
+                source,
+            })?;
     }
     if let Some(table) = tx
         .query_row("PRAGMA foreign_key_check", [], |row| {
@@ -123,6 +126,9 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.to_string().contains("migration 3"), "{err}");
+        // SQLite's own error stays behind it, for whoever logs the chain.
+        let source = std::error::Error::source(&err).expect("what SQLite said");
+        assert!(source.is::<rusqlite::Error>(), "{source}");
         assert_eq!(version(&conn), 1);
         assert_eq!(tables(&conn), ["a"]);
     }

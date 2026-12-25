@@ -284,7 +284,9 @@ fn removable(path: &Path, grace: Duration) -> io::Result<Option<u64>> {
     Ok((meta.is_file() && age > grace).then_some(meta.len()))
 }
 
-fn remove_if_exists(path: &Path) -> io::Result<bool> {
+/// Removes the file at `path`, returning whether there was one: a file that is already
+/// gone is no error.
+pub fn remove_if_exists(path: &Path) -> io::Result<bool> {
     match fs::remove_file(path) {
         Ok(()) => Ok(true),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
@@ -378,6 +380,18 @@ mod tests {
         assert!(blobs.remove(&hash).unwrap());
         assert!(!blobs.contains(&hash));
         assert!(!blobs.remove(&hash).unwrap());
+    }
+
+    #[test]
+    fn removing_a_file_that_is_not_there_succeeds() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("file");
+        assert!(!remove_if_exists(&path).unwrap());
+        fs::write(&path, b"").unwrap();
+        assert!(remove_if_exists(&path).unwrap());
+        assert!(!path.exists());
+        // Removing a directory as a file still fails.
+        assert!(remove_if_exists(dir.path()).is_err());
     }
 
     #[test]

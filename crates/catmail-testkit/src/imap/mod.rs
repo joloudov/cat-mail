@@ -1294,7 +1294,6 @@ async fn handle(
 ) -> std::io::Result<Next> {
     let line = String::from_utf8_lossy(raw).into_owned();
     let (tag, rest) = line.split_once(' ').unwrap_or((&line, ""));
-    let tag = tag.to_owned();
     let (dropped, silenced) = {
         let st = lock(state);
         (st.dropped_through, st.silenced_through)
@@ -1458,7 +1457,7 @@ async fn handle(
             let text = lock(state).faults.idle_refusal.clone().unwrap_or_default();
             out += &format!("{tag} NO {text}\r\n");
         }
-        "IDLE" if lock(state).faults.idle => return idle(io, session, state, &tag).await,
+        "IDLE" if lock(state).faults.idle => return idle(io, session, state, tag).await,
         "LIST" => {
             let st = lock(state);
             for mb in &st.mailboxes {
@@ -1708,9 +1707,9 @@ async fn handle(
                 }
                 Some(i) => {
                     out += &if st.gmail {
-                        gmail_change(st, i, &command, args, &tag)
+                        gmail_change(st, i, &command, args, tag)
                     } else {
-                        change(st, i, &command, args, &tag)
+                        change(st, i, &command, args, tag)
                     };
                     // Reflect this command's changes in `session.view` so `new_messages` does not re-emit them.
                     session.view = Some(View::of(&st.mailboxes[i]));
@@ -1836,7 +1835,7 @@ async fn handle(
                         session.condstore_enabled,
                         gmail,
                         &st.faults,
-                        &tag,
+                        tag,
                     ))
                 }
                 None => out += &format!("{tag} BAD No mailbox selected\r\n"),
