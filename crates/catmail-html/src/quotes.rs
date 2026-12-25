@@ -12,7 +12,7 @@ use std::cell::RefCell;
 
 use html5ever::tokenizer::{Tag, TagKind, Token, TokenSink, TokenSinkResult};
 
-use crate::text::{escape, visible};
+use crate::text::{escape, text, visible};
 use crate::tokens;
 
 /// Labels shown in the fold summary; `show` while closed and `hide` while expanded.
@@ -268,11 +268,14 @@ impl Outline {
         }
     }
 
-    /// The node's text as a reader sees it laid out: a line break and the edges of a block
-    /// start a new line.
+    /// The node's text as a reader sees it laid out: a `<br>` and the edges of a block
+    /// start a new line. So does a line break in the text itself: it shows wherever
+    /// `white-space` keeps it (`<pre>`, a style attribute, a style sheet), which can't all
+    /// be told from here.
     fn lines(&self, id: usize, out: &mut String) {
         match &self.nodes[id].kind {
             Kind::Text(text) => out.extend(text.chars().map(|c| match c {
+                '\n' => '\n',
                 c if c.is_whitespace() => ' ',
                 c => c,
             })),
@@ -295,49 +298,64 @@ impl Outline {
         }
     }
 
-    /// Whether the node is the line that introduces a quote ("On … wrote:"): one short
-    /// line, ending in a colon or marked as the attribution by the client that wrote it.
-    /// A node that holds more than that line may hold part of the reply.
-    fn is_attribution(&self, id: usize) -> bool {
+    /// Whether the node is laid out on lines of its own (the page is).
+    fn is_block(&self, id: usize) -> bool {
+        id == 0
+            || matches!(&self.nodes[id].kind,
+                Kind::Element { name, .. } if BLOCKS.contains(&name.as_str()))
+    }
+
+    /// The line right above the quote, among the nodes beside it: the node it starts at,
+    /// its text, and whether the client that wrote it marked it as the attribution.
+    ///
+    /// A block is a line by itself. Text and inline elements are one from the last line
+    /// break on, and only when one is there: what follows the reply on its own line
+    /// ("my decision is <b>not yet:</b>") is part of the reply.
+    fn line_above(&self, quote: usize) -> Option<(usize, String, bool)> {
+        let parent = self.nodes[quote].parent?;
+        let siblings = &self.nodes[parent].children;
+        let before = &siblings[..siblings.iter().position(|&id| id == quote)?];
+        let last = before.iter().rposition(|&id| self.shows(id))?;
         let mut text = String::new();
-        self.lines(id, &mut text);
-        let marked = matches!(&self.nodes[id].kind, Kind::Element { class, .. }
-            if class.split_whitespace().any(|c| ATTRIBUTION_CLASSES.contains(&c)));
-        is_attribution(&text, marked)
-    }
-
-    /// Whether the page shows any text before the node.
-    fn shows_before(&self, mut id: usize) -> bool {
-        while let Some(parent) = self.nodes[id].parent {
-            let before = self.nodes[parent]
-                .children
-                .iter()
-                .take_while(|&&at| at != id);
-            if before.clone().any(|&at| self.shows(at)) {
-                return true;
-            }
-            id = parent;
+        if self.is_block(before[last]) {
+            self.lines(before[last], &mut text);
+            let marked = matches!(&self.nodes[before[last]].kind, Kind::Element { class, .. }
+                if class.split_whitespace().any(|c| ATTRIBUTION_CLASSES.contains(&c)));
+            return Some((before[last], text, marked));
         }
-        false
+        let breaks = |&id: &usize| {
+            self.is_block(id)
+                || matches!(&self.nodes[id].kind, Kind::Element { name, .. } if name == "br")
+        };
+        let first = before[..last]
+            .iter()
+            .rposition(breaks)
+            .map_or(0, |at| at + 1);
+        if first == 0 && !self.is_block(parent) {
+            return None;
+        }
+        for &id in &before[first..=last] {
+            self.lines(id, &mut text);
+        }
+        Some((before[first], text, false))
     }
 
-    /// The bytes to fold, if the message ends with a quote that is safe to.
+    /// The bytes to fold, if the message ends with a quote that is safe to: from the line
+    /// that introduces the quote ("On … wrote:") to the quote's end.
     fn fold(&self) -> Option<(usize, usize)> {
         let quote = self.trailing_quote()?;
-        let siblings = &self.nodes[self.nodes[quote].parent?].children;
-        let before = &siblings[..siblings.iter().position(|&id| id == quote)?];
-        let line = before.iter().rev().copied().find(|&id| self.shows(id));
-        let first = match line {
-            Some(line) if self.is_attribution(line) => line,
+        let first = match self.line_above(quote) {
+            Some((first, line, marked)) if is_attribution(&line, marked) => first,
             // Apple Mail writes the line inside the quote.
             _ => {
                 let inside = self.nodes[quote].children.iter().copied();
                 let line = inside.clone().find(|&id| self.shows(id))?;
-                self.is_attribution(line).then_some(quote)?
+                let mut text = String::new();
+                self.lines(line, &mut text);
+                is_attribution(&text, false).then_some(quote)?
             }
         };
-        self.shows_before(first)
-            .then_some((self.nodes[first].start, self.nodes[quote].end))
+        Some((self.nodes[first].start, self.nodes[quote].end))
     }
 }
 
@@ -418,7 +436,12 @@ fn opening(labels: QuoteLabels<'_>) -> String {
 /// when folding might hide part of the reply (see the module's description). The quote
 /// preview in the composer doesn't use this.
 pub fn fold_trailing_quote(html: &str, labels: QuoteLabels<'_>) -> String {
-    let Some((from, to)) = Outline::read(html).and_then(|outline| outline.fold()) else {
+    let fold = Outline::read(html)
+        .and_then(|outline| outline.fold())
+        // Nothing shown before the quote is a forward, not a reply. `text` leaves out what
+        // a style attribute or the style sheet hides, such as a preview line.
+        .filter(|&(from, _)| shows(&text(&html[..from])));
+    let Some((from, to)) = fold else {
         return html.to_owned();
     };
     format!(
@@ -605,6 +628,62 @@ mod tests {
             hidden(
                 "<p>Intro</p><div><p>My long reply here.</p><p>On X, A wrote:</p></div>\
                  <blockquote><p>Old</p></blockquote>"
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn a_line_shared_with_the_reply_is_not_an_attribution() {
+        // The colon ends the reply's own sentence.
+        assert_eq!(
+            hidden(
+                "<div>我的决定是<strong>暂不批准：</strong><blockquote>旧邮件</blockquote></div>"
+            ),
+            None
+        );
+        // The same line in pieces, links and all, is folded from where it starts.
+        let part = hidden(
+            r#"<div>Reply</div><div>On Monday, <a href="mailto:a@b.c">A</a> wrote:<br><blockquote>Old</blockquote></div>"#,
+        )
+        .unwrap();
+        assert!(part.starts_with("On Monday, <a"), "{part}");
+        let part = hidden(
+            "<div>Reply<br>On Monday, <b>A</b> wrote:<br><blockquote>Old</blockquote></div>",
+        )
+        .unwrap();
+        assert!(part.starts_with("On Monday, <b>"), "{part}");
+    }
+
+    #[test]
+    fn a_line_break_in_the_text_itself_ends_a_line() {
+        assert_eq!(
+            hidden(
+                "<p>Intro</p><pre>Do not ship.\nOn Monday, A wrote:</pre><blockquote>Old</blockquote>"
+            ),
+            None
+        );
+        assert_eq!(
+            hidden(
+                "<p>Intro</p><div style=\"white-space:pre-wrap\">Do not ship.\nOn Monday, A wrote:</div>\
+                 <blockquote>Old</blockquote>"
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn hidden_text_before_the_quote_is_not_a_reply() {
+        assert_eq!(
+            hidden(
+                "<div style=\"display:none\">Preview</div><div>A wrote:</div><blockquote>Old</blockquote>"
+            ),
+            None
+        );
+        assert_eq!(
+            hidden(
+                "<style>.pre{display:none}</style><div class=\"pre\">Preview</div>\
+                 <div>A wrote:</div><blockquote>Old</blockquote>"
             ),
             None
         );
