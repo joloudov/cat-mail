@@ -97,7 +97,7 @@ pub fn follow_selection(w: Window) {
     // Subscribe to theme and language changes so the page re-renders its appearance and
     // quote labels.
     let dark = dark();
-    let _labels = (i18n::t("reader.quotes.show"), i18n::t("reader.quotes.hide"));
+    let labels = (i18n::t("reader.quotes.show"), i18n::t("reader.quotes.hide"));
     w.local::<Retry>().with(|r| r.0);
     let selected = listing::selected_id(w);
     // What follows loads the page for what was read above, as a resource does: a step of
@@ -112,7 +112,7 @@ pub fn follow_selection(w: Window) {
         }
         match selected {
             Some(id) => {
-                spawn(open_message(w, id, dark));
+                spawn(open_message(w, id, dark, labels));
             }
             // Load a blank page to keep the WebView and its web process warm for the next message.
             None => w.local::<Reading>().set(Reading {
@@ -124,7 +124,8 @@ pub fn follow_selection(w: Window) {
     });
 }
 
-async fn open_message(w: Window, id: MessageId, dark: bool) {
+/// `labels`: what the fold of a reply's quote says while closed, and while open.
+async fn open_message(w: Window, id: MessageId, dark: bool, labels: (String, String)) {
     let reading = w.local::<Reading>();
     // Re-rendering the already-open message (e.g., on theme change) preserves its ongoing remote-image fetch.
     let again = reading.with_untracked(|r| r.id == Some(id));
@@ -174,23 +175,16 @@ async fn open_message(w: Window, id: MessageId, dark: bool) {
     // korsai-ignore[blocking-in-async]: read only then, never for a user
     let probe = std::env::var_os("CATMAIL_GUI_HTML").and_then(|f| std::fs::read_to_string(f).ok());
     let html = probe.as_deref().or(body.and_then(|b| b.html.as_deref()));
-    let (show, hide) = (
-        i18n::t_now("reader.quotes.show"),
-        i18n::t_now("reader.quotes.hide"),
-    );
     // Only a reply ends with what it answers: a newsletter that closes on a quotation is
     // shown whole.
     let quotes = (!message.references.is_empty()).then_some(catmail_core::html::QuoteLabels {
-        show: &show,
-        hide: &hide,
+        show: &labels.0,
+        hide: &labels.1,
     });
     let (made, page_dark, remote) = {
         let text = body.and_then(|b| b.text.as_deref());
         let appearance = web::appearance(dark);
-        let made = web::with_pages(w, |p| match quotes {
-            Some(labels) => p.page_with_quotes(html, text, &appearance, labels),
-            None => p.page(html, text, &appearance),
-        });
+        let made = web::with_pages(w, |p| p.page(html, text, &appearance, quotes));
         let page = page_state(w);
         let mut page = page.borrow_mut();
         // Scroll back to the top only when switching to a different message, not on theme re-renders.

@@ -97,6 +97,13 @@ pub fn visible(s: &str) -> String {
     out
 }
 
+/// Whether [`visible`] leaves anything of `s` but whitespace, without building it.
+pub(crate) fn has_visible(s: &str) -> bool {
+    // A joiner or a selector is only kept after a character that is shown.
+    s.chars()
+        .any(|c| !is_invisible(c) && !c.is_whitespace() && c != JOINER && !is_selector(c))
+}
+
 const JOINER: char = '\u{200D}';
 
 fn is_selector(c: char) -> bool {

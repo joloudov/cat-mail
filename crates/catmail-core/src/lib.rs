@@ -18,9 +18,9 @@ mod oauth;
 /// Helpers and types that renderers of [`MessageBody::html`] use to resolve and block images.
 pub mod html {
     pub use catmail_html::{
-        DarkPalette, Image, QuoteLabels, Served, ServedImage, cid_image_ids, embed_inline_images,
-        escape, fold_trailing_quote, plain_text_html, quoted_text_html, remote_image_url,
-        serve_images, without_sheet,
+        DarkPalette, Image, QUOTE_FOLD_STYLE, QuoteLabels, Served, ServedImage, cid_image_ids,
+        embed_inline_images, escape, fold_trailing_quote, plain_text_html, quoted_text_html,
+        remote_image_url, serve_images, without_sheet,
     };
     pub use catmail_proto::http::RemoteImage;
 }
