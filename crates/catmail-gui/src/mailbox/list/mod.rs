@@ -332,22 +332,19 @@ async fn row_span(anchor: ElementRef, list: ElementRef) -> Option<RowSpan> {
 /// Scrolls the newly selected `row` to the middle of the list when none of it is in view, as
 /// with a notification's message far down the list. A row in view stays where it is.
 fn reveal(w: Window, list: ElementRef, anchor: ElementRef, row: RowId) {
-    let Some(ix) = w.local::<Listing>().with_untracked(|l| l.line_of(row)) else {
-        return;
-    };
     w.local::<Anchored>().set(Anchored(Some(row)));
     w.spawn(async move {
         // Wait one frame so the newly attached `AnchorRef` marker renders and lays out.
         next_frame().await;
-        if w.local::<Listing>().with_untracked(|l| l.line_of(row)) != Some(ix)
-            || w.local::<Selected>().with_untracked(|s| s.0) != Some(row)
-        {
-            return;
-        }
         let in_view = row_span(anchor, list)
             .await
             .is_some_and(|span| span.bottom > 0.0 && span.top < span.viewport);
-        if !in_view {
+        if in_view || w.local::<Selected>().with_untracked(|s| s.0) != Some(row) {
+            return;
+        }
+        // Looked up only now: a list read again meanwhile (mail arriving with the
+        // notification that opened this one) has the row on another line.
+        if let Some(ix) = w.local::<Listing>().with_untracked(|l| l.line_of(row)) {
             list.scroll_to_index(ix as u32, Percentage(0.5), px(0.0), false);
         }
     });
