@@ -309,6 +309,7 @@ pub fn restore(w: Window) {
 /// Runs the staging and restart in the app root rather than the window task: once staged, the
 /// backup replaces local data on the next launch, so the restart must proceed even if the user
 /// closes this window mid-operation.
+// korsai-ignore[blocking-in-async]: `in_flatpak` is one stat of a file in the sandbox's root
 async fn restore_file(w: Window, file: PathBuf) -> Result<(), String> {
     let encrypted = {
         let file = file.clone();

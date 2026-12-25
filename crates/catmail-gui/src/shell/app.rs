@@ -643,6 +643,7 @@ const ENGINE_CLOSING: Duration = Duration::from_secs(2);
 /// Closes remaining windows, shuts down the engine off the UI thread, and exits nsh.
 /// Shuts down the engine before calling `end` because on Windows nsh exits the process
 /// directly inside `end`.
+// korsai-ignore[blocking-in-async]: `in_flatpak` is one stat of a file in the sandbox's root
 async fn exit(reason: QuitReason, then: Option<fn()>) {
     // Drop the single-instance receiver immediately so concurrent launches wait and restart
     // cleanly instead of handing off to an exiting process.

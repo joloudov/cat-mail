@@ -110,6 +110,7 @@ fn post(notice: &Notice<String>, markup: bool) {
 /// 1. Sandbox portal (plain text), unless `GNOTIFICATION_BACKEND=freedesktop` overrides it.
 /// 2. GNOME Shell's `org.gtk.Notifications` if owned on D-Bus (plain text).
 /// 3. `org.freedesktop.Notifications` (markup when `body-markup` capability is present).
+// korsai-ignore[blocking-in-async]: `in_flatpak` is one stat of a file in the sandbox's root
 async fn reads_markup() -> bool {
     let freedesktop =
         std::env::var_os("GNOTIFICATION_BACKEND").is_some_and(|name| name == "freedesktop");
