@@ -102,8 +102,8 @@ impl Listing {
         checked.flat_map(stood_for).collect()
     }
 
-    /// Returns the messages a drag of the row `row` carries: every checked message when
-    /// `row` is one of them, otherwise `row` alone.
+    /// Returns the messages a drag of the row `row` carries: those of every checked row
+    /// when `row` is one of them, otherwise those `row` alone stands for.
     pub fn dragged(&self, row: MessageId, checked: &HashSet<MessageId>) -> Vec<MessageSummary> {
         if checked.contains(&row) {
             return self.checked(checked);
@@ -429,12 +429,12 @@ impl ListModel {
         });
         // Keep already-shown messages visible across refreshes even if their flags no
         // longer match the filter (for example, opening an unread message in Unread view).
-        // The next page is told of them too: in a list by conversation a row that is shown
+        // In a list by conversation the next page is told of them too: a row that is shown
         // stays the row of its conversation, or an older message of it that still matches
         // would come back further down as a second row for the same messages. The cursor
         // keeps the shown rows themselves out of that page.
         let mut filter = ListFilter::new(listing.filter);
-        if listing.filter != FlagFilter::All {
+        if listing.filter != FlagFilter::All && (read.is_some() || self.by_conversation) {
             filter.also = listing.messages().map(|m| m.id).collect();
         }
         Some(Fetch {
@@ -535,8 +535,8 @@ impl ListModel {
     /// row itself or, when its row is its conversation's and another message's, that
     /// message under the row.
     fn revealed(&mut self, read: u64, rows: &[Row]) -> Option<Select> {
-        let id = self.reveal.asked()?;
-        let row = rows[self.reveal.read(read, rows)?].id();
+        let (at, id) = self.reveal.read(read, rows)?;
+        let row = rows[at].id();
         Some(if row == RowId::Message(id) {
             Select::Open(row)
         } else {
@@ -595,19 +595,7 @@ mod tests {
     #[test]
     fn a_row_of_a_conversation_stands_for_all_its_messages() {
         let (mut list, fetch) = List::new();
-        let rows = vec![conversation(5, &[3, 2]), conversation(4, &[])];
-        let loaded = list.model.loaded(
-            &fetch,
-            Some((rows, false)),
-            &list.listing,
-            None,
-            &list.checked,
-        );
-        loaded
-            .unwrap()
-            .rows
-            .unwrap()
-            .apply(&mut list.listing, &utc());
+        list.load_rows(&fetch, vec![conversation(5, &[3, 2]), conversation(4, &[])]);
         let ids =
             |messages: Vec<MessageSummary>| messages.iter().map(|m| m.id.0).collect::<Vec<_>>();
 
@@ -633,19 +621,7 @@ mod tests {
     #[test]
     fn a_message_asked_for_opens_under_the_row_of_its_conversation() {
         let (mut list, fetch) = List::new();
-        let rows = vec![conversation(5, &[3]), conversation(4, &[])];
-        let loaded = list.model.loaded(
-            &fetch,
-            Some((rows, false)),
-            &list.listing,
-            None,
-            &list.checked,
-        );
-        loaded
-            .unwrap()
-            .rows
-            .unwrap()
-            .apply(&mut list.listing, &utc());
+        list.load_rows(&fetch, vec![conversation(5, &[3]), conversation(4, &[])]);
         // Not the newest of its conversation by now: that message, not the row's own.
         assert_eq!(
             list.model.reveal(MessageId(3), &list.listing),
@@ -659,17 +635,8 @@ mod tests {
         list.model.reveal(MessageId(2), &list.listing);
         let fetch = list.model.refresh(&list.listing).unwrap();
         let rows = vec![conversation(5, &[3, 2]), conversation(4, &[])];
-        let loaded = list.model.loaded(
-            &fetch,
-            Some((rows, false)),
-            &list.listing,
-            None,
-            &list.checked,
-        );
-        assert_eq!(
-            loaded.unwrap().select,
-            Select::OpenUnder(m(5), MessageId(2))
-        );
+        let loaded = list.load_rows(&fetch, rows).unwrap();
+        assert_eq!(loaded.select, Select::OpenUnder(m(5), MessageId(2)));
     }
 
     #[test]
@@ -687,8 +654,22 @@ mod tests {
             &HashSet::new(),
         );
         loaded.unwrap().rows.unwrap().apply(&mut listing, &utc());
-        // A row shown stays the row of its conversation on the pages after it, whatever
-        // has happened to its flags since.
+        // A list of messages has no use for them: the cursor is enough.
+        assert!(model.more(&listing).unwrap().filter.also.is_empty());
+        // By conversation, a row shown stays the row of its conversation on the pages
+        // after it, whatever has happened to its flags since.
+        let (mut model, mut listing) = (ListModel::default(), listing);
+        model.group_conversations(true);
+        let (shown, fetch) = model.show(Some(FOLDER), FlagFilter::Unread);
+        let loaded = model.loaded(
+            &fetch.unwrap(),
+            Some((rows(&page), true)),
+            &shown,
+            None,
+            &HashSet::new(),
+        );
+        listing.clone_from(&shown);
+        loaded.unwrap().rows.unwrap().apply(&mut listing, &utc());
         let more = model.more(&listing).unwrap();
         assert_eq!(more.filter.also.len(), page.len());
         assert!(more.filter.also.contains(&MessageId(1)));
@@ -706,17 +687,9 @@ mod tests {
             conversation(3, &[]),
             conversation(1, &[]),
         ];
-        let loaded = list
-            .model
-            .loaded(
-                &fetch,
-                Some((rows, false)),
-                &list.listing,
-                list.selected,
-                &list.checked,
-            )
-            .unwrap();
+        let loaded = list.load_rows(&fetch, rows).unwrap();
         assert_eq!(loaded.select, Select::Follow(m(4)));
+        assert_eq!(list.selected, Some(m(4)));
     }
 
     /// Bundles `ListModel`, `Listing`, `selected`, and `checked` to mirror frontend state.
@@ -743,9 +716,14 @@ mod tests {
 
         /// Applies a completed `fetch` with `ids` to the list state.
         fn load(&mut self, fetch: &Fetch, ids: &[i64]) -> Option<Loaded> {
+            self.load_rows(fetch, rows(ids))
+        }
+
+        /// Applies a completed `fetch` with `rows` to the list state.
+        fn load_rows(&mut self, fetch: &Fetch, rows: Vec<Row>) -> Option<Loaded> {
             let loaded = self.model.loaded(
                 fetch,
-                Some((rows(ids), false)),
+                Some((rows, false)),
                 &self.listing,
                 self.selected,
                 &self.checked,

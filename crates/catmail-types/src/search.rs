@@ -96,7 +96,8 @@ impl FlagFilter {
 ///
 /// Matches messages accepted by `flags`, plus any IDs in `also` regardless of their
 /// current flags so items remain visible in a filtered view (for example, after marking
-/// read in Unread) until the user leaves it.
+/// read in Unread) until the user leaves it. In a list read by conversation they also
+/// stay the rows of their conversations: no other message of one becomes its row.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ListFilter {
     #[serde(default)]

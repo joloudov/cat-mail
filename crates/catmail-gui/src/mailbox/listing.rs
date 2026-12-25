@@ -96,10 +96,7 @@ pub fn group_conversations(w: Window, on: bool) {
     if !state(w, |s| s.model.group_conversations(on)) {
         return;
     }
-    let (listing, fetch) = reads(w, |model, listing| {
-        model.show(listing.source().cloned(), listing.filter())
-    });
-    shown(w, listing, fetch);
+    filter(w, w.local::<Listing>().with_untracked(Listing::filter));
 }
 
 /// Reloads the current source from the top, keeping only messages matching `filter`.
@@ -236,10 +233,16 @@ fn open_under(w: Window, row: RowId, id: MessageId) {
         return open(w, row);
     };
     state(w, |s| s.model.opened());
-    w.local::<FromReader>()
-        .set(FromReader(Some(Opened::new(under, &message))));
+    open_from_reader(w, under, &message);
     w.local::<Selected>().set(Selected(Some(row)));
-    mark_read_on_open(w, &message);
+}
+
+/// Opens `message` in the reader as one of those the row of `under` stands for or leads
+/// to, in place of the row's own, marking it read as opening a row does.
+pub fn open_from_reader(w: Window, under: MessageId, message: &MessageSummary) {
+    w.local::<FromReader>()
+        .set(FromReader(Some(Opened::new(under, message))));
+    mark_read_on_open(w, message);
 }
 
 /// Selects `row`, which now stands for the selected row's message (a newer message of

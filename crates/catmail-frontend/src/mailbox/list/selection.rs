@@ -10,7 +10,8 @@ use catmail_core::MessageId;
 
 use super::{Row, RowId};
 
-/// Selection update returned after reloading rows ([`Loaded`](super::Loaded)).
+/// Selection update returned after reloading rows ([`Loaded`](super::Loaded)), or when a
+/// message to reveal is listed already.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Select {
     Keep,
@@ -201,20 +202,16 @@ impl Reveal {
         self.0 = None;
     }
 
-    /// Returns the message waited for.
-    pub fn asked(&self) -> Option<MessageId> {
-        self.0.map(|(id, _)| id)
-    }
-
-    /// Checks `rows` from `read` for the target message, returning its index if found.
+    /// Checks `rows` from `read` for the target message, returning the index of the row
+    /// that holds it and the message if found (the row may be its conversation's).
     /// Clears the wait once the message is found or once `read >= expected_read`.
-    pub fn read(&mut self, read: u64, rows: &[Row]) -> Option<usize> {
+    pub fn read(&mut self, read: u64, rows: &[Row]) -> Option<(usize, MessageId)> {
         let (id, from) = self.0?;
         let at = rows.iter().position(|r| r.holds(id));
         if at.is_some() || read >= from {
             self.0 = None;
         }
-        at
+        Some((at?, id))
     }
 
     pub fn is_waiting(&self) -> bool {
@@ -280,7 +277,7 @@ mod tests {
         let mut reveal = Reveal::default();
         // Already present in the current rows.
         reveal.ask(MessageId(2), 4);
-        assert_eq!(reveal.read(3, &rows(&[1, 2])), Some(1));
+        assert_eq!(reveal.read(3, &rows(&[1, 2])), Some((1, MessageId(2))));
         assert!(!reveal.is_waiting());
 
         // Older in-flight read does not cancel the wait; read 4 ends it.
@@ -291,7 +288,7 @@ mod tests {
         assert!(!reveal.is_waiting());
 
         reveal.ask(MessageId(5), 4);
-        assert_eq!(reveal.read(4, &rows(&[5, 1, 2])), Some(0));
+        assert_eq!(reveal.read(4, &rows(&[5, 1, 2])), Some((0, MessageId(5))));
         reveal.ask(MessageId(5), 4);
         reveal.forget();
         assert_eq!(reveal.read(4, &rows(&[5])), None);

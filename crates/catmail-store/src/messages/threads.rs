@@ -233,8 +233,6 @@ mod tests {
     fn a_list_by_conversation_has_a_row_for_each_with_its_newest_message() {
         use catmail_types::{FlagFilter, Flags, ListFilter, ListQuery};
 
-        use super::super::fixtures::message;
-
         let (store, account, _) = setup();
         let at = folders(
             &store,
@@ -242,11 +240,10 @@ mod tests {
             &[("INBOX", None), ("Sent", Some(FolderRole::Sent))],
         );
         let (inbox, sent) = (at["INBOX"], at["Sent"]);
-        let read = |uid, id: &str, references: &[&str]| NewMessage {
-            subject: Some(id.into()),
-            message_id: Some(id.into()),
-            references: references.iter().map(|r| r.to_string()).collect(),
-            ..message(uid, Some(uid as i64), Flags::SEEN)
+        let read = |uid, id: &str, references: &[&str]| {
+            let mut read = mail(uid, id, references);
+            read.state.flags = Flags::SEEN;
+            read
         };
         // "a" and its two answers in INBOX, the newest of them read; one answer in Sent.
         let batch = [

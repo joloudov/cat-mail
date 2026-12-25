@@ -73,9 +73,23 @@ struct Seek {
     older: String,
 }
 
-/// Returns `condition`, written for `messages m`, for `messages o`.
+/// Returns `condition`, written for `messages m`, for `messages o`: each `m.` that is
+/// the alias, not the end of a longer name.
 fn of_other(condition: &str) -> String {
-    condition.replace("m.", "o.")
+    let mut other = String::with_capacity(condition.len());
+    let mut before = ' ';
+    let mut rest = condition.chars().peekable();
+    while let Some(c) = rest.next() {
+        let alias = c == 'm' && rest.peek() == Some(&'.') && !is_name(before);
+        other.push(if alias { 'o' } else { c });
+        before = c;
+    }
+    other
+}
+
+/// Whether `c` can be part of a name in SQL.
+fn is_name(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
 }
 
 /// Returns the condition that keeps of each conversation the newest message `m` among
@@ -120,6 +134,12 @@ impl Page {
                  ORDER BY {date} DESC, {id} DESC LIMIT :limit"
             ),
         };
+        Self::of(listed, seek)
+    }
+
+    /// Builds the queries of a list that holds the messages `m` that are `listed`, from
+    /// `seek`, which is given one more condition to add, or none.
+    fn of(listed: &str, seek: impl Fn(&str) -> Seek) -> Self {
         Self {
             messages: seek(""),
             conversations: seek(&newest_of_its_conversation(listed)),
@@ -155,11 +175,7 @@ impl Page {
                 page("m.list_date < :after_date", only)
             ),
         };
-        Self {
-            messages: seek(""),
-            conversations: seek(&newest_of_its_conversation(listed)),
-            others: others(listed),
-        }
+        Self::of(listed, seek)
     }
 }
 
@@ -805,6 +821,14 @@ mod tests {
             .unwrap();
         assert_eq!(ids(list(2, Some(all[1].cursor()))), [1, 6]);
         assert_eq!(ids(list(10, None)), [7, 4, 1, 6, 5, 2]);
+    }
+
+    #[test]
+    fn a_condition_is_rewritten_for_the_other_message_by_its_alias_alone() {
+        assert_eq!(
+            of_other("m.flags & 2 <> 0 AND +m.folder_id = :key AND (m.id, tm.id) < (am.id, 1)"),
+            "o.flags & 2 <> 0 AND +o.folder_id = :key AND (o.id, tm.id) < (am.id, 1)"
+        );
     }
 
     #[test]

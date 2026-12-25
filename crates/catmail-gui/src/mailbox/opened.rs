@@ -64,15 +64,15 @@ fn read_message(w: Window, id: MessageId) -> Option<MessageSummary> {
 /// conversation that is the conversation's messages there; one of them opened from the
 /// reader is acted on alone.
 pub fn acted_on(w: Window) -> Vec<MessageSummary> {
-    let Some(id) = id(w) else {
+    let Some(open) = message(w) else {
         return Vec::new();
     };
-    if listing::selected_id(w) == Some(id)
-        && let Some(row) = listing::message(w, id)
-    {
-        return list::stood_for(&row);
+    // The list's summary of the row's own message has the others it stands for.
+    if listing::selected_id(w) == Some(open.id) {
+        list::stood_for(&open)
+    } else {
+        vec![open]
     }
-    message(w).into_iter().collect()
 }
 
 /// Returns the target messages for keyboard shortcuts: the checked rows, else what the
@@ -96,9 +96,7 @@ pub fn open(w: Window, id: MessageId) {
     let Some(message) = untracked(|| read_message(w, id)) else {
         return;
     };
-    w.local::<FromReader>()
-        .set(FromReader(Some(Opened::new(under, &message))));
-    listing::mark_read_on_open(w, &message);
+    listing::open_from_reader(w, under, &message);
 }
 
 /// Reads the open message's conversation again, one read at a time.

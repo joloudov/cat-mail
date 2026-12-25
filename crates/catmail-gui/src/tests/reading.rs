@@ -1,6 +1,7 @@
 //! Headless tests for reading messages, scrolling/layout transitions, search, and message commands.
 
 use catmail_frontend::new_mail::Target;
+use catmail_frontend::settings::Settings;
 use catmail_testkit::{FakeHttp, Reply, response};
 use nsh_core::geometry::{Point, Points, point};
 use nsh_core::notifications::NotificationEvent;
@@ -78,16 +79,21 @@ fn escape_pressed_twice_still_lays_the_list_out_alone() {
     assert!(!app.shows("No Message Selected"));
 }
 
-/// Toggles "Always show the reading pane" from Settings › Reading while the app runs.
-fn set_always_show_reading_pane(app: &mut Headless, on: bool) {
+/// Presses the switch `named` in Settings › Reading while the app runs, until `is` says
+/// the setting is `on`.
+fn set_in_reading(app: &mut Headless, named: &str, is: fn(&Settings) -> bool, on: bool) {
     app.press_key("mod+,").unwrap();
     app.press("Reading").unwrap();
-    app.press("Always show the reading pane").unwrap();
-    wait_until("the reading pane setting changed", || {
-        shell::settings().always_show_reading_pane == on
-    });
+    app.press(named).unwrap();
+    wait_until("the setting changed", || is(&shell::settings()) == on);
     app.press_key("escape").unwrap();
     app.wait_for_gone("id:settings", WAIT).unwrap();
+}
+
+/// Toggles "Always show the reading pane" from Settings › Reading while the app runs.
+fn set_always_show_reading_pane(app: &mut Headless, on: bool) {
+    let named = "Always show the reading pane";
+    set_in_reading(app, named, |s| s.always_show_reading_pane, on);
 }
 
 /// The list's width once its layout has settled.
@@ -612,14 +618,8 @@ fn a_new_message_of_the_open_conversation_takes_its_row_and_leaves_the_reader() 
 
 /// Toggles "Group messages by conversation" from Settings › Reading while the app runs.
 fn set_group_conversations(app: &mut Headless, on: bool) {
-    app.press_key("mod+,").unwrap();
-    app.press("Reading").unwrap();
-    app.press("Group messages by conversation").unwrap();
-    wait_until("the grouping setting changed", || {
-        shell::settings().group_conversations == on
-    });
-    app.press_key("escape").unwrap();
-    app.wait_for_gone("id:settings", WAIT).unwrap();
+    let named = "Group messages by conversation";
+    set_in_reading(app, named, |s| s.group_conversations, on);
 }
 
 #[test]

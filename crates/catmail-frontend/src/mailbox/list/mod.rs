@@ -18,6 +18,7 @@ use jiff::civil::Date;
 
 use crate::format::{self, Calendar};
 use crate::i18n::Text;
+use crate::mailbox::commands::common_flags;
 use crate::mailbox::{Place, Source};
 
 pub use model::{Fetch, Line, LineKey, ListModel, Listing, Loaded, Rows, ServerSearch, Typed};
@@ -215,25 +216,19 @@ pub fn filter_label(filter: FlagFilter) -> Text {
 /// and in a list read by conversation the others of its conversation there. What is done
 /// to a row is done to these.
 pub fn stood_for(message: &MessageSummary) -> Vec<MessageSummary> {
-    let own = MessageSummary {
-        others: Vec::new(),
-        ..message.clone()
-    };
-    std::iter::once(own)
-        .chain(message.others.iter().cloned())
-        .collect()
+    let mut own = message.clone();
+    let others = std::mem::take(&mut own.others);
+    std::iter::once(own).chain(others).collect()
 }
 
 /// Returns the flags the row of `message` shows: read once every message it stands for
 /// is, flagged when one of them is.
 pub fn row_flags(message: &MessageSummary) -> Flags {
-    let seen = message.whole().all(|m| m.flags.contains(Flags::SEEN));
+    // Read as the toggle reads them: only once all are.
+    let seen = common_flags(message.whole()).contains(Flags::SEEN);
     let flagged = message.whole().any(|m| m.flags.contains(Flags::FLAGGED));
     let flag = |on: bool, flag| if on { flag } else { Flags::empty() };
-    message.flags.apply(
-        flag(seen, Flags::SEEN).apply(flag(flagged, Flags::FLAGGED), Flags::empty()),
-        flag(!seen, Flags::SEEN).apply(flag(!flagged, Flags::FLAGGED), Flags::empty()),
-    )
+    (message.flags).apply(flag(flagged, Flags::FLAGGED), flag(!seen, Flags::SEEN))
 }
 
 /// Returns how many messages the row of `message` stands for when it is more than one,
