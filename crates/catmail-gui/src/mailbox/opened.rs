@@ -15,12 +15,8 @@ use nsh_core::prelude::*;
 
 use crate::accounts::Accounts;
 use crate::engine::client;
-use crate::mailbox::listing;
+use crate::mailbox::listing::{self, FromReader};
 use crate::shell::Window;
-
-/// The message opened from the reader, if one was.
-#[derive(Clone, Copy, Default)]
-struct FromReader(Option<Opened>);
 
 /// The open message's conversation as last read: every row of it. What is shown of it
 /// follows from this, the open message and the accounts' folders ([`conversation()`]).

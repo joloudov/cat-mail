@@ -33,6 +33,15 @@ reply in Sent was a folder away.
 - **Left for later**: commands on the whole conversation ("Archive conversation (3)"), and
   the list grouped by conversation (#553).
 
+- **Opening a row always opens that row's message**, also the row that is selected
+  already: the reader's own choice ends there (`listing::open` clears it), not only when
+  the conversation is read again.
+- **A Gmail draft is known by its Drafts label**, as its row is in All Mail; Trash and
+  Junk are locations on both kinds of account.
+- **A move looks at the open message where it is.** The folder the list shows is the
+  source of a move only if every message moved is there (`commands::moving`): a reply in
+  Sent read from the list of INBOX can be moved to INBOX, and no label comes off it.
+
 ## Implementation
 
 - `catmail-types`: `ConversationMessage`; `Messages::conversation` and

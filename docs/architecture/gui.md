@@ -375,7 +375,7 @@ src/
   原处打开那一封。
   - **显示哪些**（`catmail_frontend::mailbox::conversation::Conversation`）：引擎给出会话的所有行
     （`MailClient::conversation`，连同各行的 Message-ID），前端从中挑：同一 Message-ID 的副本只显示一封（打开的
-    那封优先，其次没被丢掉的，再次与打开的那封同文件夹的）；Trash、Junk、Drafts 里的不显示，除非打开的那封就在
+    那封优先，其次没被丢掉的，再次与打开的那封同文件夹的）；Trash、Junk 里的和草稿（Gmail 上草稿在 All Mail，按 Drafts 标签认）不显示，除非打开的那封就在
     那个文件夹里。行从不合并，这只是显示。
   - **布局**：比打开的那封早的收在标题下的一行"N earlier messages"后面，点开才列出，所以打开的那封总在不用滚动
     就看得到的地方；晚的列在正文和附件下面。同一时间只展开一封，用的还是那一个 web view（每多一个 web view 多一个

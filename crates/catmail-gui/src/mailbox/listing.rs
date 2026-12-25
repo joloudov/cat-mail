@@ -13,6 +13,7 @@ use catmail_core::{
     AccountId, DraftSummary, FlagFilter, Flags, FolderId, MessageId, MessageSummary, OutboxEntry,
 };
 use catmail_frontend::mailbox::commands::Change;
+use catmail_frontend::mailbox::conversation::Opened;
 use catmail_frontend::mailbox::list::{
     Fetch, ListModel, Listing, Loaded, Row, RowId, Rows, SEARCH_DELAY, SERVER_SEARCH_DELAY, Select,
     ServerSearch, Typed,
@@ -36,6 +37,11 @@ pub struct SelectedPlace(pub Option<Place>);
 /// Row currently shown in the detail pane, tracked by stable [`RowId`] across list updates.
 #[derive(Clone, Default)]
 pub struct Selected(pub Option<RowId>);
+
+/// A message opened from the reader instead of the selected row's (`mailbox::opened` reads
+/// and sets it). Here because opening a row ends it, whichever row that is.
+#[derive(Clone, Copy, Default)]
+pub struct FromReader(pub Option<Opened>);
 
 /// Message IDs checked for bulk commands, independent of [`Selected`]. Always a subset of visible rows.
 #[derive(Clone, Default)]
@@ -243,6 +249,11 @@ pub fn reveal(w: Window, id: MessageId) {
 pub fn open(w: Window, row: RowId) {
     // Clear any pending notification reveal once the user explicitly opens a row.
     state(w, |s| s.model.opened());
+    // The row's own message, also when the row was selected already and the reader had gone
+    // on to another message of its conversation.
+    if w.local::<FromReader>().with_untracked(|f| f.0.is_some()) {
+        w.local::<FromReader>().set(FromReader(None));
+    }
     w.local::<Selected>().set(Selected(Some(row)));
     let RowId::Message(id) = row else {
         return;

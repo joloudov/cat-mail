@@ -546,6 +546,13 @@ fn the_reader_shows_the_conversation_around_the_open_message() {
         .unwrap();
     assert!(app.screen().matches("id:list >> text:Thanks").unwrap());
 
+    // The row that is selected already opens its own message again.
+    app.press("id:list >> text:Thanks").unwrap();
+    app.wait_for_within("id:reader >> text:To Alice", WAIT)
+        .unwrap();
+    app.wait_for_within("id:reader-earlier >> text:2 earlier messages", WAIT)
+        .unwrap();
+
     // Another row opens that row's message, alone in its conversation.
     open_message(app, "Lunch on Friday");
     app.wait_for_gone("id:reader-earlier", WAIT).unwrap();

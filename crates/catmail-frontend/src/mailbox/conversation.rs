@@ -29,17 +29,22 @@ impl Conversation {
         open: MessageId,
         accounts: &[AccountEntry],
     ) -> Option<Self> {
-        let at = all.iter().find(|m| m.summary.id == open)?.summary.folder_id;
-        let role = |m: &MessageSummary| {
+        let opened = &all.iter().find(|m| m.summary.id == open)?.summary;
+        let at = opened.folder_id;
+        let role_of = |m: &MessageSummary, folder: FolderId| {
             let account = AccountEntry::find(accounts, m.account_id)?;
-            account.folders.get(m.folder_id)?.role
+            account.folders.get(folder)?.role
         };
+        let role = |m: &MessageSummary| role_of(m, m.folder_id);
+        // On Gmail a draft is in All Mail under the Drafts label, not in a place of its own.
+        let draft = |m: &MessageSummary| {
+            let mut shown_in = std::iter::once(m.folder_id).chain(m.labels.iter().copied());
+            shown_in.any(|folder| role_of(m, folder) == Some(FolderRole::Drafts))
+        };
+        let among_drafts = draft(opened);
         let set_aside = |m: &MessageSummary| {
-            let aside = matches!(
-                role(m),
-                Some(FolderRole::Trash | FolderRole::Junk | FolderRole::Drafts)
-            );
-            aside && m.folder_id != at
+            let thrown_away = matches!(role(m), Some(FolderRole::Trash | FolderRole::Junk));
+            (thrown_away && m.folder_id != at) || (draft(m) && !among_drafts)
         };
         // Of each message, the copy to show: the open one, else one that was kept, else
         // the one beside the open message.
@@ -277,6 +282,24 @@ mod tests {
             row(3, 2, Some("c")),
         ];
         assert_eq!(shown(&all, 3, &accounts), Some((vec![1], 3, vec![])));
+        assert_eq!(shown(&all, 2, &accounts), Some((vec![1], 2, vec![3])));
+    }
+
+    #[test]
+    fn on_gmail_a_draft_is_known_by_its_label() {
+        let folders = vec![
+            gmail_folder(1, 1, "INBOX"),
+            gmail_folder(2, 1, "[Gmail]/All Mail"),
+            gmail_folder(4, 1, "[Gmail]/Drafts"),
+        ];
+        let accounts = [crate::fixtures::gmail(1, folders)];
+        // All in All Mail; the second is an unfinished reply.
+        let mut reply = row(2, 2, Some("b"));
+        reply.summary.labels = vec![FolderId(4)];
+        let mut received = row(1, 2, Some("a"));
+        received.summary.labels = vec![FolderId(1)];
+        let all = [received, reply, row(3, 2, Some("c"))];
+        assert_eq!(shown(&all, 1, &accounts), Some((vec![], 1, vec![3])));
         assert_eq!(shown(&all, 2, &accounts), Some((vec![1], 2, vec![3])));
     }
 
