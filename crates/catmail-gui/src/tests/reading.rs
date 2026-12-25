@@ -1,14 +1,17 @@
 //! Headless tests for reading messages, scrolling/layout transitions, search, and message commands.
 
+use catmail_core::{DraftBody, DraftContent};
 use catmail_frontend::new_mail::Target;
 use catmail_testkit::{FakeHttp, Reply, response};
 use nsh_core::geometry::{Point, Points, point};
 use nsh_core::notifications::NotificationEvent;
 use nsh_core::{EventKind, EventPayload, PayloadValue, ROOT_ID};
+use nsh_testing::Headless;
 
 use super::{
     TestMail, WAIT, answer, asked, older_subject, open_message, servers_runtime, wait_until,
 };
+use crate::shell;
 
 #[test]
 fn opens_a_message_from_the_list_and_marks_it_read() {
@@ -49,6 +52,129 @@ fn escape_pressed_twice_still_lays_the_list_out_alone() {
     app.press_keys(&["escape", "escape"]).unwrap();
     app.wait(std::time::Duration::from_secs(1)).unwrap();
     assert_eq!(app.screen().layout("text:Quarterly report").unwrap(), alone);
+    assert!(!app.shows("No Message Selected"));
+}
+
+/// Toggles "Always show the reading pane" from Settings › Reading while the app runs.
+fn set_always_show_reading_pane(app: &mut Headless, on: bool) {
+    app.press_key("mod+,").unwrap();
+    app.press("Reading").unwrap();
+    app.press("Always show the reading pane").unwrap();
+    wait_until("the reading pane setting changed", || {
+        shell::settings().always_show_reading_pane == on
+    });
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:settings", WAIT).unwrap();
+}
+
+#[test]
+fn always_showing_the_reading_pane_keeps_the_list_fixed() {
+    let mail = TestMail::start();
+    let (mut desktop, _main) = mail.open();
+    let app = &mut desktop.app;
+    app.wait_for("3 unread").unwrap();
+    app.wait(std::time::Duration::from_millis(50)).unwrap();
+    let wide = app
+        .screen()
+        .layout("id:list")
+        .unwrap()
+        .unwrap()
+        .bounds
+        .size
+        .width
+        .0;
+    assert!(!app.shows("No Message Selected"));
+
+    set_always_show_reading_pane(app, true);
+    app.wait_for_within("id:reader-empty >> text:No Message Selected", WAIT)
+        .unwrap();
+    app.wait(std::time::Duration::from_millis(50)).unwrap();
+    let narrow = app
+        .screen()
+        .layout("id:list")
+        .unwrap()
+        .unwrap()
+        .bounds
+        .size
+        .width
+        .0;
+    assert!(narrow < wide, "{narrow} vs {wide}");
+    assert!(!app.screen().matches("label:Reply").unwrap());
+
+    open_message(app, "Lunch on Friday");
+    app.wait_for_gone("id:reader-empty", WAIT).unwrap();
+    app.wait(std::time::Duration::from_millis(50)).unwrap();
+    assert_eq!(
+        app.screen()
+            .layout("id:list")
+            .unwrap()
+            .unwrap()
+            .bounds
+            .size
+            .width
+            .0,
+        narrow
+    );
+    assert!(app.screen().matches("label:Reply").unwrap());
+
+    app.press_keys(&["escape", "escape"]).unwrap();
+    app.wait_for_within("id:reader-empty >> text:No Message Selected", WAIT)
+        .unwrap();
+    app.wait(std::time::Duration::from_millis(50)).unwrap();
+    assert_eq!(
+        app.screen()
+            .layout("id:list")
+            .unwrap()
+            .unwrap()
+            .bounds
+            .size
+            .width
+            .0,
+        narrow
+    );
+
+    set_always_show_reading_pane(app, false);
+    app.wait_for_gone("id:reader-empty", WAIT).unwrap();
+    wait_until("the list widens again", || {
+        app.screen()
+            .layout("id:list")
+            .ok()
+            .flatten()
+            .is_some_and(|layout| layout.bounds.size.width.0 == wide)
+    });
+    assert!(!app.shows("No Message Selected"));
+}
+
+#[test]
+fn always_showing_the_reading_pane_clears_the_draft_pane_on_clearing_selection() {
+    let mail = TestMail::start();
+    let account = mail.account.expect("an account");
+    pollster::block_on(mail.client.create_draft(
+        account,
+        None,
+        DraftContent {
+            subject: "Local draft".into(),
+            body: DraftBody::plain("Written here."),
+            ..DraftContent::default()
+        },
+        Vec::new(),
+    ))
+    .unwrap();
+    pollster::block_on(mail.client.sync_account(account)).unwrap();
+    let (mut desktop, _main) = mail.open();
+    let app = &mut desktop.app;
+    app.wait_for("3 unread").unwrap();
+    set_always_show_reading_pane(app, true);
+
+    app.press("Drafts").unwrap();
+    app.wait_for_within("Local draft", WAIT).unwrap();
+    app.press("Local draft").unwrap();
+    app.wait_for_within("label:Edit", WAIT).unwrap();
+
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("label:Edit", WAIT).unwrap();
+    app.wait_for_within("id:reader-empty >> text:No Message Selected", WAIT)
+        .unwrap();
 }
 
 #[test]

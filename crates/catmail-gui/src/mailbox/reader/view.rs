@@ -26,31 +26,62 @@ use super::{
     save_attachment, show_remote_images,
 };
 use crate::shell::Window;
+use crate::windows::settings;
 
 /// Builds the persistent reading pane view (kept mounted off-screen by `mailbox::panes` when closed so the WebView stays alive).
 pub fn reader(w: Window) -> View {
-    let failed_ = computed(move || {
-        w.local::<Reading>().with(|r| match &r.state {
-            State::Failed(error) => Some(error.clone()),
-            _ => None,
-        })
+    let state = computed(move || w.local::<Reading>().with(|r| r.state.clone()));
+    let failed_ = computed(move || match state.get() {
+        State::Failed(error) => Some(error),
+        _ => None,
     });
+    let empty =
+        move || settings::always_show_reading_pane(w) && matches!(state.get(), State::Empty);
     view()
         .flex_1()
         .min_w(px(0.0))
-        .child(toolbar(w))
+        .child(when(move || !empty(), move || toolbar(w)))
         .child(dynamic(move || match failed_.get() {
             Some(error) => failed(w, error).into_element(),
             None => view().into_element(),
         }))
         .child(
             view()
+                .relative()
                 .flex_1()
                 .min_h(px(0.0))
-                // Test ID distinguishes the reader surface from the matching row in the message list.
-                .test_id("reader")
-                .style_when(move || failed_.with(Option::is_some), |s| s.hidden())
-                .child(message(w)),
+                .child(
+                    view()
+                        .flex_1()
+                        .min_h(px(0.0))
+                        // Test ID distinguishes the reader surface from the matching row in the message list.
+                        .test_id("reader")
+                        .style_when(move || failed_.with(Option::is_some), |s| s.hidden())
+                        .accessibility_elements_hidden(empty)
+                        .child(message(w)),
+                )
+                .child(when(empty, empty_state)),
+        )
+}
+
+/// Centered prompt shown while no message, draft, or outbox entry is selected and the
+/// reading pane is always shown.
+fn empty_state() -> impl IntoElement {
+    view()
+        .absolute()
+        .top(px(0.0))
+        .left(px(0.0))
+        .right(px(0.0))
+        .bottom(px(0.0))
+        .bg(move || theme().background)
+        .items_center()
+        .justify_center()
+        .p(px(24.0))
+        .test_id("reader-empty")
+        .child(
+            text(|| i18n::t("reader.no_message_selected"))
+                .text_sm()
+                .text_color(move || theme().muted_foreground),
         )
 }
 

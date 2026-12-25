@@ -4,7 +4,7 @@
 //!   `catmail_frontend::mailbox::list`).
 //! - Row rendering, single-line vs. two-line layout, and checkboxes live in `rows.rs`.
 //! - [`follow_selection`] coordinates pane transitions and scroll anchoring when opening or
-//!   closing the detail pane.
+//!   closing the detail pane, or reveals an off-screen row when the pane is always shown.
 
 mod rows;
 
@@ -35,6 +35,7 @@ use crate::motion;
 use crate::shell::Window;
 use crate::shell::chrome;
 use crate::shell::i18n;
+use crate::windows::settings;
 
 use rows::{ROW_MARGIN_Y, Rows, item};
 pub use rows::{avatar_color, user_label_names};
@@ -63,14 +64,15 @@ pub fn focus_search(w: Window) {
     }
 }
 
-/// Returns `true` when the list is in narrow two-line mode beside the detail pane ([`ListOpen`]).
+/// Returns `true` when the list is in narrow two-line mode beside the detail pane ([`ListOpen`])
+/// or the reading pane is always shown.
 pub fn list_open(w: Window) -> bool {
-    w.local::<ListOpen>().get().0
+    settings::always_show_reading_pane(w) || w.local::<ListOpen>().get().0
 }
 
-/// Returns `true` when the detail pane is open ([`PaneOpen`]).
+/// Returns `true` when the detail pane is open ([`PaneOpen`]) or always shown.
 pub fn pane_open(w: Window) -> bool {
-    w.local::<PaneOpen>().get().0
+    settings::always_show_reading_pane(w) || w.local::<PaneOpen>().get().0
 }
 
 /// Leading toolbar back button that clears selection and closes the detail pane.
@@ -207,6 +209,56 @@ fn follow_selection(w: Window, list: ElementRef) {
     effect(move || {
         let selected = w.local::<Selected>().with(|s| s.0);
         let before = last_selected.replace(selected);
+        if settings::always_show_reading_pane(w) {
+            let open = selected.is_some();
+            // Cancel any transition that started before the setting changed, and keep the
+            // local flags in step so turning the setting off later matches this selection.
+            let toggle = toggles.get().wrapping_add(1);
+            toggles.replace(toggle);
+            motion::still_rows(w, false);
+            if w.local::<ListOpen>().get_untracked().0 != open {
+                w.local::<ListOpen>().set(ListOpen(open));
+            }
+            if w.local::<PaneOpen>().get_untracked().0 != open {
+                w.local::<PaneOpen>().set(PaneOpen(open));
+            }
+            if selected == before {
+                return;
+            }
+            let Some(row) = selected else {
+                return;
+            };
+            let Some(ix) = w.local::<Listing>().with_untracked(|l| l.line_of(row)) else {
+                return;
+            };
+            w.local::<Anchored>().set(Anchored(Some(row)));
+            w.spawn(async move {
+                next_frame().await;
+                if w.local::<Listing>().with_untracked(|l| l.line_of(row)) != Some(ix)
+                    || w.local::<Selected>().with_untracked(|s| s.0) != Some(row)
+                {
+                    return;
+                }
+                // Issue both measurements together so they read the same layout pass.
+                let (at, of) = (anchor.measure(), list.measure());
+                let (at, of) = (at.await, of.await);
+                let out_of_view = match (at, of) {
+                    (Some(at), Some(of)) => {
+                        // Measure the outer cell bounds including vertical row margins (`rows::row_box`).
+                        let top = at.page.y.0 - ROW_MARGIN_Y - of.page.y.0;
+                        let bottom = top + at.frame.size.height.0 + 2.0 * ROW_MARGIN_Y;
+                        bottom <= 0.0 || top >= of.frame.size.height.0
+                    }
+                    // Unmounted rows (for example a notification target far down the list) are off screen.
+                    (None, _) => true,
+                    (_, None) => false,
+                };
+                if out_of_view {
+                    list.scroll_to_index(ix as u32, Percentage(0.5), px(0.0), false);
+                }
+            });
+            return;
+        }
         let open = selected.is_some();
         if open == before.is_some() {
             return;

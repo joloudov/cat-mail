@@ -84,11 +84,18 @@ pub fn panes(w: Window) -> impl IntoElement {
     let open = move || list::pane_open(w);
     let list_open = move || list::list_open(w);
     // Retain the most recent pane variant so its content remains visible while sliding out.
+    // When the reading pane is always shown, clearing selection removes a draft or outbox
+    // pane immediately and leaves the empty reader prompt underneath.
     let last = stored(None::<Pane>);
+    let always_show = move || crate::windows::settings::always_show_reading_pane(w);
     let shown = computed(move || match pane.get() {
         Some(now) => {
             last.replace(Some(now));
             Some(now)
+        }
+        None if always_show() => {
+            last.replace(None);
+            None
         }
         None => last.get(),
     });
