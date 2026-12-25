@@ -24,6 +24,6 @@
 - `catmail-core/src/display.rs`：`rfc3339`；`catmail-cli/src/json.rs`、`catmail-mcp/src/output.rs` 改用它。
 - `catmail-store/src/blob.rs`：`remove_if_exists` 公开（测试从 frontend 的 `fs` 搬来）；`image_cache.rs`、`backup/restore.rs`、frontend 的 autostart 和单实例 socket 改用它。
 - `catmail-store/src/error.rs`、`schema/migrate.rs`：`MigrationSql`，测试断言错误带着 SQLite 的 source。
-- `sync/mod.rs`：`sync_locations` 收 `&[FolderId]`。`gui/mailbox/draft.rs`、testkit 的 `handle`：去掉只读的克隆。`cli/.../sign_in.rs`：回收浏览器启动器的线程不再返回 `Result`。
+- `sync/mod.rs`：`sync_locations` 收 `&[FolderId]`。`gui/mailbox/draft.rs`、testkit 的 `handle`、Windows 更新检查的 `Watcher::check` / `install`（只有 Windows 的 CI 报出来）：去掉只读的克隆。`cli/.../sign_in.rs`：回收浏览器启动器的线程不再返回 `Result`。
 - `.korsai-baseline.json`：去掉修好的两条。
-- 验证：`korsai check --baseline .korsai-baseline.json` 通过（12 条在基线里），fmt、clippy、rustdoc、全量测试通过；macOS、Windows 的新规则结果看 CI。
+- 验证：`korsai check --baseline .korsai-baseline.json` 通过（12 条在基线里），fmt、clippy、rustdoc、全量测试通过；macOS 在 CI 上没有新发现，Windows 多报的两处 `needless-clone` 已修（本地用 mingw 交叉 clippy 验证能编译）。

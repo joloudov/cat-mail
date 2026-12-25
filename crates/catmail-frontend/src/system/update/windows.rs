@@ -248,7 +248,7 @@ impl Watcher {
             // Transient check failures retry silently on the next scheduled check.
             Err(e) => return tracing::warn!(error = %e, "couldn't check for updates"),
         };
-        let version = info.TargetFullRelease.Version.clone();
+        let version = info.TargetFullRelease.Version.as_str();
         let downloaded = self
             .manager
             .get_update_pending_restart()
@@ -267,7 +267,7 @@ impl Watcher {
 
     /// Downloads the discovered update and reports progress percentages.
     fn install(&mut self) {
-        let Some(info) = self.found.clone() else {
+        let Some(info) = &self.found else {
             return;
         };
         self.say(Some(Update::Installing(None)));
@@ -275,7 +275,6 @@ impl Watcher {
         let (progress, heard) = mpsc::channel::<i16>();
         let began = Instant::now();
         let done = thread::scope(|scope| {
-            let info = &info;
             let manager = &manager;
             let downloading = scope.spawn(move || manager.download_updates(info, Some(progress)));
             // Drain progress updates until the download thread drops its sender.
