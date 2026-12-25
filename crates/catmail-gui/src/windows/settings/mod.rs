@@ -8,6 +8,7 @@
 //! - `accounts`: connected accounts, sending identities, and default sender selection.
 //! - `reading`: mark-read behavior and remote image cache management.
 //! - `rules`: agent-proposed rule drafts, active sorting rules, and blocked senders.
+//! - `templates`: saved message templates.
 //! - `agents`: local MCP server toggle, port, bearer tokens, and client setup commands.
 //! - `about`: version, build commit, links, and copyright notice.
 
@@ -18,6 +19,7 @@ mod appearance;
 mod reading;
 mod rule_order;
 mod rules;
+mod templates;
 
 use catmail_frontend::settings::{DEFAULT_TEXT_SIZE, Settings};
 use catmail_frontend::system::autostart::{self, State};
@@ -57,6 +59,11 @@ pub fn follow(w: Window) {
 
 fn prefs<R>(w: Window, f: impl FnOnce(&Settings) -> R) -> R {
     w.local::<Prefs>().with(|p| f(&p.0))
+}
+
+/// Whether any message template is saved.
+pub fn has_templates(w: Window) -> bool {
+    prefs(w, |s| !s.templates.is_empty())
 }
 
 /// Binds the text size shortcuts (`Ctrl` `+` / `−` / `0`) on any window and, on the
@@ -103,6 +110,7 @@ pub fn open(w: Window) {
         Ok("accounts") => Section::Accounts,
         Ok("reading") => Section::Reading,
         Ok("rules") => Section::Rules,
+        Ok("templates") => Section::Templates,
         Ok("agents") => Section::Agents,
         Ok("about") => Section::About,
         _ => Section::General,
@@ -128,17 +136,23 @@ enum Section {
     Accounts,
     Reading,
     Rules,
+    Templates,
     Agents,
     About,
 }
 
 impl Section {
-    const ALL: [(Section, &'static str, Icon); 7] = [
+    const ALL: [(Section, &'static str, Icon); 8] = [
         (Section::General, "settings.nav.general", Icon::Cog6Tooth),
         (Section::Appearance, "settings.nav.appearance", Icon::Swatch),
         (Section::Accounts, "settings.nav.accounts", Icon::UserCircle),
         (Section::Reading, "settings.nav.reading", Icon::EnvelopeOpen),
         (Section::Rules, "settings.nav.rules", Icon::Funnel),
+        (
+            Section::Templates,
+            "settings.nav.templates",
+            Icon::DocumentText,
+        ),
         (Section::Agents, "settings.nav.agents", Icon::Sparkles),
         (
             Section::About,
@@ -183,6 +197,7 @@ fn settings_dialog(w: Window) -> impl IntoElement {
             Section::Accounts => accounts_section(w).into_element(),
             Section::Reading => reading::reading(w).into_element(),
             Section::Rules => rules::rules(w).into_element(),
+            Section::Templates => templates::templates(w).into_element(),
             Section::Agents => agents::agents(w).into_element(),
             Section::About => about::about().into_element(),
         })
@@ -235,6 +250,21 @@ fn help(text_: impl Label) -> Text {
     text(text_.into_label())
         .text_xs()
         .text_color(move || theme().muted_foreground)
+}
+
+/// Renders a row's two lines: its title above a secondary `line` ([`help`]).
+fn lines(title: String, line: Text) -> View {
+    view()
+        .flex_1()
+        .min_w(px(0.0))
+        .gap(px(2.0))
+        .child(
+            text(title)
+                .number_of_lines(1)
+                .text_sm()
+                .text_color(move || theme().foreground),
+        )
+        .child(line)
 }
 
 /// Renders a titled subsection with extra top spacing to separate it from preceding rows.

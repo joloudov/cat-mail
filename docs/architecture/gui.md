@@ -72,7 +72,7 @@ src/
   windows/         主窗口打开的窗口、对话框，和没有账户时代替它的登录页
     composer/      写信窗口：mod.rs 状态、保存发送关闭、附件、发件人、格式与图片；rich.rs 正文的编辑器；
                    quote.rs 引文；view.rs 窗口
-    settings/      设置对话框：mod.rs 设置的跟随、对话框和 General；appearance.rs、accounts.rs、reading.rs、agents.rs、about.rs 各一节
+    settings/      设置对话框：mod.rs 设置的跟随、对话框和 General；appearance.rs、accounts.rs、reading.rs、rules.rs、templates.rs、agents.rs、about.rs 各一节
     login.rs       登录页（先选 Google、Microsoft 或密码）、发件身份的表单、重新登录的对话框，重新输入密码的入口
   system/          窗口之外、跟着引擎的部分，有没有窗口都在
     tray/          托盘：mod.rs 在应用的根里计数、设 nsh 的托盘（何时数、图标和文字由 frontend 定），linux.rs 跟着
@@ -510,6 +510,7 @@ web view、图片的应答、远程图片的下载在 `web/`，写信窗口的�
 - **关窗**：关窗按钮、Ctrl+W、Escape 都走同一流程。GTK 的 `close-request`（macOS 的 `windowShouldClose:`）总是
   拦下，交给视图决定，视图存好后请外壳销毁窗口。
 - Ctrl+Enter 发送；附件可选文件（Ctrl+Shift+A）或拖进窗口。
+- **模板**：底栏的 Templates 菜单（有模板时才显示）把正文插入光标处：只有一行时并入光标所在的段落，多行时各成一段。模板的主题只填入空的 Subject，回复的 “Re:” 和已输入的主题不会被换掉。模板在 Settings › Templates 管理，见[主题与设置](#主题与设置)。
 - **正文是富文本**：nsh 的 `RichEditor`（ProseMirror 的移植，`composer/rich.rs`），starter kit 去掉任务列表
   （邮件里显示不了勾选框）。底栏有加粗、斜体、下划线、项目列表、编号列表、链接，按钮按选区的状态高亮；其余格式
   （标题、引用、代码）用 starter kit 的快捷键和 Markdown 式输入规则。窗口的快捷键（Ctrl+Enter、Escape、Ctrl+K）
@@ -566,7 +567,7 @@ From 是条目实际发出用的身份（`OutboxEntry::identity`），叫法和�
 
 ## 主题与设置
 
-- **设置**（界面语言、关窗后常驻、新邮件通知、外观、浅色 / 深色各自的主题、打开即已读、远程图片缓存、MCP 服务）是这个
+- **设置**（界面语言、关窗后常驻、新邮件通知、外观、浅色 / 深色各自的主题、打开即已读、邮件模板、远程图片缓存、MCP 服务）是这个
   前端的偏好，存在配置目录的 `settings.json`（`CATMAIL_CONFIG_DIR` 可换），不进引擎的数据库。读写在
   `catmail_frontend::settings`：写入经临时文件替换（rename 前 fsync），在后台按顺序进行，晚到的写不会把旧设置写回去。
   读的时候逐个值解析，解析不了的值（手改的、更新的版本写的）取默认，其余保留；这样的文件在被覆盖前先复制成
@@ -601,6 +602,7 @@ From 是条目实际发出用的身份（`OutboxEntry::identity`），叫法和�
   - **翻译归属与注册**：所有文案归属 `catmail-gui`，`catmail-frontend` 只返回抽象的 `i18n::Text`（翻译键加参数、原样显示的文本，或按当前语言 `list.separator` 拼接的列表），本身不持有语言目录也不知道当前语言。翻译文件 `crates/catmail-gui/locales/*.json` 通过 `include_str!` 编进 `catmail-gui`，在应用根由 `Root::translations` 交给 nsh（繁体另以 `zh-TW` / `zh-HK` / `zh-MO` 登记，否则 nsh 会回退到简体 `zh`），并通过 `set_locale` 应用设置。macOS 在 `packaging/macos/Info.plist` 中声明 `CFBundleLocalizations` 供系统识别。
   - **语言选择与即时切换**：默认 `Language::System` 由 nsh 按系统语言列表匹配，未命中时回退英文；用户也可在 Settings › General 手动切换并写入 `settings.json`。`shell::i18n` 的 `t` / `tf` / `text` 与 nsh 的 `t!` 一样在视图和 `effect` 中自动订阅语言变更，使得所有打开的窗口、列表日期分组、托盘菜单以及 macOS 菜单栏（含 nsh 内置标准菜单项）无需重启即可即时切换；点击回调、异步任务、对话框与系统通知则使用不订阅的 `t_now` / `tf_now` / `text_now`。共用控件接收 `shell::i18n::Label`（可为 `Text`、原样 `String` 或读 signal 的闭包）。
 - **远程图片缓存**属于引擎的数据目录，不是偏好：Settings › Reading 显示它占多少，"Clear image cache"清空。
+- **Templates**：设置对话框的独立分区管理保存的邮件模板（名称、默认主题、正文，可增删改，删除前确认）；模型在 `catmail_frontend::settings::templates`，界面在 `windows/settings/templates.rs`，和设置一起存在 `settings.json` 的 `templates`。
 - **Rules**：整理到达邮件的规则、等待审核的草稿和屏蔽的发件人，见[规则与屏蔽 / GUI](rules.md#gui)。规则和屏蔽列表是
   主窗口读到的状态（`windows/rules/`），跟着引擎的事件重读，设置页、读信区和侧栏都读它；规则的对话框也在那里，
   主窗口和设置页都能打开。

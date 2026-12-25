@@ -26,6 +26,7 @@ use catmail_frontend::composer::{
     AfterAttachment, AfterSave, Closing, Field, FieldError, Fields, Finish, Lifecycle, Opening,
     SAVE_DELAY, SaveStatus, Sender, Written, discard_confirm, error_text, senders, unsendable,
 };
+use catmail_frontend::settings::MailTemplate;
 use futures_channel::mpsc;
 use nsh_base::rich_editor::view::RichEditorPastedFiles;
 use nsh_core::element::desktop::MenuItem;
@@ -301,6 +302,29 @@ fn choose_highlighted(w: Window, field: Field) {
     if let Some(address) = chosen {
         choose_suggestion(w, field, &address);
     }
+}
+
+/// Opens the menu of saved templates to insert one.
+fn choose_template(w: Window) {
+    let items = shell::settings()
+        .templates
+        .into_iter()
+        .map(|template| {
+            MenuItem::new(template.name.clone()).on_select(move || apply_template(w, &template))
+        })
+        .collect();
+    w.open_menu(items);
+}
+
+/// Inserts `template` at the cursor and fills in its subject if the draft has none.
+fn apply_template(w: Window, template: &MailTemplate) {
+    if untracked(move || ending(w)) {
+        return;
+    }
+    w.local::<Typed>()
+        .update(|t| template.fill_subject(&mut t.subject));
+    rich(w).insert_text(&template.body);
+    changed(w);
 }
 
 /// Handles a window close request, saving pending edits or flagging invalid addresses first.

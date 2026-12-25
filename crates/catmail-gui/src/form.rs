@@ -321,8 +321,8 @@ pub fn buttons(other: Option<AnyElement>, main: Option<AnyElement>) -> View {
 
 /// Bordered single-line field for a form.
 ///
-/// Forms ask for addresses, server names, folder names and the like, never prose, so the
-/// system's corrections are off: they would rewrite what was typed.
+/// Forms mostly ask for addresses, server names, folder names and the like, so the system's
+/// corrections are off: they would rewrite what was typed. A field for prose turns them on.
 pub fn text_input() -> Input {
     input()
         .auto_correct(false)

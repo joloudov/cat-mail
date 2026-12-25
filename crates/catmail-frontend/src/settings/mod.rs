@@ -8,11 +8,13 @@
 //! - [`accounts`]: Settings › Accounts prompts and defaults
 //! - [`backup`]: backup and restore dialogs
 //! - [`mcp`]: embedded MCP server host and Settings › Agents helpers
+//! - [`templates`]: saved message templates
 //! - [`watched`]: thread-safe observable state for UI views
 
 pub mod accounts;
 pub mod backup;
 pub mod mcp;
+pub mod templates;
 pub mod theme;
 pub mod watched;
 
@@ -24,6 +26,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::i18n::{Language, Text};
+pub use templates::MailTemplate;
 use theme::{DEFAULT_DARK, DEFAULT_LIGHT};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -88,6 +91,9 @@ pub struct Settings {
     pub notify_new_mail: bool,
     /// Embedded MCP server configuration.
     pub mcp: McpSettings,
+    /// Saved message templates ([`templates`]).
+    #[serde(deserialize_with = "templates::numbered")]
+    pub templates: Vec<MailTemplate>,
 }
 
 /// Settings for the app-hosted MCP server ([`mcp`]); `catmail serve` uses CLI flags
@@ -121,6 +127,7 @@ impl Default for Settings {
             keep_running: true,
             notify_new_mail: true,
             mcp: McpSettings::default(),
+            templates: Vec::new(),
         }
     }
 }

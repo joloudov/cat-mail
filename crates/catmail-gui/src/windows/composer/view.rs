@@ -20,12 +20,13 @@ use crate::icons::{Icon, icon};
 use crate::shell::Window;
 use crate::shell::chrome;
 use crate::shell::i18n::{self, Label};
+use crate::windows::settings::has_templates;
 
 use super::{
     Attachments, Composing, Formatting, From, LinkDialog, Shared, Shown, Typed, address_typed,
     ask_link, attach, changed, choose_highlighted, choose_sender, choose_suggestion,
-    close_link_dialog, close_requested, composing, discard, dropped, ending, field_index,
-    follow_identities, format, formatted, formatting_moved, insert_images, link_to,
+    choose_template, close_link_dialog, close_requested, composing, discard, dropped, ending,
+    field_index, follow_identities, format, formatted, formatting_moved, insert_images, link_to,
     load_address_book, pasted, remove_attachment, rich, send, show_cc_bcc, text_changed,
 };
 use crate::shell::theme::SelectableText as _;
@@ -163,7 +164,6 @@ fn header_input(w: Window, on_change: impl Fn(String) + 'static) -> Input {
 }
 
 fn fields(w: Window, focus_body: bool) -> impl IntoElement {
-    let subject = w.local::<Typed>().with_untracked(|t| t.subject.clone());
     let border = move || theme().border;
     let cc_bcc = move || w.local::<Shown>().with(|s| s.cc_bcc);
     view()
@@ -224,7 +224,7 @@ fn fields(w: Window, focus_body: bool) -> impl IntoElement {
                     header_input(w, move |text| {
                         w.local::<Typed>().update(|t| t.subject = text)
                     })
-                    .default_value(subject)
+                    .value(move || w.local::<Typed>().with(|t| t.subject.clone()))
                     .label(|| i18n::t("field.subject"))
                     .placeholder(|| i18n::t("field.subject")),
                 ),
@@ -535,6 +535,18 @@ fn footer(w: Window) -> impl IntoElement {
             }),
         )
         .child(view().flex_1())
+        .child(when(
+            move || has_templates(w),
+            move || {
+                icon_button(
+                    || Icon::DocumentText,
+                    i18n::key("composer.templates"),
+                    move || !ending(w),
+                    Size::Bar,
+                    move || choose_template(w),
+                )
+            },
+        ))
         .child(
             text(move || status().map(|s| i18n::text(&s.text())).unwrap_or_default())
                 .text_xs()
