@@ -52,6 +52,11 @@ pub fn reading(w: Window) -> impl IntoElement {
             |on| shell::update_settings(|s| s.mark_read_on_open = on),
         ))
         .child(toggle(
+            i18n::key("settings.reading.group_conversations"),
+            move || prefs(w, |s| s.group_conversations),
+            |on| shell::update_settings(|s| s.group_conversations = on),
+        ))
+        .child(toggle(
             i18n::key("settings.reading.always_show_reading_pane"),
             move || prefs(w, |s| s.always_show_reading_pane),
             |on| shell::update_settings(|s| s.always_show_reading_pane = on),

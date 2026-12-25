@@ -560,6 +560,97 @@ fn the_reader_shows_the_conversation_around_the_open_message() {
 }
 
 #[test]
+fn a_row_stands_for_its_conversation_in_the_folder() {
+    let mail = mail_with_a_conversation();
+    let (mut desktop, _main) = mail.open();
+    let app = &mut desktop.app;
+
+    // Bob's two messages are one row, the newer one's; Alice's answer in Sent isn't counted.
+    app.wait_for_within("id:list >> text:Thanks", WAIT).unwrap();
+    app.wait_for_within("id:list >> id:row-count", WAIT)
+        .unwrap();
+    assert!(app.screen().matches("id:list >> text:2").unwrap());
+    assert!(!app.screen().matches("id:list >> text:Where to?").unwrap());
+
+    // What is done to the row is done to both, and not to the answer.
+    open_message(app, "Thanks");
+    app.press_key("delete").unwrap();
+    wait_until("the server has both in Trash", || {
+        let mut trash = mail.on_server("Trash");
+        trash.sort();
+        trash == ["Thanks", "Where to?"]
+    });
+    assert_eq!(mail.on_server("Sent"), ["The answer"]);
+}
+
+#[test]
+fn a_new_message_of_the_open_conversation_takes_its_row_and_leaves_the_reader() {
+    let mail = mail_with_a_conversation();
+    let (mut desktop, _main) = mail.open();
+    let app = &mut desktop.app;
+    open_message(app, "Thanks");
+
+    let (bob, alice) = ("Bob <bob@example.com>", "Alice <alice@example.com>");
+    let again = in_conversation(
+        "Again",
+        bob,
+        alice,
+        ("z@x", &["q@x"]),
+        13,
+        "One more thing.",
+    );
+    mail.deliver_to("INBOX", &again);
+    // The row is the new message's now, still selected; what was being read stays open,
+    // with the new one below it.
+    app.wait_for_within("id:list >> text:Again", WAIT).unwrap();
+    assert!(!app.screen().matches("id:list >> text:Thanks").unwrap());
+    assert!(app.screen().matches("id:list >> text:3").unwrap());
+    app.wait_for_within("id:reader-later >> text:Bob", WAIT)
+        .unwrap();
+    assert!(app.screen().matches("id:reader >> text:Thanks").unwrap());
+}
+
+/// Toggles "Group messages by conversation" from Settings › Reading while the app runs.
+fn set_group_conversations(app: &mut Headless, on: bool) {
+    app.press_key("mod+,").unwrap();
+    app.press("Reading").unwrap();
+    app.press("Group messages by conversation").unwrap();
+    wait_until("the grouping setting changed", || {
+        shell::settings().group_conversations == on
+    });
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:settings", WAIT).unwrap();
+}
+
+#[test]
+fn the_list_has_a_row_for_each_message_once_grouping_is_off() {
+    let mail = mail_with_a_conversation();
+    let (mut desktop, _main) = mail.open();
+    let app = &mut desktop.app;
+    app.wait_for_within("id:list >> id:row-count", WAIT)
+        .unwrap();
+
+    set_group_conversations(app, false);
+    app.wait_for_within("id:list >> text:Where to?", WAIT)
+        .unwrap();
+    assert!(app.screen().matches("id:list >> text:Thanks").unwrap());
+    assert!(!app.screen().matches("id:row-count").unwrap());
+
+    // The row's message alone is acted on; the reader still shows its conversation.
+    open_message(app, "Thanks");
+    app.wait_for_within("id:reader-earlier >> text:2 earlier messages", WAIT)
+        .unwrap();
+    app.press_key("delete").unwrap();
+    wait_until("the server has it in Trash", || {
+        mail.on_server("Trash") == ["Thanks"]
+    });
+
+    set_group_conversations(app, true);
+    app.wait_for_gone("id:list >> text:Lunch on Friday >> id:row-count", WAIT)
+        .unwrap();
+}
+
+#[test]
 fn shortcuts_act_on_the_open_message_of_a_conversation() {
     let mail = mail_with_a_conversation();
     let (mut desktop, _main) = mail.open();

@@ -125,6 +125,11 @@ fn mailbox(w: Window) -> impl IntoElement {
     commands::report_refused_changes(w);
     crate::windows::rules::load(w);
     spawn(watch_events(w));
+    // Before the first list is read: it is read the way the setting says.
+    effect(move || {
+        let on = crate::windows::settings::group_conversations(w);
+        untracked(|| listing::group_conversations(w, on));
+    });
     effect(move || {
         let place = w.local::<SelectedPlace>().with(|s| s.0.clone());
         // Clear any active search when switching to a sidebar place.

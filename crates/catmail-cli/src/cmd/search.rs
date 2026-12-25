@@ -160,6 +160,7 @@ async fn list_query(
         limit,
         after: cursor_after(client, after).await?,
         filter: Only::filter(only),
+        by_conversation: false,
     })
 }
 

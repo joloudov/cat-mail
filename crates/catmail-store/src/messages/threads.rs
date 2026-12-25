@@ -166,7 +166,7 @@ impl Messages<'_> {
 
 #[cfg(test)]
 mod tests {
-    use catmail_types::{FolderRole, ThreadId};
+    use catmail_types::{FolderRole, MessageSummary, ThreadId};
 
     use super::super::fixtures::{copy, folders, inbox, inserted, setup};
     use super::*;
@@ -227,6 +227,87 @@ mod tests {
         let (other, subjects) = conversation(&store, inbox, 4);
         assert_eq!(subjects, ["other"]);
         assert_ne!(other, thread);
+    }
+
+    #[test]
+    fn a_list_by_conversation_has_a_row_for_each_with_its_newest_message() {
+        use catmail_types::{FlagFilter, Flags, ListFilter, ListQuery};
+
+        use super::super::fixtures::message;
+
+        let (store, account, _) = setup();
+        let at = folders(
+            &store,
+            account,
+            &[("INBOX", None), ("Sent", Some(FolderRole::Sent))],
+        );
+        let (inbox, sent) = (at["INBOX"], at["Sent"]);
+        let read = |uid, id: &str, references: &[&str]| NewMessage {
+            subject: Some(id.into()),
+            message_id: Some(id.into()),
+            references: references.iter().map(|r| r.to_string()).collect(),
+            ..message(uid, Some(uid as i64), Flags::SEEN)
+        };
+        // "a" and its two answers in INBOX, the newest of them read; one answer in Sent.
+        let batch = [
+            mail(1, "a", &[]),
+            mail(2, "other", &[]),
+            mail(3, "c", &["a"]),
+            read(4, "d", &["a"]),
+        ];
+        inserted(&store, account, inbox, &batch);
+        inserted(&store, account, sent, &[mail(5, "b", &["a"])]);
+
+        let list = |query: ListQuery| {
+            let rows = store.read(|db| db.messages().list(inbox, &query)).unwrap();
+            let subject = |m: &MessageSummary| m.subject.clone().unwrap();
+            let row = |m: &MessageSummary| (subject(m), m.others.iter().map(subject).collect());
+            let rows: Vec<(String, Vec<String>)> = rows.iter().map(row).collect();
+            rows
+        };
+        let by_conversation = |limit| ListQuery {
+            by_conversation: true,
+            ..ListQuery::new(limit)
+        };
+        let row = |head: &str, others: &[&str]| {
+            let others = others.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+            (head.to_owned(), others)
+        };
+        // What Sent holds of the conversation is not in this list.
+        assert_eq!(
+            list(by_conversation(10)),
+            [row("d", &["c", "a"]), row("other", &[])]
+        );
+        assert_eq!(list(ListQuery::new(10)).len(), 4);
+
+        // Pages follow the rows: nothing of a conversation comes back as a row of its own.
+        let first = store
+            .read(|db| db.messages().list(inbox, &by_conversation(1)))
+            .unwrap();
+        let after = |m: &MessageSummary| ListQuery {
+            after: Some(m.cursor()),
+            ..by_conversation(1)
+        };
+        assert_eq!(list(after(&first[0])), [row("other", &[])]);
+        let second = store
+            .read(|db| db.messages().list(inbox, &after(&first[0])))
+            .unwrap();
+        assert_eq!(list(after(&second[0])), []);
+
+        // Filtered, the row is the newest that the filter lets through, whichever index
+        // the filter reads; it still stands for all the list holds.
+        for flags in [FlagFilter::Unread, FlagFilter::Unflagged] {
+            let filtered = ListQuery {
+                filter: ListFilter::new(flags),
+                ..by_conversation(10)
+            };
+            let all = if flags == FlagFilter::Unread {
+                [row("c", &["d", "a"]), row("other", &[])]
+            } else {
+                [row("d", &["c", "a"]), row("other", &[])]
+            };
+            assert_eq!(list(filtered), all, "{flags:?}");
+        }
     }
 
     #[test]

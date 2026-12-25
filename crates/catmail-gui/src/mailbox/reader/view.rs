@@ -130,8 +130,10 @@ fn failed(w: Window, error: String) -> impl IntoElement {
 fn toolbar(w: Window) -> impl IntoElement {
     // Share one open-message memo and command applicability memo across all toolbar buttons.
     let message = computed(move || opened::message(w));
-    let open = move || message.get().into_iter().collect::<Vec<_>>();
-    let applies = computed(move || commands::applies(w, &open()));
+    // The row's conversation while the row's own message is the open one.
+    let acted_on = computed(move || opened::acted_on(w));
+    let open = move || acted_on.get();
+    let applies = computed(move || acted_on.with(|messages| commands::applies(w, messages)));
     let can_edit_labels = move || {
         message.with(|m| {
             m.as_ref()

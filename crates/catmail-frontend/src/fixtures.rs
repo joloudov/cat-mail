@@ -157,6 +157,7 @@ pub fn message(id: i64, account: i64, folder: i64) -> MessageSummary {
         flags: Flags::empty(),
         has_attachments: false,
         labels: Vec::new(),
+        others: Vec::new(),
     }
 }
 

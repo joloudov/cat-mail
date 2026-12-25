@@ -11,6 +11,7 @@ use std::rc::Rc;
 use catmail_core::{ConversationMessage, Event, MessageId, MessageSummary};
 use catmail_frontend::coalesce::Coalesce;
 use catmail_frontend::mailbox::conversation::{self, Conversation, Opened};
+use catmail_frontend::mailbox::list;
 use nsh_core::prelude::*;
 
 use crate::accounts::Accounts;
@@ -58,13 +59,29 @@ fn read_message(w: Window, id: MessageId) -> Option<MessageSummary> {
     })
 }
 
-/// Returns the target messages for keyboard shortcuts: the checked rows, else the open
-/// message.
+/// Returns what the reader's commands act on (reactive): the open message, which is all
+/// the selected row stands for while the reader shows the row's own message. In a list by
+/// conversation that is the conversation's messages there; one of them opened from the
+/// reader is acted on alone.
+pub fn acted_on(w: Window) -> Vec<MessageSummary> {
+    let Some(id) = id(w) else {
+        return Vec::new();
+    };
+    if listing::selected_id(w) == Some(id)
+        && let Some(row) = listing::message(w, id)
+    {
+        return list::stood_for(&row);
+    }
+    message(w).into_iter().collect()
+}
+
+/// Returns the target messages for keyboard shortcuts: the checked rows, else what the
+/// reader's commands act on.
 pub fn keyed(w: Window) -> Vec<MessageSummary> {
     untracked(|| {
         let checked = listing::checked_messages(w);
         if checked.is_empty() {
-            return message(w).into_iter().collect();
+            return acted_on(w);
         }
         checked
     })

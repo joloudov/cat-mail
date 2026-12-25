@@ -12,7 +12,7 @@ use catmail_core::{
 use jiff::civil::Date;
 
 use super::selection::{Removal, Reveal, Select};
-use super::{Days, PAGE, Row, RowId, fetch};
+use super::{Days, PAGE, Row, RowId, fetch, stood_for};
 use crate::coalesce::Coalesce;
 use crate::format::Calendar;
 use crate::i18n::Text;
@@ -85,17 +85,21 @@ impl Listing {
         self.rows.iter().find(|row| row.id() == id)
     }
 
+    /// Returns the listed message `id`: a row's own, or one of those it stands for.
     pub fn message(&self, id: MessageId) -> Option<&MessageSummary> {
-        self.messages().find(|m| m.id == id)
+        self.messages()
+            .flat_map(MessageSummary::whole)
+            .find(|m| m.id == id)
     }
 
-    /// Returns checked messages in list order (top to bottom).
+    /// Returns the messages of the checked rows in list order (top to bottom): of a row
+    /// that stands for a conversation, all it stands for.
     pub fn checked(&self, checked: &HashSet<MessageId>) -> Vec<MessageSummary> {
         if checked.is_empty() {
             return Vec::new();
         }
         let checked = self.messages().filter(|m| checked.contains(&m.id));
-        checked.cloned().collect()
+        checked.flat_map(stood_for).collect()
     }
 
     /// Returns the messages a drag of the row `row` carries: every checked message when
@@ -104,7 +108,8 @@ impl Listing {
         if checked.contains(&row) {
             return self.checked(checked);
         }
-        self.message(row).into_iter().cloned().collect()
+        let row = self.messages().find(|m| m.id == row);
+        row.map(stood_for).unwrap_or_default()
     }
 
     pub fn len(&self) -> usize {
@@ -205,6 +210,7 @@ pub struct Fetch {
     found_on_server: Rc<[MessageId]>,
     limit: u32,
     after: Option<MessageCursor>,
+    by_conversation: bool,
     /// Source generation counter captured when the fetch started.
     generation: u64,
     /// Monotonic read ID for full refreshes (`None` for Load More page appends).
@@ -222,6 +228,7 @@ impl Fetch {
             found,
             self.limit,
             self.after,
+            self.by_conversation,
         )
         .await
     }
@@ -295,6 +302,8 @@ pub struct ListModel {
     removal: Removal,
     /// Tracks a notification target message to open once it appears in the list.
     reveal: Reveal,
+    /// Whether lists of messages are read with a row for each conversation.
+    by_conversation: bool,
 }
 
 impl ListModel {
@@ -316,6 +325,13 @@ impl ListModel {
 
     pub fn is_reading(&self) -> bool {
         self.reading.is_running()
+    }
+
+    /// Sets whether the lists read from now on have a row for each conversation instead
+    /// of each message; returns whether that changed, for the list shown to be
+    /// [`show`](Self::show)n again.
+    pub fn group_conversations(&mut self, on: bool) -> bool {
+        std::mem::replace(&mut self.by_conversation, on) != on
     }
 
     /// Starts a refresh of all currently displayed rows (plus one extra [`PAGE`] so newly
@@ -423,6 +439,7 @@ impl ListModel {
             found_on_server: self.found_on_server.clone(),
             limit,
             after,
+            by_conversation: self.by_conversation,
             generation: self.generation,
             read,
         })
@@ -554,6 +571,76 @@ mod tests {
 
     const FOLDER: Source = Source::Place(Place::Folder(FolderId(1)));
 
+    /// The row of a conversation: the message `id`, standing for `others` too.
+    fn conversation(id: i64, others: &[i64]) -> Row {
+        let mut head = message(id, 1, 1);
+        head.others = others.iter().map(|&id| message(id, 1, 1)).collect();
+        Row::Message(head)
+    }
+
+    #[test]
+    fn a_row_of_a_conversation_stands_for_all_its_messages() {
+        let (mut list, fetch) = List::new();
+        let rows = vec![conversation(5, &[3, 2]), conversation(4, &[])];
+        let loaded = list.model.loaded(
+            &fetch,
+            Some((rows, false)),
+            &list.listing,
+            None,
+            &list.checked,
+        );
+        loaded
+            .unwrap()
+            .rows
+            .unwrap()
+            .apply(&mut list.listing, &utc());
+        let ids =
+            |messages: Vec<MessageSummary>| messages.iter().map(|m| m.id.0).collect::<Vec<_>>();
+
+        let checked: HashSet<_> = [MessageId(5)].into();
+        assert_eq!(ids(list.listing.checked(&checked)), [5, 3, 2]);
+        assert_eq!(
+            ids(list.listing.dragged(MessageId(5), &HashSet::new())),
+            [5, 3, 2]
+        );
+        assert_eq!(ids(list.listing.dragged(MessageId(4), &checked)), [4]);
+        // Each on its own: what is done to them doesn't carry the others along again.
+        assert!(
+            list.listing
+                .checked(&checked)
+                .iter()
+                .all(|m| m.others.is_empty())
+        );
+        // One of the others is found, but has no row of its own.
+        assert_eq!(list.listing.message(MessageId(3)).map(|m| m.id.0), Some(3));
+        assert_eq!(list.listing.line_of(m(3)), None);
+    }
+
+    #[test]
+    fn the_selection_follows_a_message_under_the_row_of_its_conversation() {
+        let (mut list, fetch) = List::new();
+        list.load(&fetch, &[3, 2, 1]);
+        list.open(m(2));
+        // A newer message of its conversation arrives: one row for both.
+        let fetch = list.model.refresh(&list.listing).unwrap();
+        let rows = vec![
+            conversation(4, &[2]),
+            conversation(3, &[]),
+            conversation(1, &[]),
+        ];
+        let loaded = list
+            .model
+            .loaded(
+                &fetch,
+                Some((rows, false)),
+                &list.listing,
+                list.selected,
+                &list.checked,
+            )
+            .unwrap();
+        assert_eq!(loaded.select, Select::Follow(m(4)));
+    }
+
     /// Bundles `ListModel`, `Listing`, `selected`, and `checked` to mirror frontend state.
     struct List {
         model: ListModel,
@@ -591,6 +678,7 @@ mod tests {
             match loaded.select {
                 Select::Keep => {}
                 Select::Open(row) => self.open(row),
+                Select::Follow(row) => self.selected = Some(row),
                 Select::Clear => self.selected = None,
             }
             if let Some(checked) = &loaded.checked {

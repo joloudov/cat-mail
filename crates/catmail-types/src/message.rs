@@ -180,9 +180,21 @@ pub struct MessageSummary {
     /// Gmail label folder IDs on this message (including unlisted labels, excluding
     /// Starred which maps to `\Flagged`). Empty on standard accounts.
     pub labels: Vec<FolderId>,
+    /// The other messages of its conversation in the list it was read from, newest first,
+    /// when that list was read by conversation
+    /// ([`ListQuery::by_conversation`](crate::ListQuery)): the row stands for all of them.
+    /// Empty otherwise.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub others: Vec<MessageSummary>,
 }
 
 impl MessageSummary {
+    /// Returns the messages the row stands for: this one, then
+    /// [`others`](Self::others).
+    pub fn whole(&self) -> impl Iterator<Item = &MessageSummary> + Clone {
+        std::iter::once(self).chain(&self.others)
+    }
+
     /// Returns a pagination cursor pointing to this message.
     pub fn cursor(&self) -> MessageCursor {
         MessageCursor {

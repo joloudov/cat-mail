@@ -108,6 +108,19 @@ impl Opened {
         }
     }
 
+    /// Returns what is open once the row of `row` is selected in place of the row of
+    /// `selected`, whose message that row now stands for (a newer message of its
+    /// conversation arrived): what was open stays open, under the new row.
+    pub fn under(opened: Option<Self>, selected: &MessageSummary, row: MessageId) -> Self {
+        match opened {
+            Some(opened) if opened.under == selected.id => Self {
+                under: row,
+                ..opened
+            },
+            _ => Self::new(row, selected),
+        }
+    }
+
     /// Returns the open message while `selected` is the selected row's: `opened` if it
     /// was opened under that row, else the row's own. Selecting another row opens that one.
     pub fn id(opened: Option<Self>, selected: MessageId) -> MessageId {
@@ -321,6 +334,19 @@ mod tests {
         let trashed = [all[0].clone(), row(2, 14, Some("b")), all[2].clone()];
         assert!(opened.left(&trashed));
         assert!(opened.left(&all[..1]));
+    }
+
+    #[test]
+    fn what_is_open_stays_open_when_its_row_becomes_another() {
+        let message = |id, folder| crate::fixtures::message(id, 1, folder);
+        // The selected row's own message was open: it is now under the new row.
+        let open = Opened::under(None, &message(2, 1), MessageId(4));
+        assert_eq!(Opened::id(Some(open), MessageId(4)), MessageId(2));
+        // A reply in Sent was open under it: still that reply.
+        let reply = Opened::new(MessageId(2), &message(9, 5));
+        let open = Opened::under(Some(reply), &message(2, 1), MessageId(4));
+        assert_eq!(Opened::id(Some(open), MessageId(4)), MessageId(9));
+        assert!(!open.left(&[row(9, 5, None)]));
     }
 
     #[test]

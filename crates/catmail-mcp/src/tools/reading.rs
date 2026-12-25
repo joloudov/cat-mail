@@ -139,6 +139,7 @@ impl Mail {
             limit,
             after: self.cursor(after).await?,
             filter: Only::filter(only),
+            by_conversation: false,
         })
     }
 

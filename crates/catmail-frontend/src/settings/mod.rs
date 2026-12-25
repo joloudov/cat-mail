@@ -87,6 +87,8 @@ pub struct Settings {
     pub mark_read_on_open: bool,
     /// Keeps the reading pane open beside the list even when nothing is selected.
     pub always_show_reading_pane: bool,
+    /// Lists a conversation's messages in a folder as one row.
+    pub group_conversations: bool,
     /// Keeps the app syncing and sending in the background after the last window closes.
     pub keep_running: bool,
     /// Shows a system notification for new INBOX mail while the main window is unfocused.
@@ -127,6 +129,7 @@ impl Default for Settings {
             text_size: DEFAULT_TEXT_SIZE,
             mark_read_on_open: true,
             always_show_reading_pane: false,
+            group_conversations: true,
             keep_running: true,
             notify_new_mail: true,
             mcp: McpSettings::default(),

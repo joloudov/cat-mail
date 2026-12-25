@@ -90,6 +90,18 @@ pub fn show(w: Window, source: Option<Source>) {
     shown(w, listing, fetch);
 }
 
+/// Lists a row for each conversation (`on`) or for each message from now on, starting
+/// with the list that is shown: read again from the top when this changes.
+pub fn group_conversations(w: Window, on: bool) {
+    if !state(w, |s| s.model.group_conversations(on)) {
+        return;
+    }
+    let (listing, fetch) = reads(w, |model, listing| {
+        model.show(listing.source().cloned(), listing.filter())
+    });
+    shown(w, listing, fetch);
+}
+
 /// Reloads the current source from the top, keeping only messages matching `filter`.
 pub fn filter(w: Window, filter: FlagFilter) {
     let (listing, fetch) = reads(w, |model, listing| {
@@ -200,6 +212,7 @@ fn show_loaded(w: Window, loaded: Loaded) {
     match loaded.select {
         Select::Keep => {}
         Select::Open(row) => open(w, row),
+        Select::Follow(row) => follow(w, row),
         Select::Clear => w.local::<Selected>().set(Selected(None)),
     }
     if replaced {
@@ -208,6 +221,18 @@ fn show_loaded(w: Window, loaded: Loaded) {
     if loaded.again {
         refresh(w);
     }
+}
+
+/// Selects `row`, which now stands for the selected row's message (a newer message of
+/// its conversation arrived), keeping open what is open.
+fn follow(w: Window, row: RowId) {
+    let selected = untracked(|| selected_id(w).and_then(|id| message(w, id)));
+    if let (RowId::Message(under), Some(selected)) = (row, selected) {
+        let from_reader = w.local::<FromReader>();
+        let open = Opened::under(from_reader.get_untracked().0, &selected, under);
+        from_reader.set(FromReader(Some(open)));
+    }
+    w.local::<Selected>().set(Selected(Some(row)));
 }
 
 /// Returns `true` when `rows` replaces a non-empty listing so incremental changes animate (`motion::still_rows` suppresses this during pane transitions).

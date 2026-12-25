@@ -205,8 +205,10 @@ fn message_row(rows: Rows, item: Memo<Option<Line>>) -> impl IntoElement {
         _ => None,
     });
     let id = move || message.with(|m| m.as_ref().map(|m| m.id));
-    let unread =
-        move || message.with(|m| m.as_ref().is_some_and(|m| !m.flags.contains(Flags::SEEN)));
+    let unread = move || {
+        let seen = |m: &MessageSummary| list::row_flags(m).contains(Flags::SEEN);
+        message.with(|m| m.as_ref().is_some_and(|m| !seen(m)))
+    };
     let weight = move || {
         if unread() {
             FontWeight::BOLD
@@ -318,7 +320,11 @@ fn message_row(rows: Rows, item: Memo<Option<Line>>) -> impl IntoElement {
                     .child(when(hovered, move || {
                         commands::buttons(
                             w,
-                            move || message.with(|m| m.iter().cloned().collect()),
+                            // The row's conversation, where it stands for one.
+                            move || {
+                                message
+                                    .with(|m| m.as_ref().map(list::stood_for).unwrap_or_default())
+                            },
                             Size::Row,
                         )
                     }))
@@ -351,11 +357,26 @@ fn marks(rows: Rows, message: Memo<Option<MessageSummary>>) -> View {
     let has = move |flag: fn(&MessageSummary) -> bool| {
         move || message.with(|m| m.as_ref().is_some_and(flag))
     };
+    // How many messages the row stands for, when it is a conversation's.
+    let count = computed(move || message.with(|m| m.as_ref().and_then(list::row_count)));
     view()
         .flex_row()
         .items_center()
         .flex_shrink_0()
         .gap(px(6.0))
+        .child(when(
+            move || count.get().is_some(),
+            move || {
+                text(move || count.get().map(|n| n.to_string()).unwrap_or_default())
+                    .px(px(6.0))
+                    .rounded(px(4.0))
+                    .text_xs()
+                    .font_weight(FontWeight::MEDIUM)
+                    .bg(move || theme().muted)
+                    .text_color(move || theme().muted_foreground)
+                    .test_id("row-count")
+            },
+        ))
         .child(each(
             move || labels.with(|l| l.iter().take(ROW_LABELS).cloned().collect::<Vec<_>>()),
             |name| name.clone(),
@@ -380,12 +401,13 @@ fn marks(rows: Rows, message: Memo<Option<MessageSummary>>) -> View {
             .text_xs()
             .text_color(move || theme().muted_foreground),
         )
-        .child(when(has(|m| m.has_attachments), || {
+        .child(when(has(|m| m.whole().any(|m| m.has_attachments)), || {
             icon(|| Icon::PaperClip, 12.0).text_color(move || theme().muted_foreground)
         }))
-        .child(when(has(|m| m.flags.contains(Flags::FLAGGED)), || {
-            icon(|| Icon::FlagSolid, 12.0).text_color(crate::shell::theme::flag)
-        }))
+        .child(when(
+            has(|m| list::row_flags(m).contains(Flags::FLAGGED)),
+            || icon(|| Icon::FlagSolid, 12.0).text_color(crate::shell::theme::flag),
+        ))
 }
 
 pub fn avatar_color(seed: &str) -> AdaptiveColor {

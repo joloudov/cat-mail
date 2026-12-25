@@ -47,6 +47,12 @@ pub struct ListQuery {
     pub after: Option<MessageCursor>,
     #[serde(default)]
     pub filter: ListFilter,
+    /// One row for each conversation instead of each message: the newest message of it
+    /// that the list holds and the filter lets through, carrying the others the list
+    /// holds ([`MessageSummary::others`](crate::MessageSummary)). Pages follow these
+    /// rows. A search lists messages whatever this says.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_conversation: bool,
 }
 
 impl ListQuery {
@@ -56,6 +62,7 @@ impl ListQuery {
             limit,
             after: None,
             filter: ListFilter::default(),
+            by_conversation: false,
         }
     }
 }
