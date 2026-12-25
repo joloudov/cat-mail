@@ -407,16 +407,19 @@ fn shows(text: &str) -> bool {
     visible(text).chars().any(|c| !c.is_whitespace())
 }
 
-/// Whether `text` is one short line that ends in a colon, as attribution lines do in the
-/// languages mail clients write them in (`marked`: the client said it is one, so the colon
-/// is not asked for).
+/// Whether `text` is the line that introduces a quote ("On … wrote:"): one short line
+/// that ends in a colon and names when or who, by a digit (a date) or an `@` (an
+/// address). Attribution lines do in every language mail clients write them in; a
+/// sentence of the reply that leads into the quote ("my decision is not yet:") has the
+/// colon but neither of those. `marked`: the client said the line is one, which is enough.
 fn is_attribution(text: &str, marked: bool) -> bool {
     let line = visible(text);
     let line = line.trim();
+    let names = || line.contains(|c: char| c.is_numeric() || c == '@');
     !line.is_empty()
         && !line.contains('\n')
         && line.chars().count() <= MAX_ATTRIBUTION
-        && (marked || line.ends_with([':', '：']))
+        && (marked || (line.ends_with([':', '：']) && names()))
 }
 
 fn opening(labels: QuoteLabels<'_>) -> String {
@@ -607,11 +610,11 @@ mod tests {
         // serializer's spelling for the places to be right.
         let hidden = hidden(
             "<p title='a \"b\" <c>'>Tom &amp; Jerry&nbsp;&lt;3 \"x\" > y</p>\
-             <pre>\n\ncode</pre><div>A wrote:</div><blockquote>Old</blockquote>",
+             <pre>\n\ncode</pre><div>On 2026-11-02, A wrote:</div><blockquote>Old</blockquote>",
         );
         assert_eq!(
             hidden.as_deref(),
-            Some("<div>A wrote:</div><blockquote>Old</blockquote>")
+            Some("<div>On 2026-11-02, A wrote:</div><blockquote>Old</blockquote>")
         );
     }
 
@@ -619,14 +622,14 @@ mod tests {
     fn a_reply_in_the_same_element_as_the_attribution_is_not_folded() {
         assert_eq!(
             hidden(
-                "<p>Intro</p><div>My long reply here.<br><br>On X, A wrote:<br></div>\
+                "<p>Intro</p><div>My long reply here.<br><br>On 2026-11-02, A wrote:<br></div>\
                  <blockquote><p>Old</p></blockquote>"
             ),
             None
         );
         assert_eq!(
             hidden(
-                "<p>Intro</p><div><p>My long reply here.</p><p>On X, A wrote:</p></div>\
+                "<p>Intro</p><div><p>My long reply here.</p><p>On 2026-11-02, A wrote:</p></div>\
                  <blockquote><p>Old</p></blockquote>"
             ),
             None
@@ -644,28 +647,27 @@ mod tests {
         );
         // The same line in pieces, links and all, is folded from where it starts.
         let part = hidden(
-            r#"<div>Reply</div><div>On Monday, <a href="mailto:a@b.c">A</a> wrote:<br><blockquote>Old</blockquote></div>"#,
+            r#"<div>Reply</div><div>On Nov 2, <a href="mailto:a@b.c">A</a> wrote:<br><blockquote>Old</blockquote></div>"#,
         )
         .unwrap();
-        assert!(part.starts_with("On Monday, <a"), "{part}");
-        let part = hidden(
-            "<div>Reply<br>On Monday, <b>A</b> wrote:<br><blockquote>Old</blockquote></div>",
-        )
-        .unwrap();
-        assert!(part.starts_with("On Monday, <b>"), "{part}");
+        assert!(part.starts_with("On Nov 2, <a"), "{part}");
+        let part =
+            hidden("<div>Reply<br>On Nov 2, <b>A</b> wrote:<br><blockquote>Old</blockquote></div>")
+                .unwrap();
+        assert!(part.starts_with("On Nov 2, <b>"), "{part}");
     }
 
     #[test]
     fn a_line_break_in_the_text_itself_ends_a_line() {
         assert_eq!(
             hidden(
-                "<p>Intro</p><pre>Do not ship.\nOn Monday, A wrote:</pre><blockquote>Old</blockquote>"
+                "<p>Intro</p><pre>Do not ship.\nOn Nov 2, A wrote:</pre><blockquote>Old</blockquote>"
             ),
             None
         );
         assert_eq!(
             hidden(
-                "<p>Intro</p><div style=\"white-space:pre-wrap\">Do not ship.\nOn Monday, A wrote:</div>\
+                "<p>Intro</p><div style=\"white-space:pre-wrap\">Do not ship.\nOn Nov 2, A wrote:</div>\
                  <blockquote>Old</blockquote>"
             ),
             None
@@ -676,17 +678,38 @@ mod tests {
     fn hidden_text_before_the_quote_is_not_a_reply() {
         assert_eq!(
             hidden(
-                "<div style=\"display:none\">Preview</div><div>A wrote:</div><blockquote>Old</blockquote>"
+                "<div style=\"display:none\">Preview</div><div>On 2026-11-02, A wrote:</div><blockquote>Old</blockquote>"
             ),
             None
         );
         assert_eq!(
             hidden(
                 "<style>.pre{display:none}</style><div class=\"pre\">Preview</div>\
-                 <div>A wrote:</div><blockquote>Old</blockquote>"
+                 <div>On 2026-11-02, A wrote:</div><blockquote>Old</blockquote>"
             ),
             None
         );
+    }
+
+    #[test]
+    fn a_sentence_of_the_reply_that_ends_in_a_colon_is_not_an_attribution() {
+        // A line of its own, short, with a colon: but it names no date and no address.
+        assert_eq!(
+            hidden(
+                "<p>收到。</p><div>我的决定是<strong>暂不批准：</strong><blockquote>旧邮件</blockquote></div>"
+            ),
+            None
+        );
+        assert_eq!(
+            hidden("<p>Got it.</p><p>As you said:</p><blockquote>Old</blockquote>"),
+            None
+        );
+        // An address is enough: we write no date when the original has none.
+        let part = hidden(
+            "<p>Got it.</p><div>张三 &lt;zhang@example.com&gt; wrote:</div><blockquote>Old</blockquote>",
+        )
+        .unwrap();
+        assert!(part.starts_with("<div>张三"), "{part}");
     }
 
     #[test]
@@ -730,14 +753,14 @@ mod tests {
         let long = "word ".repeat(50);
         assert_eq!(
             hidden(&format!(
-                "<p>My reply</p><p>{long} wrote:</p><blockquote><p>Old</p></blockquote>"
+                "<p>My reply</p><p>On 2026-11-02, {long} wrote:</p><blockquote><p>Old</p></blockquote>"
             )),
             None
         );
         // Its summary could not be clicked inside a link.
         assert_eq!(
             hidden(
-                "<p>My reply</p><a href=\"https://x/\"><div>A wrote:</div><blockquote>Old</blockquote></a>"
+                "<p>My reply</p><a href=\"https://x/\"><div>On 2026-11-02, A wrote:</div><blockquote>Old</blockquote></a>"
             ),
             None
         );
@@ -746,16 +769,16 @@ mod tests {
     #[test]
     fn html_that_is_not_the_sanitizers_is_left_alone() {
         for html in [
-            "<p>Reply</p><DIV>A wrote:</DIV><blockquote>Old</blockquote>",
-            "<p>Reply</p><!-- x --><div>A wrote:</div><blockquote>Old</blockquote>",
-            "<p>Reply</p><div>A wrote:</div><blockquote>Old",
-            "<p>Reply</p><div>A wrote:</div><blockquote>Old</blockquote></p>",
-            "<p>Reply</p><br/><div>A wrote:</div><blockquote>Old</blockquote>",
+            "<p>Reply</p><DIV>On 2026-11-02, A wrote:</DIV><blockquote>Old</blockquote>",
+            "<p>Reply</p><!-- x --><div>On 2026-11-02, A wrote:</div><blockquote>Old</blockquote>",
+            "<p>Reply</p><div>On 2026-11-02, A wrote:</div><blockquote>Old",
+            "<p>Reply</p><div>On 2026-11-02, A wrote:</div><blockquote>Old</blockquote></p>",
+            "<p>Reply</p><br/><div>On 2026-11-02, A wrote:</div><blockquote>Old</blockquote>",
         ] {
             assert_eq!(fold_trailing_quote(html, LABELS), html);
         }
         let deep = format!(
-            "<p>Reply</p>{}<div>A wrote:</div><blockquote>Old</blockquote>{}",
+            "<p>Reply</p>{}<div>On 2026-11-02, A wrote:</div><blockquote>Old</blockquote>{}",
             "<div>".repeat(100_000),
             "</div>".repeat(100_000)
         );
@@ -764,8 +787,9 @@ mod tests {
 
     #[test]
     fn labels_are_escaped() {
-        let html =
-            sanitize_html("<p>Body</p><div>A wrote:</div><blockquote><p>Old</p></blockquote>");
+        let html = sanitize_html(
+            "<p>Body</p><div>On 2026-11-02, A wrote:</div><blockquote><p>Old</p></blockquote>",
+        );
         let folded = fold_trailing_quote(
             &html,
             QuoteLabels {
@@ -806,7 +830,7 @@ mod tests {
             // above it may be either.
             "On Mon, Nov 2, 2026 at 9:30 AM Some Person <a@b.c>\nwrote:\n> old",
             "Hi\n\nOn Mon, Nov 2, 2026 at 9:30 AM Some Person <a@b.c>\nwrote:\n> old",
-            "Hi Bob,\nthanks.\nOn X, A wrote:\n> old",
+            "Hi Bob,\nthanks.\nOn 2026-11-02, A wrote:\n> old",
             // No attribution, and no quote.
             "Hi\n\nSee below\n> old",
             "Hi\n\nThe list:",
@@ -814,8 +838,8 @@ mod tests {
             assert_eq!(fold(unfolded), format!("{pre}{}</pre>", escape(unfolded)));
         }
         assert_eq!(
-            plain_text_html("Thanks!\n\nA wrote:\n> old", None),
-            format!("{pre}Thanks!\n\nA wrote:\n&gt; old</pre>")
+            plain_text_html("Thanks!\n\nOn 2026-11-02, A wrote:\n> old", None),
+            format!("{pre}Thanks!\n\nOn 2026-11-02, A wrote:\n&gt; old</pre>")
         );
     }
 }
