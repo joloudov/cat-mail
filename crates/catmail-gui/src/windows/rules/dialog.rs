@@ -16,6 +16,7 @@ use catmail_frontend::mailbox::AccountEntry;
 use catmail_frontend::mailbox::rules::{self, Action, Check, Field, Offers, Review, RuleForm};
 use nsh_base::{checkbox, theme};
 use nsh_core::element::desktop::MenuItem;
+use nsh_core::element::linked_signal;
 use nsh_core::prelude::*;
 
 use crate::accounts::{with_account, with_accounts, with_entry};
@@ -217,12 +218,11 @@ fn rule_form(w: Window, request: Request) -> impl IntoElement {
     // True only when the preview reflects the current conditions and matches at least one message.
     let matched =
         move || current.get() && preview.with(|p| p.as_ref().is_some_and(|p| p.total > 0));
-    let apply = signal(false);
-    // Reset the "apply to INBOX" checkbox whenever conditions change.
-    effect(move || {
-        if !current.get() {
-            apply.set(false);
-        }
+    // The "apply to INBOX" checkbox is unchecked again whenever the conditions change, and
+    // when their preview arrives.
+    let apply = linked_signal(move || {
+        current.get();
+        false
     });
     let submission = signal(Submission::new("error.save_rule"));
     let busy = move || submission.with(Submission::busy);
@@ -481,9 +481,11 @@ fn preview_of(
     let current = signal(false);
     effect(move || {
         let account = account.get();
-        current.set(false);
-        let Some(criteria) = criteria.get() else {
-            return preview.set(None);
+        let criteria = criteria.get();
+        // The start of a load for what was read above, as a resource's.
+        untracked(|| current.set(false));
+        let Some(criteria) = criteria else {
+            return untracked(|| preview.set(None));
         };
         // Spawn in the effect scope so changing conditions cancels any pending query.
         spawn(async move {

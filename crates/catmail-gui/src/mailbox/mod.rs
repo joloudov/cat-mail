@@ -138,7 +138,9 @@ fn mailbox(w: Window) -> impl IntoElement {
     // Handle requests ([`Ask`]) queued before or arriving after the mailbox opens.
     let (asked, mut asks) = shell::follow_asks();
     for ask in asked {
-        on_ask(w, ask);
+        // What was asked for before the window was there: steps of their own, as those the
+        // task below takes, not values that follow what the window is built from.
+        untracked(|| on_ask(w, ask));
     }
     spawn(async move {
         while let Some(ask) = asks.next().await {
@@ -150,8 +152,13 @@ fn mailbox(w: Window) -> impl IntoElement {
         let none = w
             .local::<Accounts>()
             .with(|a| a.0.as_ref().is_some_and(Vec::is_empty));
-        if none && untracked(|| w.local::<SignIn>().get().0.is_none()) {
-            login::add_account(w, false);
+        // The last account going is what opens the page; it stays until it is left.
+        if none {
+            untracked(|| {
+                if w.local::<SignIn>().get().0.is_none() {
+                    login::add_account(w, false);
+                }
+            });
         }
     });
     form::keys_unless_asked(w, move || {

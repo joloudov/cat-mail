@@ -134,6 +134,24 @@ impl Window {
         signal
     }
 
+    /// Returns the per-window value for `T` that nothing displays (an element's ref, a
+    /// cache), initializing it with `Default` on first access. Reading it subscribes to
+    /// nothing and writing it wakes nothing, so a view can write it as it builds, where a
+    /// write to a [`Self::local`] signal would run the graph again from inside a run.
+    pub fn kept<T: Default + 'static>(self) -> Stored<T> {
+        let id = TypeId::of::<Stored<T>>();
+        let kept = self.signals.with(|s| {
+            s.get(&id)
+                .and_then(|s| s.downcast_ref::<Stored<T>>().copied())
+        });
+        if let Some(kept) = kept {
+            return kept;
+        }
+        let kept = self.run(|| stored(T::default()));
+        self.signals.with(|s| s.insert(id, Box::new(kept)));
+        kept
+    }
+
     /// Runs `f` under the window's root scope rather than the first caller's component scope.
     pub fn run<R>(self, f: impl FnOnce() -> R) -> R {
         self.scope.run(f)

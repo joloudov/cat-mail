@@ -59,7 +59,7 @@ pub(super) struct AnchorRef(pub(super) Option<ElementRef>);
 struct SearchRef(Option<ElementRef>);
 
 pub fn focus_search(w: Window) {
-    if let Some(search) = w.local::<SearchRef>().with_untracked(|r| r.0) {
+    if let Some(search) = w.kept::<SearchRef>().with(|r| r.0) {
         search.focus();
     }
 }
@@ -140,7 +140,7 @@ fn toggle_selected(w: Window) {
 
 pub fn list_column(w: Window) -> impl IntoElement {
     let list_ref = element_ref();
-    w.local::<ListRef>().set(ListRef(Some(list_ref)));
+    w.kept::<ListRef>().replace(ListRef(Some(list_ref)));
     form::keys_without_dialog(w, move || {
         on_key("x", move |_| toggle_selected(w));
         on_key("enter", move |_| edit_selected_draft(w));
@@ -212,15 +212,14 @@ const ROOM_TO_GROW: f32 = 40.0;
 /// ([`reveal`]).
 fn follow_selection(w: Window, list: ElementRef) {
     let anchor = element_ref();
-    w.local::<AnchorRef>().set(AnchorRef(Some(anchor)));
+    w.kept::<AnchorRef>().replace(AnchorRef(Some(anchor)));
     let last_selected = stored(None::<RowId>);
     // Generation counter so a newer open/close toggle supersedes an in-flight transition.
     let toggles = stored(0_u64);
-    effect(move || {
-        let selected = w.local::<Selected>().with(|s| s.0);
+    let follow = move |selected: Option<RowId>, pinned: bool| {
         let before = last_selected.replace(selected);
         let open = selected.is_some();
-        if pane_pinned(w) {
+        if pinned {
             // Cancel any transition that started before the setting changed, and keep the
             // local flags in step so turning the setting off later matches this selection.
             toggles.replace(toggles.get().wrapping_add(1));
@@ -304,6 +303,13 @@ fn follow_selection(w: Window, list: ElementRef) {
                 w.local::<PaneOpen>().set(PaneOpen(true));
             }
         });
+    };
+    effect(move || {
+        let selected = w.local::<Selected>().with(|s| s.0);
+        let pinned = pane_pinned(w);
+        // `follow` reacts to what was read above in steps of its own (a transition, a
+        // scroll): none of what it writes is a value that follows the selection.
+        untracked(|| follow(selected, pinned));
     });
 }
 
@@ -354,12 +360,12 @@ fn reveal(w: Window, list: ElementRef, anchor: ElementRef, row: RowId) {
 fn follow_the_calendar(w: Window) {
     effect(move || {
         let calendar = clock::calendar(w);
-        if !w
-            .local::<Listing>()
-            .with_untracked(|l| l.grouped_by(&calendar))
-        {
-            w.local::<Listing>().update(|l| l.regroup(&calendar));
-        }
+        // A new day, or another time zone: the list is grouped again, once, for it.
+        untracked(|| {
+            if !w.local::<Listing>().with(|l| l.grouped_by(&calendar)) {
+                w.local::<Listing>().update(|l| l.regroup(&calendar));
+            }
+        });
     });
 }
 
@@ -400,7 +406,7 @@ fn header(w: Window) -> impl IntoElement {
             .with(|l| l.source().is_some_and(Source::lists_messages))
     };
     let search = element_ref();
-    w.local::<SearchRef>().set(SearchRef(Some(search)));
+    w.kept::<SearchRef>().replace(SearchRef(Some(search)));
     view()
         .px(px(12.0))
         .pb(px(8.0))

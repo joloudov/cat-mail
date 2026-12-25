@@ -74,10 +74,6 @@ struct BodyHeight(f32);
 #[derive(Clone, Default)]
 struct Retry(u64);
 
-/// Toggles expanded header fields vs. the compact summary.
-#[derive(Clone, Default)]
-struct ShowDetails(bool);
-
 /// Non-reactive state for the scroll container, last rendered message ID, and active remote-image fetch ([`web`]).
 #[derive(Default)]
 struct Page {
@@ -102,25 +98,28 @@ pub fn follow_selection(w: Window) {
     let dark = dark();
     w.local::<Retry>().with(|r| r.0);
     let selected = listing::selected_id(w);
-    let id = untracked(|| w.local::<Reading>().with(|r| r.id));
-    if id != selected {
-        w.local::<ShowDetails>().set(ShowDetails(false));
-        web::with_pages(w, |p| p.forget_message());
-        if let Some(fetch) = page_state(w).borrow_mut().fetch.take() {
-            fetch.cancel();
+    // What follows loads the page for what was read above, as a resource does: a step of
+    // its own, not a value that follows the selection.
+    untracked(|| {
+        let id = w.local::<Reading>().with(|r| r.id);
+        if id != selected {
+            web::with_pages(w, |p| p.forget_message());
+            if let Some(fetch) = page_state(w).borrow_mut().fetch.take() {
+                fetch.cancel();
+            }
         }
-    }
-    match selected {
-        Some(id) => {
-            spawn(open_message(w, id, dark));
+        match selected {
+            Some(id) => {
+                spawn(open_message(w, id, dark));
+            }
+            // Load a blank page to keep the WebView and its web process warm for the next message.
+            None => w.local::<Reading>().set(Reading {
+                page: web::with_pages(w, |p| p.blank(&web::appearance(dark))).into(),
+                page_dark: dark,
+                ..Reading::default()
+            }),
         }
-        // Load a blank page to keep the WebView and its web process warm for the next message.
-        None => w.local::<Reading>().set(Reading {
-            page: web::with_pages(w, |p| p.blank(&web::appearance(dark))).into(),
-            page_dark: dark,
-            ..Reading::default()
-        }),
-    }
+    });
 }
 
 async fn open_message(w: Window, id: MessageId, dark: bool) {

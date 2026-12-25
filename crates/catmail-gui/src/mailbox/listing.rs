@@ -101,7 +101,7 @@ fn shown(w: Window, listing: Listing, fetch: Option<Fetch>) {
     set_shown_in(w);
     w.local::<Selected>().set(Selected(None));
     w.local::<Checked>().set(Checked::default());
-    if let Some(list) = w.local::<ListRef>().with_untracked(|r| r.0) {
+    if let Some(list) = w.kept::<ListRef>().with(|r| r.0) {
         list.scroll_to_index(0, Percentage(0.0), px(0.0), false);
     }
     read(w, fetch);

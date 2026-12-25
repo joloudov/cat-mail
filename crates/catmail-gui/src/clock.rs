@@ -35,7 +35,7 @@ struct Shared(Option<Clocks>);
 const DAY_CHECK: Duration = Duration::from_secs(10 * 60);
 
 fn clocks(w: Window) -> Clocks {
-    if let Some(clocks) = w.local::<Shared>().with_untracked(|s| s.0) {
+    if let Some(clocks) = w.kept::<Shared>().with(|s| s.0) {
         return clocks;
     }
     // Bind memos to the window scope rather than the first caller's reactive scope.
@@ -67,6 +67,6 @@ fn clocks(w: Window) -> Clocks {
         });
         Clocks { clock, calendar }
     });
-    w.local::<Shared>().set(Shared(Some(clocks)));
+    w.kept::<Shared>().replace(Shared(Some(clocks)));
     clocks
 }

@@ -39,10 +39,14 @@ struct OpenDialogs {
 fn count_as_open(w: Window) -> u64 {
     let open = w.local::<OpenDialogs>();
     let mut id = 0;
-    open.update(|o| {
-        o.made += 1;
-        id = o.made;
-        o.open.push(id);
+    // A dialog being built says that it is there: a step of its own, not a value that
+    // follows what its builder read.
+    untracked(|| {
+        open.update(|o| {
+            o.made += 1;
+            id = o.made;
+            o.open.push(id);
+        })
     });
     // Guard against the window closing while a dialog is still open (its signals drop first).
     cleanup(move || {

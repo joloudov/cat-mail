@@ -58,7 +58,8 @@ pub fn follow_title(title: Memo<String>) {
     effect(move || {
         let mut attributes = WindowAttributes::default();
         attributes.title = Some(title.get());
-        window.set(attributes);
+        // A window that isn't mounted yet keeps what it is given in a signal of nsh's own.
+        untracked(|| window.set(attributes));
     });
 }
 

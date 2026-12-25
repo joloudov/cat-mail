@@ -24,7 +24,7 @@ pub struct Rows {
     selected: Signal<Selected>,
     checked: Signal<Checked>,
     anchored: Signal<Anchored>,
-    anchor: Signal<AnchorRef>,
+    anchor: Stored<AnchorRef>,
     shown_in: Signal<ShownIn>,
     label_names: Signal<LabelNames>,
     /// Hover state keyed by [`RowId`] so scrolling recycled cells does not carry hover across rows.
@@ -40,7 +40,7 @@ impl Rows {
             selected: w.local(),
             checked: w.local(),
             anchored: w.local(),
-            anchor: w.local(),
+            anchor: w.kept(),
             shown_in: w.local(),
             label_names: w.local(),
             hovered: signal(None),
@@ -63,7 +63,7 @@ impl Rows {
 
     /// Returns the [`ElementRef`] used by `follow_selection` to measure the anchored row.
     fn anchor(self) -> Option<ElementRef> {
-        self.anchor.with_untracked(|r| r.0)
+        self.anchor.with(|r| r.0)
     }
 
     fn hovered(self) -> Option<RowId> {
