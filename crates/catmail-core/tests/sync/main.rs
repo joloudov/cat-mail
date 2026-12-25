@@ -104,6 +104,64 @@ async fn initial_sync_fetches_folders_and_headers() {
     }));
 }
 
+/// A message sent at `hour` on the fixtures' day, answering `references`.
+fn threaded(subject: &str, id: &str, hour: u32, references: &[&str]) -> Vec<u8> {
+    let named: Vec<_> = references.iter().map(|r| format!("<{r}>")).collect();
+    let answering = match named.last() {
+        Some(parent) => format!(
+            "In-Reply-To: {parent}\r\nReferences: {}\r\n",
+            named.join(" ")
+        ),
+        None => String::new(),
+    };
+    format!(
+        "From: Alice <alice@example.com>\r\nTo: bob@example.com\r\nSubject: {subject}\r\n\
+         Date: Sat, 17 Oct 2026 {hour}:00:00 +0800\r\nMessage-ID: <{id}>\r\n{answering}\
+         \r\nHello\r\n"
+    )
+    .into_bytes()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_conversation_spans_folders_and_grows_as_mail_arrives() {
+    let mut state = state_with(&["unrelated"]);
+    state
+        .mailboxes
+        .push(FakeMailbox::new("Sent").with_attribute("\\Sent"));
+    // The answer is stored after the reply to it, and before what it answers arrives.
+    state
+        .inbox()
+        .append(&threaded("thanks", "t@x", 12, &["q@x", "a@x"]), &[]);
+    state
+        .mailbox_mut("Sent")
+        .append(&threaded("answer", "a@x", 11, &["q@x"]), &[]);
+    let env = env(state).await;
+    env.sync().await;
+    assert_eq!(
+        env.conversation("INBOX", "thanks").await,
+        ["answer", "thanks"]
+    );
+    assert_eq!(env.conversation("INBOX", "unrelated").await, ["unrelated"]);
+
+    env.fake
+        .state()
+        .inbox()
+        .append(&threaded("question", "q@x", 10, &[]), &[]);
+    env.sync().await;
+    let all = ["question", "answer", "thanks"];
+    assert_eq!(env.conversation("INBOX", "question").await, all);
+    assert_eq!(env.conversation("Sent", "answer").await, all);
+    let listed = env.list("INBOX").await;
+    let thread = |subject: &str| {
+        let found = listed
+            .iter()
+            .find(|m| m.subject.as_deref() == Some(subject));
+        found.unwrap().thread_id
+    };
+    assert_eq!(thread("question"), thread("thanks"));
+    assert_ne!(thread("question"), thread("unrelated"));
+}
+
 /// NetEase (163, 126, yeah.net) rejects mailbox commands until the client sends IMAP `ID`.
 #[tokio::test(flavor = "multi_thread")]
 async fn syncs_servers_that_want_the_client_to_introduce_itself() {

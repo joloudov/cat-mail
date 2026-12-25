@@ -14,8 +14,8 @@ use crate::folders::Folders;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NewMessage {
     pub state: FlagState,
-    /// `INTERNALDATE`. Stored alongside `in_reply_to` and `gm_thrid` during header sync even
-    /// though nothing reads them yet, because headers are fetched only once.
+    /// `INTERNALDATE`. Stored during header sync even though nothing reads it yet, because
+    /// headers are fetched only once.
     pub internal_date: Option<i64>,
     pub size: Option<u32>,
     pub message_id: Option<String>,
@@ -29,7 +29,8 @@ pub struct NewMessage {
     /// `Date` header value; falls back to `INTERNALDATE` when missing.
     pub date: Option<i64>,
     pub has_attachments: bool,
-    /// Gmail `X-GM-MSGID` and `X-GM-THRID`.
+    /// Gmail `X-GM-MSGID` and `X-GM-THRID`. On Gmail the latter is the message's
+    /// conversation; elsewhere `message_id`, `in_reply_to` and `references` decide it.
     pub gm_msgid: Option<u64>,
     pub gm_thrid: Option<u64>,
     /// `true` if the server returned an initial `PREVIEW` snippet (see [`Messages::store_previews`]).
@@ -181,6 +182,7 @@ impl Messages<'_> {
                 let id = self.conn.last_insert_rowid();
                 done.added.push(MessageId(id));
                 self.reindex(id)?;
+                self.group_new(account, id, m)?;
                 // `set_labels` marks label folders; also mark `Starred` if `\Flagged` is set.
                 if let Some(names) = &m.state.labels {
                     self.set_labels(id, &labels.ids(names)?)?;

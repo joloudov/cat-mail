@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use catmail_types::{
     AccountId, Address, BlobHash, FlagState, Flags, Folder, FolderId, FolderKind, FolderRole,
-    GmailLabel, ListQuery, SearchQuery,
+    GmailLabel, ListQuery, MessageId, SearchQuery,
 };
 
 use super::{NewAttachment, NewBody, NewMessage};
@@ -55,6 +55,19 @@ pub(super) fn message(uid: u32, date: Option<i64>, flags: Flags) -> NewMessage {
         internal_date: Some(1_000 + uid as i64),
         ..Default::default()
     }
+}
+
+/// Stores `messages` in `folder` as sync does and returns the IDs of the new rows.
+pub(super) fn inserted(
+    store: &Store,
+    account: AccountId,
+    folder: FolderId,
+    messages: &[NewMessage],
+) -> Vec<MessageId> {
+    store
+        .write(|db| db.messages().upsert(account, folder, messages))
+        .unwrap()
+        .added
 }
 
 pub(super) fn hash(c: char) -> BlobHash {

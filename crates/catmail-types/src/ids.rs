@@ -33,6 +33,15 @@ row_id!(
     MessageId
 );
 row_id!(
+    /// Local identifier for a conversation: the messages of one account that belong
+    /// together, in whichever folders they are.
+    ///
+    /// On Gmail it stands for one `X-GM-THRID`; on a standard account messages are grouped
+    /// by the `Message-ID`s they have and refer to. A message stored later can bring two
+    /// conversations together, and then the older ID stands for both.
+    ThreadId
+);
+row_id!(
     /// Local identifier for an attachment or inline part of a downloaded message.
     AttachmentId
 );

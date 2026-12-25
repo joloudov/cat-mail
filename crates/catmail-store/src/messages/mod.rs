@@ -1,10 +1,11 @@
 //! Stored messages, headers, bodies, and search index.
 //!
-//! [`Messages`] spans four submodules:
+//! [`Messages`] spans five submodules:
 //! - `sync`: inserting, updating flags/labels, and deleting synced messages
 //! - `lists`: paging folder/label lists, searching, and loading message details
 //! - `matching`: evaluating rule criteria against local messages
 //! - `bodies`: storing, rebuilding, and locating message bodies
+//! - `threads`: grouping messages into conversations and reading one
 //!
 //! Sibling modules cover attachments (`attachments`), FTS5 text segmentation (`fts`), and
 //! background body prefetch state (`prefetch`).
@@ -18,6 +19,7 @@ mod lists;
 mod matching;
 mod prefetch;
 mod sync;
+mod threads;
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -33,7 +35,6 @@ pub use bodies::{AttachmentSource, MessageLocation, NewBody, StaleBody};
 pub use matching::{Candidates, WordsFound};
 pub use prefetch::{Prefetch, Usage};
 pub use sync::{NewMessage, Upserted};
-
 /// Joins message `m` to its pending move `o` when `m.uid` is `NULL`; the server still
 /// holds it at `o`'s `(folder_id, uidvalidity, uid)`.
 pub(crate) const MOVING: &str = "LEFT JOIN pending_ops o ON m.uid IS NULL AND o.message_id = m.id

@@ -813,6 +813,7 @@ mod tests {
             id: MessageId(id),
             account_id: AccountId(1),
             folder_id: FolderId(6),
+            thread_id: catmail_core::ThreadId(id),
             subject: Some(format!("m{id}")),
             from: Vec::new(),
             to: Vec::new(),

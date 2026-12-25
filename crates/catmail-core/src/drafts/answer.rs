@@ -188,6 +188,7 @@ mod tests {
                 id: MessageId(1),
                 account_id: AccountId(1),
                 folder_id: FolderId(1),
+                thread_id: catmail_types::ThreadId(1),
                 subject: Some("季度报告".into()),
                 from: vec![from],
                 to,

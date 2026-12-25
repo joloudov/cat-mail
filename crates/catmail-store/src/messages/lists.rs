@@ -5,7 +5,8 @@ use std::sync::LazyLock;
 
 use catmail_types::{
     AccountId, Address, FlagFilter, Flags, FolderId, FolderKind, FolderRole, ListFilter, ListQuery,
-    Message, MessageBody, MessageCursor, MessageId, MessageSummary, SearchQuery, UnifiedPart,
+    Message, MessageBody, MessageCursor, MessageId, MessageSummary, SearchQuery, ThreadId,
+    UnifiedPart,
 };
 use rusqlite::{OptionalExtension, Row, named_params};
 
@@ -16,8 +17,8 @@ use crate::columns::{id_list, json, parse_opt_text, parse_text, to_json};
 use crate::identities::Identities;
 
 /// Summary columns for `messages m`; label IDs use a primary-key lookup on `message_labels`.
-const SUMMARY_COLUMNS: &str = "m.id, m.account_id, m.folder_id, m.subject, m.from_json, m.to_json,
-    m.cc_json, m.date,
+pub(super) const SUMMARY_COLUMNS: &str = "m.id, m.account_id, m.folder_id, m.thread_id, m.subject,
+    m.from_json, m.to_json, m.cc_json, m.date,
     m.snippet, m.flags, m.has_attachments,
     (SELECT group_concat(folder_id) FROM message_labels WHERE message_id = m.id) AS labels";
 
@@ -605,11 +606,12 @@ impl Messages<'_> {
     }
 }
 
-fn summary_from_row(row: &Row<'_>) -> rusqlite::Result<MessageSummary> {
+pub(super) fn summary_from_row(row: &Row<'_>) -> rusqlite::Result<MessageSummary> {
     Ok(MessageSummary {
         id: MessageId(row.get("id")?),
         account_id: AccountId(row.get("account_id")?),
         folder_id: FolderId(row.get("folder_id")?),
+        thread_id: ThreadId(row.get("thread_id")?),
         subject: row.get("subject")?,
         from: json(row, "from_json")?,
         to: json(row, "to_json")?,
@@ -644,7 +646,9 @@ mod tests {
     use crate::folders::RemoteFolder;
     use crate::messages::NewMessage;
 
-    use crate::messages::fixtures::{body, copy, folders, inbox, labelled, message, setup, user};
+    use crate::messages::fixtures::{
+        body, copy, folders, inbox, inserted, labelled, message, setup, user,
+    };
     use crate::test_util::{self, gmail};
 
     #[test]
@@ -1501,18 +1505,6 @@ mod tests {
             })
             .unwrap();
         assert!(searched(Some(standard), None).is_empty());
-    }
-
-    fn inserted(
-        store: &Store,
-        account: AccountId,
-        folder: FolderId,
-        messages: &[NewMessage],
-    ) -> Vec<MessageId> {
-        store
-            .write(|db| db.messages().upsert(account, folder, messages))
-            .unwrap()
-            .added
     }
 
     /// Verifies via `EXPLAIN QUERY PLAN` that every list query uses its expected index and

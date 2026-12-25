@@ -86,6 +86,31 @@ impl Env {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_conversation_is_the_servers_thread() {
+    let mut state = gmail();
+    // Gmail's own grouping, which the headers of these three say nothing about: "one" with
+    // "old" in Trash, "two" apart.
+    for (mailbox, uid, gm_msgid, gm_thrid) in [
+        (ALL_MAIL, 1, 9001, 9001),
+        (ALL_MAIL, 2, 9002, 9002),
+        (TRASH, 1, 9003, 9001),
+    ] {
+        let message = state.mailbox_mut(mailbox).message_mut(uid);
+        (message.gm_msgid, message.gm_thrid) = (gm_msgid, gm_thrid);
+    }
+    let env = synced_env(state).await;
+
+    // "one" and "old" have the same date: in the order they were stored.
+    let mut one = env.conversation("INBOX", "one").await;
+    one.sort();
+    assert_eq!(one, ["old", "one"]);
+    let mut old = env.conversation(TRASH, "old").await;
+    old.sort();
+    assert_eq!(old, ["old", "one"]);
+    assert_eq!(env.conversation(ALL_MAIL, "two").await, ["two"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn labels_are_kept_with_the_messages_of_three_locations() {
     let env = env(gmail()).await;
     env.client.sync_account(env.account).await.unwrap();

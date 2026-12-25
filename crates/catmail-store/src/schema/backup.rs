@@ -40,6 +40,9 @@ const CACHE: &[&str] = &[
     "prefetch_usage",
     "pending_ops",
     "messages_fts",
+    // Derived from the headers of the cached messages.
+    "threads",
+    "thread_refs",
 ];
 
 /// Clears [`KEPT`] columns that reference [`CACHE`] tables (verified by a test) and resets
@@ -381,11 +384,12 @@ fn check_foreign_keys(conn: &Connection) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use catmail_types::{DraftContent, NewIdentity, Security, ServerConfig};
+    use catmail_types::{DraftContent, FlagState, NewIdentity, Security, ServerConfig};
     use rusqlite::params;
 
     use super::super::SCHEMA_VERSION;
     use super::*;
+    use crate::NewMessage;
     use crate::test_util::{self, TestStore};
 
     fn tables(conn: &Connection) -> Vec<String> {
@@ -412,13 +416,6 @@ mod tests {
         let path = dir.path().join("catmail.db");
         store.snapshot_settings(&path, |_| Ok(())).unwrap();
         TestStore::at(dir, &path)
-    }
-
-    fn count(store: &Store, table: &str) -> i64 {
-        let sql = format!("SELECT count(*) FROM {table}");
-        store
-            .read(|db| Ok(db.conn.query_row(&sql, [], |r| r.get(0))?))
-            .unwrap()
     }
 
     #[test]
@@ -503,12 +500,15 @@ mod tests {
             .unwrap();
 
         let copy = snapshot(&store);
-        assert_eq!(count(&copy, "accounts"), 1);
-        assert_eq!(count(&copy, "identities"), 1);
-        assert_eq!(count(&copy, "folders"), count(&store, "folders"));
-        assert_eq!(count(&copy, "drafts"), 1);
-        assert_eq!(count(&copy, "blocked_senders"), 1);
-        assert_eq!(count(&copy, "messages"), 0);
+        assert_eq!(test_util::count(&copy, "accounts"), 1);
+        assert_eq!(test_util::count(&copy, "identities"), 1);
+        assert_eq!(
+            test_util::count(&copy, "folders"),
+            test_util::count(&store, "folders")
+        );
+        assert_eq!(test_util::count(&copy, "drafts"), 1);
+        assert_eq!(test_util::count(&copy, "blocked_senders"), 1);
+        assert_eq!(test_util::count(&copy, "messages"), 0);
         // Preserving folder IDs keeps rule and draft references valid.
         let ids = |store: &Store| store.read(|db| db.folders().list(account)).unwrap();
         let kept: Vec<_> = ids(&copy).iter().map(|f| (f.id, f.name.clone())).collect();
@@ -567,11 +567,16 @@ mod tests {
         let all = folders["[Gmail]/All Mail"];
         store
             .write(|db| {
-                db.conn.execute(
-                    "INSERT INTO messages (account_id, folder_id, uid, subject)
-                     VALUES (?1, ?2, 7, 'kept here too')",
-                    params![account.0, all.0],
-                )?;
+                // Stored as sync would: opening the copy has nothing left to group.
+                let message = NewMessage {
+                    state: FlagState {
+                        uid: 7,
+                        ..Default::default()
+                    },
+                    subject: Some("kept here too".into()),
+                    ..Default::default()
+                };
+                db.messages().upsert(account, all, &[message])?;
                 db.conn.execute(
                     "UPDATE folders SET uidvalidity = 3, uidnext = 8 WHERE id = ?1",
                     [all.0],
@@ -602,7 +607,11 @@ mod tests {
         // Full snapshots preserve every table and its sync cursors.
         let copy = TestStore::at(dir, &path);
         for table in tables(&store.conn()) {
-            assert_eq!(count(&copy, &table), count(&store, &table), "{table}");
+            assert_eq!(
+                test_util::count(&copy, &table),
+                test_util::count(&store, &table),
+                "{table}"
+            );
         }
         let cursor: (Option<i64>, Option<i64>, i64) = copy
             .read(|db| {
@@ -905,6 +914,6 @@ mod tests {
         files.sort();
         assert_eq!(files, ["catmail.db"]);
         let again = Store::open(&path).unwrap();
-        assert_eq!(count(&again, "accounts"), 1);
+        assert_eq!(test_util::count(&again, "accounts"), 1);
     }
 }

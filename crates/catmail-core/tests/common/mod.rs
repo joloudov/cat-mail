@@ -372,6 +372,14 @@ impl Env {
             .id
     }
 
+    /// The subjects of the conversation of `subject` in folder `name`, oldest first.
+    #[allow(dead_code)]
+    pub async fn conversation(&self, name: &str, subject: &str) -> Vec<String> {
+        let id = self.id_of(name, subject).await;
+        let found = self.client.conversation(id).await.unwrap();
+        found.into_iter().map(|m| m.subject.unwrap()).collect()
+    }
+
     /// (subject, flags) of the folder's messages, newest first.
     #[allow(dead_code)]
     pub async fn messages(&self, name: &str) -> Vec<(String, Flags)> {

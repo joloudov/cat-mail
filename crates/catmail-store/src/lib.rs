@@ -65,6 +65,9 @@ const JOURNAL_SIZE_LIMIT: i64 = 64 << 20;
 /// acquisition (16 MiB worth of 4 KiB pages) so other writes can interleave.
 const RELEASED_AT_ONCE: u64 = 4096;
 
+/// How many messages `Store::group_stored` groups per transaction.
+const GROUPED_AT_ONCE: usize = 2000;
+
 /// Handle to the SQLite database. Cheap to clone.
 ///
 /// All access goes through [`Store::read`] or [`Store::write`], which pass the closure a
@@ -258,6 +261,7 @@ impl Store {
         conn.pragma_update(None, "foreign_keys", true)?;
         conn.busy_timeout(BUSY_TIMEOUT)?;
         schema::to_latest(&mut conn)?;
+        Self::group_stored(&mut conn)?;
         Ok(Self {
             inner: Arc::new(Inner {
                 path: path.to_path_buf(),
@@ -266,6 +270,19 @@ impl Store {
                 writer: Mutex::new(conn),
             }),
         })
+    }
+
+    /// Groups the messages stored before messages had conversations (migration 0003), from
+    /// the headers they were stored with, before anything can read them.
+    ///
+    /// Not part of the migration, so that it runs the code and the schema of today, and
+    /// commits as it goes: stopped halfway, it goes on at the next open. With nothing to
+    /// group it reads one index entry.
+    fn group_stored(conn: &mut Connection) -> Result<()> {
+        while Self::transact(conn, |db| db.messages().group_some(GROUPED_AT_ONCE))?
+            == GROUPED_AT_ONCE
+        {}
+        Ok(())
     }
 
     /// Runs `f` against a consistent read-only snapshot. Every query sees the database state
@@ -386,6 +403,13 @@ pub(crate) mod test_util {
             store: Store::open(&dir.path().join("catmail.db")).unwrap(),
             _dir: dir,
         }
+    }
+
+    pub(crate) fn count(store: &Store, table: &str) -> i64 {
+        let sql = format!("SELECT count(*) FROM {table}");
+        store
+            .read(|db| Ok(db.conn.query_row(&sql, [], |r| r.get(0))?))
+            .unwrap()
     }
 
     pub(crate) fn message_id(store: &Store, folder: FolderId, uid: u32) -> MessageId {

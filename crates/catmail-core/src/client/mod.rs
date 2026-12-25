@@ -667,6 +667,17 @@ impl MailClient {
             .await
     }
 
+    /// Returns the stored messages of `message`'s conversation, itself included, oldest
+    /// first: every row of its account that belongs with it, in whichever folder (a reply
+    /// in Sent, a copy in another folder, what is in Trash). Empty if `message` is gone.
+    ///
+    /// Read it again after a change to any of the account's folders: a message arriving
+    /// anywhere can join the conversation.
+    pub async fn conversation(&self, message: MessageId) -> Result<Vec<MessageSummary>> {
+        self.read(move |db| db.messages().conversation(message))
+            .await
+    }
+
     /// Returns the locally cached message (`body` is `None` until downloaded, and retains
     /// older render output until [`download_message`](Self::download_message) rebuilds it).
     pub async fn get_message(&self, id: MessageId) -> Result<Option<Message>> {
