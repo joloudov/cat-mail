@@ -819,7 +819,8 @@ fn again_form(
         };
         dialog.spawn(work);
     };
-    start();
+    // Opening the dialog is what starts it: a step of its own in the dialog being built.
+    untracked(start);
     modal(
         w,
         448.0,

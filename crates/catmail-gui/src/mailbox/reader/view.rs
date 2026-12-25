@@ -5,6 +5,7 @@ use catmail_frontend::mailbox::commands::MessageCommand;
 use catmail_frontend::mailbox::list as rows;
 use catmail_frontend::mailbox::reader::{self, Header};
 use nsh_base::theme;
+use nsh_core::element::linked_signal;
 use nsh_core::prelude::*;
 
 use crate::buttons::{Size, busy_note, icon_button, menu_button, separator, text_button};
@@ -22,8 +23,8 @@ use crate::{shell::chrome, web};
 use catmail_frontend::mailbox::rules as model;
 
 use super::{
-    BodyHeight, Reading, Retry, ShowDetails, State, open_in_browser, page_painted, page_state,
-    save_attachment, show_remote_images,
+    BodyHeight, Reading, Retry, State, open_in_browser, page_painted, page_state, save_attachment,
+    show_remote_images,
 };
 use crate::shell::Window;
 
@@ -265,7 +266,13 @@ fn message(w: Window) -> impl IntoElement {
             .map(|m| list::user_label_names(w, &m))
             .unwrap_or_default()
     });
-    let details = move || w.local::<ShowDetails>().with(|d| d.0);
+    // Whether the header's fields are expanded rather than summarized: another message opens
+    // with the summary again.
+    let expanded = linked_signal(move || {
+        listing::selected_id(w);
+        false
+    });
+    let details = move || expanded.get();
     let muted = move || theme().muted_foreground;
     let title = view()
         .gap(px(8.0))
@@ -367,7 +374,7 @@ fn message(w: Window) -> impl IntoElement {
                                 .px(px(6.0))
                                 .py(px(2.0))
                                 .rounded(px(4.0))
-                                .on_press(move || w.local::<ShowDetails>().update(|d| d.0 = !d.0))
+                                .on_press(move || expanded.update(|on| *on = !*on))
                                 .child(
                                     text(move || {
                                         i18n::t(if details() {

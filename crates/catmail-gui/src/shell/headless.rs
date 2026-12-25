@@ -29,6 +29,27 @@ static QUEUE: Mutex<Option<mpsc::Sender<Job>>> = Mutex::new(None);
 /// running, which would otherwise hide failures from tests.
 static ENGINE_PANICS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
+/// What nsh warned about the reactive graph in this test, such as a signal written in an
+/// effect. nsh only logs these, and only in debug builds, so nothing else would show them.
+static GRAPH_WARNINGS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Records nsh's warnings about the reactive graph into [`GRAPH_WARNINGS`].
+struct GraphWarnings;
+
+impl log::Log for GraphWarnings {
+    fn enabled(&self, metadata: &log::Metadata) -> bool {
+        metadata.level() <= log::Level::Warn && metadata.target().starts_with("nsh_core::reactive")
+    }
+
+    fn log(&self, record: &log::Record) {
+        if self.enabled(record.metadata()) {
+            lock(&GRAPH_WARNINGS).push(record.args().to_string());
+        }
+    }
+
+    fn flush(&self) {}
+}
+
 /// Installs a process-wide panic hook recording `nsh-engine` thread panics into
 /// [`ENGINE_PANICS`]. Safe to install once because tests serialize via [`Turn`].
 fn watch_engine_panics() {
@@ -41,6 +62,10 @@ fn watch_engine_panics() {
             }
             printed(info);
         }));
+        // The tests install no other logger.
+        if log::set_logger(&GraphWarnings).is_ok() {
+            log::set_max_level(log::LevelFilter::Warn);
+        }
     });
 }
 
@@ -164,6 +189,7 @@ impl Desktop {
     ) -> Self {
         watch_engine_panics();
         lock(&ENGINE_PANICS).clear();
+        lock(&GRAPH_WARNINGS).clear();
         super::reset();
         lock(&super::app::OPENED).clear();
         let (queue, jobs) = mpsc::channel();
@@ -284,6 +310,7 @@ impl Drop for Desktop {
     fn drop(&mut self) {
         // Snapshot panics before engine shutdown so teardown renders do not pollute results.
         let panics = std::mem::take(&mut *lock(&ENGINE_PANICS));
+        let warnings = std::mem::take(&mut *lock(&GRAPH_WARNINGS));
         // Drop the queue so the simulated main-thread loop exits.
         lock(&QUEUE).take();
         if let Some(client) = crate::engine::take() {
@@ -297,6 +324,9 @@ impl Drop for Desktop {
         }
         if !panics.is_empty() && !std::thread::panicking() {
             panic!("the engine's thread panicked: {panics:#?}");
+        }
+        if !warnings.is_empty() && !std::thread::panicking() {
+            panic!("nsh warned about the reactive graph: {warnings:#?}");
         }
     }
 }

@@ -665,6 +665,7 @@ dependencies = [
  "futures-util",
  "gio",
  "glib-unix",
+ "log",
  "mail-parser",
  "nsh-base",
  "nsh-core",

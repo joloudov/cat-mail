@@ -39,6 +39,7 @@ winresource.workspace = true
 async-task.workspace = true
 catmail-core = { workspace = true, features = ["test-support"] }
 catmail-testkit.workspace = true
+log.workspace = true
 mail-parser.workspace = true
 nsh-engine.workspace = true
 nsh-testing.workspace = true
