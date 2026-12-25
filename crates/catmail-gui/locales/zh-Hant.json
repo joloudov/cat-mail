@@ -243,6 +243,7 @@
   "field.date": "日期",
   "field.queued": "排程時間",
 
+  "reader.no_message_selected": "未選取郵件",
   "reader.to_short": "收件人 %{names}",
   "reader.cc_short": "副本 %{names}",
   "reader.to_and_cc": "收件人 %{to} · 副本 %{cc}",
@@ -429,6 +430,7 @@
   "settings.accounts.remove_address_desc": "使用此地址的草稿將改用 %{default} 寄出，其密碼也會從鑰匙圈移除。",
   "settings.accounts.rename_title": "設定 %{email} 的名稱",
   "settings.accounts.new_address_title": "為 %{email} 新增地址",
+  "settings.reading.always_show_reading_pane": "始終顯示讀信區",
   "settings.reading.mark_read_on_open": "開啟郵件時標記為已讀",
   "settings.reading.remote_images": "遠端圖片",
   "settings.reading.image_cache_help": "你選擇顯示的遠端圖片會保留在本機，再次檢視時不需重新載入。",

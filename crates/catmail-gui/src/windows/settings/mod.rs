@@ -6,7 +6,7 @@
 //!   residency, notifications, and backup/restore (`crate::windows::backup`).
 //! - `appearance`: light/dark mode, built-in themes, terminal palette import, and text size.
 //! - `accounts`: connected accounts, sending identities, and default sender selection.
-//! - `reading`: mark-read behavior and remote image cache management.
+//! - `reading`: mark-read behavior, always-visible reading pane, and remote image cache.
 //! - `rules`: agent-proposed rule drafts, active sorting rules, and blocked senders.
 //! - `templates`: saved message templates.
 //! - `agents`: local MCP server toggle, port, bearer tokens, and client setup commands.
@@ -64,6 +64,11 @@ fn prefs<R>(w: Window, f: impl FnOnce(&Settings) -> R) -> R {
 /// Whether any message template is saved.
 pub fn has_templates(w: Window) -> bool {
     prefs(w, |s| !s.templates.is_empty())
+}
+
+/// Returns whether the reading pane stays open beside the list in this window.
+pub(crate) fn always_show_reading_pane(w: Window) -> bool {
+    prefs(w, |s| s.always_show_reading_pane)
 }
 
 /// Binds the text size shortcuts (`Ctrl` `+` / `−` / `0`) on any window and, on the

@@ -243,6 +243,7 @@
   "field.date": "日時",
   "field.queued": "送信待ち",
 
+  "reader.no_message_selected": "メッセージが選択されていません",
   "reader.to_short": "宛先 %{names}",
   "reader.cc_short": "Cc %{names}",
   "reader.to_and_cc": "宛先 %{to} · Cc %{cc}",
@@ -429,6 +430,7 @@
   "settings.accounts.remove_address_desc": "このアドレスの下書きは代わりに %{default} から送信され、パスワードはキーチェーンから削除されます。",
   "settings.accounts.rename_title": "%{email} の名前",
   "settings.accounts.new_address_title": "%{email} の新しいアドレス",
+  "settings.reading.always_show_reading_pane": "閲覧ペインを常に表示する",
   "settings.reading.mark_read_on_open": "メールを開いたときに既読にする",
   "settings.reading.remote_images": "リモート画像",
   "settings.reading.image_cache_help": "表示を許可したリモート画像はこのコンピュータに保存され、次回は再読み込みせずに表示されます。",

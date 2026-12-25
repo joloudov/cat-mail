@@ -13,7 +13,7 @@ use crate::engine::client;
 use crate::form::confirmed;
 use crate::form::fact;
 use crate::icons::{Icon, icon};
-use crate::mailbox::list::back_button;
+use crate::mailbox::list::close_button;
 use crate::mailbox::listing;
 use crate::shell::Window;
 use crate::shell::chrome;
@@ -27,7 +27,7 @@ pub fn pane(w: Window) -> impl IntoElement {
     view()
         .flex_1()
         .min_w(px(0.0))
-        .child(chrome::toolbar().child(back_button(w)))
+        .child(chrome::toolbar().child(close_button(w)))
         .child(dynamic(move || match entry.get() {
             Some(entry) => page(w, entry).into_element(),
             None => view().flex_1().into_element(),

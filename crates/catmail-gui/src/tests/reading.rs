@@ -5,10 +5,13 @@ use catmail_testkit::{FakeHttp, Reply, response};
 use nsh_core::geometry::{Point, Points, point};
 use nsh_core::notifications::NotificationEvent;
 use nsh_core::{EventKind, EventPayload, PayloadValue, ROOT_ID};
+use nsh_testing::Headless;
 
 use super::{
     TestMail, WAIT, answer, asked, older_subject, open_message, servers_runtime, wait_until,
 };
+use crate::shell;
+use crate::shell::headless::Desktop;
 
 #[test]
 fn opens_a_message_from_the_list_and_marks_it_read() {
@@ -49,12 +52,102 @@ fn escape_pressed_twice_still_lays_the_list_out_alone() {
     app.press_keys(&["escape", "escape"]).unwrap();
     app.wait(std::time::Duration::from_secs(1)).unwrap();
     assert_eq!(app.screen().layout("text:Quarterly report").unwrap(), alone);
+    assert!(!app.shows("No Message Selected"));
+}
+
+/// Toggles "Always show the reading pane" from Settings › Reading while the app runs.
+fn set_always_show_reading_pane(app: &mut Headless, on: bool) {
+    app.press_key("mod+,").unwrap();
+    app.press("Reading").unwrap();
+    app.press("Always show the reading pane").unwrap();
+    wait_until("the reading pane setting changed", || {
+        shell::settings().always_show_reading_pane == on
+    });
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:settings", WAIT).unwrap();
+}
+
+/// The list's width once its layout has settled.
+fn list_width(app: &mut Headless) -> f32 {
+    app.wait(std::time::Duration::from_millis(50)).unwrap();
+    let list = app.screen().layout("id:list").unwrap().unwrap();
+    list.bounds.size.width.0
+}
+
+#[test]
+fn always_showing_the_reading_pane_keeps_the_list_fixed() {
+    let mail = TestMail::start();
+    let (mut desktop, _main) = mail.open();
+    let app = &mut desktop.app;
+    app.wait_for("3 unread").unwrap();
+    let wide = list_width(app);
+    assert!(!app.shows("No Message Selected"));
+
+    set_always_show_reading_pane(app, true);
+    app.wait_for_within("id:reader-empty >> text:No Message Selected", WAIT)
+        .unwrap();
+    let narrow = list_width(app);
+    assert!(narrow < wide, "{narrow} vs {wide}");
+    assert!(!app.screen().matches("label:Reply").unwrap());
+
+    open_message(app, "Lunch on Friday");
+    app.wait_for_gone("id:reader-empty", WAIT).unwrap();
+    assert_eq!(list_width(app), narrow);
+    assert!(app.screen().matches("label:Reply").unwrap());
+
+    app.press_keys(&["escape", "escape"]).unwrap();
+    app.wait_for_within("id:reader-empty >> text:No Message Selected", WAIT)
+        .unwrap();
+    assert_eq!(list_width(app), narrow);
+
+    set_always_show_reading_pane(app, false);
+    app.wait_for_gone("id:reader-empty", WAIT).unwrap();
+    wait_until("the list widens again", || list_width(app) == wide);
+    assert!(!app.shows("No Message Selected"));
+}
+
+#[test]
+fn always_showing_the_reading_pane_clears_the_draft_pane_on_clearing_selection() {
+    let mail = TestMail::start();
+    mail.local_draft("Local draft");
+    let (mut desktop, _main) = mail.open();
+    let app = &mut desktop.app;
+    app.wait_for("3 unread").unwrap();
+    set_always_show_reading_pane(app, true);
+
+    app.press("Drafts").unwrap();
+    app.wait_for_within("Local draft", WAIT).unwrap();
+    app.press("Local draft").unwrap();
+    app.wait_for_within("label:Edit", WAIT).unwrap();
+    // The draft's pane covers the reader, which must not say that nothing is selected.
+    assert!(!app.screen().matches("id:reader-empty").unwrap());
+
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("label:Edit", WAIT).unwrap();
+    app.wait_for_within("id:reader-empty >> text:No Message Selected", WAIT)
+        .unwrap();
 }
 
 #[test]
 fn pressing_a_notification_of_a_message_far_down_the_list_scrolls_to_it() {
     let mail = TestMail::start_with_older(60);
+    let (desktop, _main) = mail.open();
+    a_notification_scrolls_to_the_oldest_message(&mail, desktop);
+}
+
+#[test]
+fn always_showing_the_reading_pane_scrolls_to_a_message_opened_out_of_view() {
+    let mail = TestMail::start_with_older(60);
     let (mut desktop, _main) = mail.open();
+    set_always_show_reading_pane(&mut desktop.app, true);
+    // With a message open already, only the row moves: no pane opens to bring it along.
+    open_message(&mut desktop.app, "Weekend plans");
+    a_notification_scrolls_to_the_oldest_message(&mail, desktop);
+}
+
+/// Presses the notification of the oldest message, whose row is far below the ones shown,
+/// and expects the list to scroll to it.
+fn a_notification_scrolls_to_the_oldest_message(mail: &TestMail, mut desktop: Desktop) {
     let oldest = older_subject(0);
     let (account, message) = mail.inbox_message(&oldest);
     let in_list = format!("id:list >> text:{oldest}");
@@ -195,7 +288,8 @@ fn the_move_to_picker_closes_from_its_button() {
     open_message(app, "Lunch on Friday");
     app.press_key("mod+shift+m").unwrap();
     app.wait_for_within("text:Move to", WAIT).unwrap();
-    app.press("Close").unwrap();
+    // The reader behind the dialog has a Close button of its own.
+    app.press("id:picker >> label:Close").unwrap();
     app.wait_for_gone("text:Move to", WAIT).unwrap();
     // Verify the message stays in INBOX.
     assert!(app.screen().matches("Lunch on Friday").unwrap());

@@ -4,7 +4,7 @@
 //!   `catmail_frontend::mailbox::list`).
 //! - Row rendering, single-line vs. two-line layout, and checkboxes live in `rows.rs`.
 //! - [`follow_selection`] coordinates pane transitions and scroll anchoring when opening or
-//!   closing the detail pane.
+//!   closing the detail pane, or reveals an off-screen row when the pane is always shown.
 
 mod rows;
 
@@ -35,6 +35,7 @@ use crate::motion;
 use crate::shell::Window;
 use crate::shell::chrome;
 use crate::shell::i18n;
+use crate::windows::settings;
 
 use rows::{ROW_MARGIN_Y, Rows, item};
 pub use rows::{avatar_color, user_label_names};
@@ -63,21 +64,28 @@ pub fn focus_search(w: Window) {
     }
 }
 
-/// Returns `true` when the list is in narrow two-line mode beside the detail pane ([`ListOpen`]).
+/// Returns `true` when the detail pane stays open whatever is selected (Settings › Reading).
+pub fn pane_pinned(w: Window) -> bool {
+    settings::always_show_reading_pane(w)
+}
+
+/// Returns `true` when the list is in narrow two-line mode beside the detail pane ([`ListOpen`])
+/// or the pane is pinned open.
 pub fn list_open(w: Window) -> bool {
-    w.local::<ListOpen>().get().0
+    pane_pinned(w) || w.local::<ListOpen>().get().0
 }
 
-/// Returns `true` when the detail pane is open ([`PaneOpen`]).
+/// Returns `true` when the detail pane is open ([`PaneOpen`]) or pinned open.
 pub fn pane_open(w: Window) -> bool {
-    w.local::<PaneOpen>().get().0
+    pane_pinned(w) || w.local::<PaneOpen>().get().0
 }
 
-/// Leading toolbar back button that clears selection and closes the detail pane.
-pub fn back_button(w: Window) -> View {
+/// Leading toolbar close button that clears selection, which closes the detail pane unless
+/// it is always shown.
+pub fn close_button(w: Window) -> View {
     icon_button(
-        || Icon::ArrowLeft,
-        i18n::key("common.back"),
+        || Icon::XMark,
+        i18n::key("common.close"),
         || true,
         Size::Bar,
         move || w.local::<Selected>().set(Selected(None)),
@@ -198,6 +206,10 @@ const ROOM_TO_GROW: f32 = 40.0;
 /// their top edge, except rows within [`ROOM_TO_GROW`] of the bottom, which anchor their
 /// bottom edge so two-line expansion grows upward. Partially clipped rows scroll into view,
 /// and unmounted rows (far down the list) center in the viewport.
+///
+/// A pinned pane ([`pane_pinned`]) has no transition: the open state only keeps up with the
+/// selection, for when the pane is let go, and a row selected out of view is scrolled to
+/// ([`reveal`]).
 fn follow_selection(w: Window, list: ElementRef) {
     let anchor = element_ref();
     w.local::<AnchorRef>().set(AnchorRef(Some(anchor)));
@@ -208,6 +220,24 @@ fn follow_selection(w: Window, list: ElementRef) {
         let selected = w.local::<Selected>().with(|s| s.0);
         let before = last_selected.replace(selected);
         let open = selected.is_some();
+        if pane_pinned(w) {
+            // Cancel any transition that started before the setting changed, and keep the
+            // local flags in step so turning the setting off later matches this selection.
+            toggles.replace(toggles.get().wrapping_add(1));
+            motion::still_rows(w, false);
+            if w.local::<ListOpen>().get_untracked().0 != open {
+                w.local::<ListOpen>().set(ListOpen(open));
+            }
+            if w.local::<PaneOpen>().get_untracked().0 != open {
+                w.local::<PaneOpen>().set(PaneOpen(open));
+            }
+            if selected != before
+                && let Some(row) = selected
+            {
+                reveal(w, list, anchor, row);
+            }
+            return;
+        }
         if open == before.is_some() {
             return;
         }
@@ -232,21 +262,19 @@ fn follow_selection(w: Window, list: ElementRef) {
                 w.local::<PaneOpen>().set(PaneOpen(false));
                 motion::glide_over().await;
             }
-            // Issue both measurements together so both read from the same layout pass.
-            let (at, of) = (anchor.measure(), list.measure());
-            let (at, of) = (at.await, of.await);
+            let span = row_span(anchor, list).await;
             if !current() {
                 return;
             }
             let ix = w.local::<Listing>().with_untracked(|l| l.line_of(row));
             w.local::<ListOpen>().set(ListOpen(open));
             let place = ix.and_then(|ix| {
-                let (position, offset) = match (at, of) {
-                    (Some(at), Some(of)) => {
-                        // Measure the outer cell bounds including vertical row margins (`rows::row_box`).
-                        let top = at.page.y.0 - ROW_MARGIN_Y - of.page.y.0;
-                        let bottom = top + at.frame.size.height.0 + 2.0 * ROW_MARGIN_Y;
-                        let viewport = of.frame.size.height.0;
+                let (position, offset) = match span {
+                    Some(RowSpan {
+                        top,
+                        bottom,
+                        viewport,
+                    }) => {
                         // Keep the top edge fixed unless near the bottom, where anchoring the bottom
                         // edge lets a two-line row (+34 pt) grow upward in view.
                         if bottom + ROOM_TO_GROW <= viewport {
@@ -276,6 +304,49 @@ fn follow_selection(w: Window, list: ElementRef) {
                 w.local::<PaneOpen>().set(PaneOpen(true));
             }
         });
+    });
+}
+
+/// Where the anchored row's cell lies in the list's viewport, in points from the viewport's top.
+struct RowSpan {
+    top: f32,
+    bottom: f32,
+    /// The viewport's height.
+    viewport: f32,
+}
+
+/// Measures the row marked with `anchor` against `list`; `None` when the row isn't mounted.
+async fn row_span(anchor: ElementRef, list: ElementRef) -> Option<RowSpan> {
+    // Issue both measurements together so both read from the same layout pass.
+    let (at, of) = (anchor.measure(), list.measure());
+    let (at, of) = (at.await?, of.await?);
+    // Measure the outer cell bounds including vertical row margins (`rows::row_box`).
+    let top = at.page.y.0 - ROW_MARGIN_Y - of.page.y.0;
+    Some(RowSpan {
+        top,
+        bottom: top + at.frame.size.height.0 + 2.0 * ROW_MARGIN_Y,
+        viewport: of.frame.size.height.0,
+    })
+}
+
+/// Scrolls the newly selected `row` to the middle of the list when none of it is in view, as
+/// with a notification's message far down the list. A row in view stays where it is.
+fn reveal(w: Window, list: ElementRef, anchor: ElementRef, row: RowId) {
+    w.local::<Anchored>().set(Anchored(Some(row)));
+    w.spawn(async move {
+        // Wait one frame so the newly attached `AnchorRef` marker renders and lays out.
+        next_frame().await;
+        let in_view = row_span(anchor, list)
+            .await
+            .is_some_and(|span| span.bottom > 0.0 && span.top < span.viewport);
+        if in_view || w.local::<Selected>().with_untracked(|s| s.0) != Some(row) {
+            return;
+        }
+        // Looked up only now: a list read again meanwhile (mail arriving with the
+        // notification that opened this one) has the row on another line.
+        if let Some(ix) = w.local::<Listing>().with_untracked(|l| l.line_of(row)) {
+            list.scroll_to_index(ix as u32, Percentage(0.5), px(0.0), false);
+        }
     });
 }
 
