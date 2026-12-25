@@ -170,6 +170,7 @@ async fn open_message(w: Window, id: MessageId, dark: bool) {
     });
     let body = message.body.as_ref();
     // Override message HTML from `CATMAIL_GUI_HTML` when testing page rendering.
+    // korsai-ignore[blocking-in-async]: read only then, never for a user
     let probe = std::env::var_os("CATMAIL_GUI_HTML").and_then(|f| std::fs::read_to_string(f).ok());
     let html = probe.as_deref().or(body.and_then(|b| b.html.as_deref()));
     let (made, page_dark, remote) = {

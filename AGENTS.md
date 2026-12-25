@@ -42,7 +42,7 @@ the host's OS, and CI runs it on macOS, Linux and Windows, as code behind anothe
 `cfg` isn't compiled otherwise. `[workspace.metadata.korsai]` in `Cargo.toml` names the
 rules that run: the module structure ones (module cycles, tangles, field leaks, wide
 directories, long files) and a number of others (duplicated functions, needless clones,
-locks held across `.await`, code only tests reach, and so on). The
+locks held across `.await`, blocking calls in async code, code only tests reach, and so on). The
 baseline holds the debt that was there when the check was introduced, on every OS; a new
 finding fails CI.
 Fix it in the design rather than shuffling code until the warning disappears—consider

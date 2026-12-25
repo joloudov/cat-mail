@@ -40,11 +40,38 @@ only = [
     "error-source-erasure",
     "detached-fallible-task",
     "unwired-code",
+    "blocking-in-async",
 ]
 
 # The fake servers exist for tests: nothing in production calls them.
 [workspace.metadata.korsai.rules.unwired-code]
 exclude_packages = ["catmail-testkit"]
+
+# What runs a closure it is given off the async threads, on the blocking pool or a thread of
+# its own: `blocking-in-async` can't see that by itself, and reads the closure's calls as the
+# caller's. A new helper of this kind is added here.
+[workspace.metadata.korsai.models.blocking]
+offload = [
+    "catmail_core::task::blocking",
+    "catmail_core::engine::runtime::Runtime::run_blocking",
+    "catmail_core::engine::Engine::read",
+    "catmail_core::engine::Engine::write",
+    "catmail_core::engine::Engine::write_durable",
+    "catmail_core::client::MailClient::read",
+    "catmail_core::client::MailClient::update_identity",
+    "catmail_core::engine::connection::record_limit",
+    "catmail_core::send::record",
+    "catmail_core::send::user_decision",
+    "catmail_core::sync::store_folders",
+    "catmail_core::sync::ops::change",
+    "catmail_core::sync::ops::change_with",
+    "catmail_gui::shell::tasks::off_thread",
+]
+
+# A command reads its files and the terminal where it stands. That holds up one thread of
+# the runtime it shares with the engine, which has the others, and only the command waits.
+[workspace.metadata.korsai.rules.blocking-in-async]
+exclude_packages = ["catmail-cli"]
 
 [workspace.dependencies]
 catmail-types = { path = "crates/catmail-types" }

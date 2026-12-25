@@ -110,7 +110,7 @@ async fn follow(
         if let Some(failed) = tracker.portal_left() {
             said(Some(failed));
         }
-        // Blocking sleep is safe because this thread runs no other tasks.
+        // korsai-ignore[blocking-in-async]: this thread runs no other tasks
         std::thread::sleep(again);
     }
 }
