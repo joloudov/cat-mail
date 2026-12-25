@@ -10,7 +10,8 @@
 //!   [`WATCH_IMAGES`] run as injected user scripts.
 
 use catmail_core::html::{
-    DarkPalette, QuoteLabels, Served, fold_trailing_quote, plain_text_html, serve_images,
+    DarkPalette, QUOTE_FOLD_STYLE, QuoteLabels, Served, fold_trailing_quote, plain_text_html,
+    serve_images,
 };
 
 use super::sideways::Sideways;
@@ -41,15 +42,8 @@ const BASE_STYLE: &str = "html, body { margin: 0; } \
                           body { padding: 16px; overflow-wrap: break-word; \
                           font-family: sans-serif; } \
                           body::-webkit-scrollbar { display: none !important; } \
-                          details.catmail-quote-fold { display: block !important; } \
                           details.catmail-quote-fold > summary { cursor: pointer; \
-                          margin: 8px 0; font: 12px sans-serif; } \
-                          details.catmail-quote-fold > summary .catmail-quote-hide { \
-                          display: none !important; } \
-                          details.catmail-quote-fold[open] > summary .catmail-quote-show { \
-                          display: none !important; } \
-                          details.catmail-quote-fold[open] > summary .catmail-quote-hide { \
-                          display: inline !important; }";
+                          margin: 8px 0; font: 12px sans-serif; }";
 
 /// Inline style overrides for `<html>` and `<body>` so message stylesheets cannot
 /// override sizing, even with `!important`.
@@ -243,16 +237,6 @@ pub fn tall_enough(height: f32, page_height: f32) -> bool {
     height + 1.0 >= page_height.max(MIN_HEIGHT)
 }
 
-/// [`body_page_with_quotes`] with nothing folded.
-pub(super) fn body_page(
-    number: u64,
-    html: Option<&str>,
-    text: Option<&str>,
-    appearance: &Appearance,
-) -> Served {
-    body_page_with_quotes(number, html, text, appearance, None)
-}
-
 /// Builds the HTML document for a message body (sanitized HTML or escaped plain text) and
 /// returns its [`Served`] metadata.
 ///
@@ -260,7 +244,7 @@ pub(super) fn body_page(
 /// when HTML colors were successfully shifted (or for plain text); HTML using CSS
 /// variables falls back to a light page. With `quotes`, the quote the message ends with is
 /// folded under those labels ([`fold_trailing_quote`]).
-pub(super) fn body_page_with_quotes(
+pub(super) fn body_page(
     number: u64,
     html: Option<&str>,
     text: Option<&str>,
@@ -271,8 +255,10 @@ pub(super) fn body_page_with_quotes(
     let served = match html {
         Some(html) => {
             let mut served = serve_images(html, &image_base(number), palette);
-            if let Some(labels) = quotes {
-                served.html = fold_trailing_quote(&served.html, labels);
+            if let Some(labels) = quotes
+                && let Some(folded) = fold_trailing_quote(&served.html, labels)
+            {
+                served.html = folded;
             }
             served
         }
@@ -291,7 +277,7 @@ pub(super) fn body_page_with_quotes(
          <meta http-equiv=\"Content-Security-Policy\" content=\"{CSP}\">\
          <meta name=\"referrer\" content=\"no-referrer\">\
          <meta name=\"catmail-page\" content=\"{number}\">\
-         <style>{BASE_STYLE} html {{ color: {}; background: {}; }} a[href] {{ color: {}; }} \
+         <style>{BASE_STYLE} {QUOTE_FOLD_STYLE} html {{ color: {}; background: {}; }} a[href] {{ color: {}; }} \
          ::selection {{ background: {}; }}</style>\
          </head>\n<body style=\"{SIZE} overflow-x: auto !important; \
          overflow-y: hidden !important; scrollbar-width: none !important\">\n{}\n</body></html>\n",
@@ -303,7 +289,7 @@ pub(super) fn body_page_with_quotes(
 /// Builds an empty HTML page using the reader theme colors so the web process warms up
 /// before a message opens.
 pub(super) fn blank_page(number: u64, appearance: &Appearance) -> String {
-    body_page(number, None, None, appearance).html
+    body_page(number, None, None, appearance, None).html
 }
 
 pub struct Appearance {
@@ -347,46 +333,31 @@ pub(super) mod tests {
         }
     }
 
+    const LABELS: QuoteLabels<'static> = QuoteLabels {
+        show: "Show quoted text",
+        hide: "Hide quoted text",
+    };
+
     #[test]
     fn trailing_quotes_fold_only_when_labels_are_passed() {
         let html = r#"<p>My reply</p><div><div>On 2026-11-02 09:30, A wrote:</div><blockquote><p>Old</p></blockquote></div>"#;
-        let folded = body_page_with_quotes(
-            1,
-            Some(html),
-            None,
-            &light(),
-            Some(QuoteLabels {
-                show: "Show quoted text",
-                hide: "Hide quoted text",
-            }),
-        )
-        .html;
+        let folded = body_page(1, Some(html), None, &light(), Some(LABELS)).html;
         assert!(
             folded.contains("<details class=\"catmail-quote-fold\">"),
             "{folded}"
         );
         assert!(folded.contains("Show quoted text"), "{folded}");
         assert!(folded.contains("Hide quoted text"), "{folded}");
-        let plain = body_page(1, Some(html), None, &light()).html;
+        let plain = body_page(1, Some(html), None, &light(), None).html;
         assert!(!plain.contains("<details"), "{plain}");
 
         let text = "My reply\n\nOn 2026-11-02 09:30, A wrote:\n> Old";
-        let folded = body_page_with_quotes(
-            1,
-            None,
-            Some(text),
-            &light(),
-            Some(QuoteLabels {
-                show: "Show quoted text",
-                hide: "Hide quoted text",
-            }),
-        )
-        .html;
+        let folded = body_page(1, None, Some(text), &light(), Some(LABELS)).html;
         assert!(
             folded.contains("<details class=\"catmail-quote-fold\">"),
             "{folded}"
         );
-        let plain = body_page(1, None, Some(text), &light()).html;
+        let plain = body_page(1, None, Some(text), &light(), None).html;
         assert!(!plain.contains("<details"), "{plain}");
     }
 
@@ -397,6 +368,7 @@ pub(super) mod tests {
             Some("<p>hi <img src=\"https://tracker.example/p.gif\"></p>"),
             None,
             &light(),
+            None,
         )
         .html;
         let policy = page.find("Content-Security-Policy").unwrap();
@@ -502,7 +474,7 @@ pub(super) mod tests {
 
     #[test]
     fn plain_text_is_escaped() {
-        let page = body_page(1, None, Some("<b>&"), &light());
+        let page = body_page(1, None, Some("<b>&"), &light(), None);
         assert!(page.html.contains("&lt;b&gt;&amp;"));
         assert!(page.remote_urls.is_empty());
     }
@@ -536,18 +508,18 @@ pub(super) mod tests {
             dark
         };
         let html = "<p bgcolor=\"white\">x</p>";
-        let page = body_page(1, Some(html), None, &appearance);
+        let page = body_page(1, Some(html), None, &appearance, None);
         assert!(shown_in(&page), "recolored HTML");
         assert!(page.html.contains("bgcolor=\"#202020\""), "{}", page.html);
         let custom = "<p style=\"color:var(--fg)\">x</p>";
-        let page = body_page(1, Some(custom), None, &appearance);
+        let page = body_page(1, Some(custom), None, &appearance, None);
         assert!(!shown_in(&page), "HTML that couldn't be recolored");
         assert!(
-            shown_in(&body_page(1, None, Some("x"), &appearance)),
+            shown_in(&body_page(1, None, Some("x"), &appearance, None)),
             "plain text"
         );
         assert!(
-            !shown_in(&body_page(1, Some(html), None, &light())),
+            !shown_in(&body_page(1, Some(html), None, &light(), None)),
             "light"
         );
     }

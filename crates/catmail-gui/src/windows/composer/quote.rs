@@ -106,6 +106,7 @@ fn make_page(w: Window, quote: &Quote, dark: bool) -> (Rc<str>, bool) {
             quote.html.as_deref(),
             Some(&quote.text),
             &web::appearance(dark),
+            None,
         )
     });
     let remote = made.remote_urls;

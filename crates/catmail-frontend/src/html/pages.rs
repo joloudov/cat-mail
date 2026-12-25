@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use catmail_core::html::{Image, QuoteLabels, RemoteImage, Served, ServedImage};
 
 use super::pacer::Pacer;
-use super::page::{Appearance, IMAGE_ORIGIN, blank_page, body_page_with_quotes};
+use super::page::{Appearance, IMAGE_ORIGIN, blank_page, body_page};
 
 /// Extracts `(page_number, image)` from a [`IMAGE_SCHEME`](super::IMAGE_SCHEME) URL
 /// (`catmail-image://app/<page>/<path>`), or `None` for other URLs.
@@ -73,29 +73,11 @@ impl<R> BodyPages<R> {
 
     /// Generates a numbered body page, returning [`Served`] with any remaining uncached
     /// remote image URLs.
+    ///
+    /// With `quotes`, the quote the message ends with is folded into a native `<details>`
+    /// under those labels. For a reply in the reader: the quote preview in the composer, and
+    /// a message that answers nothing, pass `None`.
     pub fn page(
-        &mut self,
-        html: Option<&str>,
-        text: Option<&str>,
-        appearance: &Appearance,
-    ) -> Served {
-        self.make_page(html, text, appearance, None)
-    }
-
-    /// Like [`page`](Self::page), with the quote the message ends with folded into a native
-    /// `<details>` under `labels`. For a reply in the reader: the quote preview in the
-    /// composer, and a message that answers nothing, use [`page`](Self::page).
-    pub fn page_with_quotes(
-        &mut self,
-        html: Option<&str>,
-        text: Option<&str>,
-        appearance: &Appearance,
-        labels: QuoteLabels<'_>,
-    ) -> Served {
-        self.make_page(html, text, appearance, Some(labels))
-    }
-
-    fn make_page(
         &mut self,
         html: Option<&str>,
         text: Option<&str>,
@@ -103,7 +85,7 @@ impl<R> BodyPages<R> {
         quotes: Option<QuoteLabels<'_>>,
     ) -> Served {
         let number = self.next();
-        let mut served = body_page_with_quotes(number, html, text, appearance, quotes);
+        let mut served = body_page(number, html, text, appearance, quotes);
         served
             .remote_urls
             .retain(|url| !self.remote.contains_key(url));
@@ -340,7 +322,7 @@ mod tests {
     fn the_page_refers_to_its_images_by_the_readers_urls() {
         let mut images = BodyPages::<()>::new(None);
         images.blank(&light());
-        let page = images.page(Some(HTML), None, &light());
+        let page = images.page(Some(HTML), None, &light(), None);
         assert!(images.is_shown(2));
         assert_eq!(
             image_urls(&page),
@@ -358,7 +340,7 @@ mod tests {
     #[test]
     fn a_request_is_answered_once_its_image_is_here() {
         let mut images = BodyPages::new(None);
-        let page = images.page(Some(HTML), None, &light());
+        let page = images.page(Some(HTML), None, &light(), None);
         let [logo, gif, logo_again] = <[String; 3]>::try_from(image_urls(&page)).unwrap();
 
         assert!(images.request(&logo, "logo").is_empty());
@@ -383,7 +365,7 @@ mod tests {
         // Re-rendering the same message reports no uncached remote URLs.
         assert!(
             images
-                .page(Some(HTML), None, &light())
+                .page(Some(HTML), None, &light(), None)
                 .remote_urls
                 .is_empty()
         );
@@ -441,7 +423,7 @@ mod tests {
     #[test]
     fn a_page_made_again_gets_the_images_at_once() {
         let mut images = BodyPages::new(None);
-        images.page(Some(HTML), None, &light());
+        images.page(Some(HTML), None, &light(), None);
         assert!(images.add_inline("logo@x".into(), png(b"hi")).is_empty());
         assert!(
             images
@@ -450,7 +432,7 @@ mod tests {
         );
 
         // Re-render in a different appearance.
-        let page = images.page(Some(HTML), None, &light());
+        let page = images.page(Some(HTML), None, &light(), None);
         for url in image_urls(&page) {
             assert_eq!(images.request(&url, ()).len(), 1, "{url}");
         }
@@ -459,7 +441,7 @@ mod tests {
     #[test]
     fn only_the_page_shown_is_answered() {
         let mut images = BodyPages::new(None);
-        let old = images.page(Some(HTML), None, &light());
+        let old = images.page(Some(HTML), None, &light(), None);
         let old = image_urls(&old);
         assert!(images.request(&old[0], "old").is_empty());
 
@@ -467,7 +449,7 @@ mod tests {
         // Hold unanswered requests while the old page remains visible.
         images.blank(&light());
         assert_eq!(images.replaced, ["old"]);
-        let new = images.page(Some(HTML), None, &light());
+        let new = images.page(Some(HTML), None, &light(), None);
         let new = image_urls(&new);
         assert!(images.request(&new[0], "new").is_empty());
         // Old page is gone; ignore late requests from it.
@@ -485,7 +467,7 @@ mod tests {
     #[test]
     fn another_message_forgets_the_images_of_the_one_before() {
         let mut images = BodyPages::<()>::new(None);
-        images.page(Some(HTML), None, &light());
+        images.page(Some(HTML), None, &light(), None);
         assert!(images.add_inline("logo@x".into(), png(b"hi")).is_empty());
         assert!(
             images
@@ -497,14 +479,14 @@ mod tests {
         assert!(!images.has_inline("logo@x"));
         assert!(images.inline().is_empty());
         assert!(!images.shows_remote("https://x/a.gif"));
-        let page = images.page(Some(HTML), None, &light());
+        let page = images.page(Some(HTML), None, &light(), None);
         assert!(images.request(&image_urls(&page)[0], ()).is_empty());
     }
 
     #[test]
     fn urls_the_reader_didnt_write_are_dropped() {
         let mut images = BodyPages::new(None);
-        images.page(Some(HTML), None, &light());
+        images.page(Some(HTML), None, &light(), None);
         assert!(images.add_inline("logo@x".into(), png(b"hi")).is_empty());
         for url in [
             "catmail-image://app/1/cid/",
@@ -531,7 +513,7 @@ mod tests {
         let html: String = (0..n)
             .map(|i| format!(r#"<img src="https://x/{i}.jpg">"#))
             .collect();
-        let page = images.page(Some(&html), None, &light());
+        let page = images.page(Some(&html), None, &light(), None);
         let fetched = (0..n).map(|i| remote(&format!("https://x/{i}.jpg"), &vec![0; size]));
         assert!(images.add_remote(fetched.collect()).is_empty());
         (images, image_urls(&page))
@@ -572,7 +554,7 @@ mod tests {
 
         // Re-render in another appearance: the old page keeps its request while the new
         // page starts clean.
-        let page = images.page(Some(r#"<img src="https://x/1.jpg">"#), None, &light());
+        let page = images.page(Some(r#"<img src="https://x/1.jpg">"#), None, &light(), None);
         assert_eq!(images.replaced, [1]);
         assert!(!images.holds_back());
         assert_eq!(requests(images.request(&image_urls(&page)[0], 7)), [7]);

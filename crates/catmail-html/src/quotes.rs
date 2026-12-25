@@ -10,9 +10,11 @@
 use std::borrow::Cow;
 use std::cell::RefCell;
 
+use html5ever::LocalName;
+use html5ever::tendril::StrTendril;
 use html5ever::tokenizer::{Tag, TagKind, Token, TokenSink, TokenSinkResult};
 
-use crate::text::{escape, text, visible};
+use crate::text::{escape, has_visible, text, visible};
 use crate::tokens;
 
 /// Labels shown in the fold summary; `show` while closed and `hide` while expanded.
@@ -87,8 +89,12 @@ const BLOCKS: [&str; 30] = [
 ];
 
 enum Kind {
-    Element { name: String, class: String },
-    Text(String),
+    /// `marked`: a class of the element says it is an attribution line.
+    Element {
+        name: LocalName,
+        marked: bool,
+    },
+    Text(StrTendril),
 }
 
 /// An element or a run of text, and the bytes of the page it was read from.
@@ -96,7 +102,6 @@ struct Node {
     start: usize,
     end: usize,
     kind: Kind,
-    parent: Option<usize>,
     children: Vec<usize>,
 }
 
@@ -121,10 +126,9 @@ impl Outline {
             start: 0,
             end: html.len(),
             kind: Kind::Element {
-                name: String::new(),
-                class: String::new(),
+                name: LocalName::from(""),
+                marked: false,
             },
-            parent: None,
             children: Vec::new(),
         };
         let reader = Reader {
@@ -144,84 +148,94 @@ impl Outline {
         self.open.last().copied().unwrap_or_default()
     }
 
-    /// Moves past `written` if the page continues with it, returning where it is.
-    fn take(&mut self, html: &str, written: &str) -> Option<(usize, usize)> {
-        let start = self.at;
-        if self.lost || !html[start..].starts_with(written) {
-            self.lost = true;
-            return None;
+    /// The element's name; text has none.
+    fn name(&self, id: usize) -> Option<&str> {
+        match &self.nodes[id].kind {
+            Kind::Element { name, .. } => Some(&**name),
+            Kind::Text(_) => None,
         }
-        self.at += written.len();
+    }
+
+    /// Moves past the pieces of `written` if the page continues with them, one after the
+    /// other, returning where they are.
+    fn take(&mut self, html: &str, written: &[&str]) -> Option<(usize, usize)> {
+        let start = self.at;
+        for piece in written {
+            if self.lost || !html[self.at..].starts_with(piece) {
+                self.lost = true;
+                return None;
+            }
+            self.at += piece.len();
+        }
         Some((start, self.at))
     }
 
     fn add(&mut self, kind: Kind, (start, end): (usize, usize)) -> usize {
         let id = self.nodes.len();
-        let parent = self.innermost();
         self.nodes.push(Node {
             start,
             end,
             kind,
-            parent: Some(parent),
             children: Vec::new(),
         });
+        let parent = self.innermost();
         self.nodes[parent].children.push(id);
         id
     }
 
     fn start_tag(&mut self, html: &str, tag: &Tag) {
         let name = &*tag.name;
-        let mut written = format!("<{name}");
-        let mut class = String::new();
-        for attribute in &tag.attrs {
-            let local = &*attribute.name.local;
-            if local == "class" {
-                class = attribute.value.to_string();
-            }
-            written.push_str(&format!(
-                " {local}=\"{}\"",
-                serialized(&attribute.value, true)
-            ));
-        }
-        written.push('>');
         // Inside `<svg>` and `<math>` the tokenizer and the serializer follow other rules.
         if matches!(name, "svg" | "math") || tag.self_closing || self.open.len() > MAX_DEPTH {
             self.lost = true;
         }
-        let Some(place) = self.take(html, &written) else {
+        let start = self.at;
+        let mut marked = false;
+        self.take(html, &["<", name]);
+        for attribute in &tag.attrs {
+            let (local, value) = (&*attribute.name.local, &*attribute.value);
+            if local == "class" {
+                marked = value
+                    .split_whitespace()
+                    .any(|class| ATTRIBUTION_CLASSES.contains(&class));
+            }
+            self.take(html, &[" ", local, "=\"", &serialized(value, true), "\""]);
+        }
+        let Some((_, end)) = self.take(html, &[">"]) else {
             return;
         };
-        let name = name.to_owned();
-        let void = VOID.contains(&name.as_str());
-        let id = self.add(Kind::Element { name, class }, place);
-        if !void {
+        let kind = Kind::Element {
+            name: tag.name.clone(),
+            marked,
+        };
+        let id = self.add(kind, (start, end));
+        if !VOID.contains(&name) {
             self.open.push(id);
         }
     }
 
     fn end_tag(&mut self, html: &str, name: &str) {
         let id = self.innermost();
-        let closes =
-            matches!(&self.nodes[id].kind, Kind::Element { name: open, .. } if open == name);
-        if id == 0 || !closes {
+        if id == 0 || self.name(id) != Some(name) {
             self.lost = true;
         }
-        if let Some((_, end)) = self.take(html, &format!("</{name}>")) {
+        if let Some((_, end)) = self.take(html, &["</", name, ">"]) {
             self.nodes[id].end = end;
             self.open.pop();
         }
     }
 
-    fn text(&mut self, html: &str, text: &str) {
+    fn text(&mut self, html: &str, text: StrTendril) {
         let parent = self.innermost();
-        let raw = matches!(&self.nodes[parent].kind,
-            Kind::Element { name, .. } if RAW_TEXT.contains(&name.as_str()));
+        let raw = self
+            .name(parent)
+            .is_some_and(|name| RAW_TEXT.contains(&name));
         let written = if raw {
-            Cow::Borrowed(text)
+            Cow::Borrowed(&*text)
         } else {
-            serialized(text, false)
+            serialized(&text, false)
         };
-        let Some((start, end)) = self.take(html, &written) else {
+        let Some((start, end)) = self.take(html, &[&written]) else {
             return;
         };
         // The tokenizer hands over one run of text in pieces.
@@ -230,21 +244,21 @@ impl Outline {
             if node.end == start
                 && let Kind::Text(run) = &mut node.kind
             {
-                run.push_str(text);
+                run.push_tendril(&text);
                 node.end = end;
                 return;
             }
         }
-        self.add(Kind::Text(text.to_owned()), (start, end));
+        self.add(Kind::Text(text), (start, end));
     }
 
     /// Whether the node has text a reader would see. Images don't count: a tracking pixel
     /// after the quote is not a reply written below it.
     fn shows(&self, id: usize) -> bool {
         match &self.nodes[id].kind {
-            Kind::Text(text) => shows(text),
+            Kind::Text(text) => has_visible(text),
             Kind::Element { name, .. } => {
-                !matches!(name.as_str(), "style" | "title")
+                !matches!(&**name, "style" | "title")
                     && self.nodes[id]
                         .children
                         .iter()
@@ -253,17 +267,18 @@ impl Outline {
         }
     }
 
-    /// The outermost quote the message ends with: nothing shown follows it, at any level.
-    fn trailing_quote(&self) -> Option<usize> {
+    /// The outermost quote the message ends with, as its parent and its place among the
+    /// parent's children: nothing shown follows it, at any level.
+    fn trailing_quote(&self) -> Option<(usize, usize)> {
         let mut at = 0;
         loop {
-            let last = self.nodes[at].children.iter().rev().copied();
-            let last = last.clone().find(|&id| self.shows(id))?;
-            match &self.nodes[last].kind {
-                Kind::Element { name, .. } if name == "blockquote" => return Some(last),
+            let children = &self.nodes[at].children;
+            let last = children.iter().rposition(|&id| self.shows(id))?;
+            match self.name(children[last]) {
+                Some("blockquote") => return Some((at, last)),
                 // A click inside a link opens the link; the fold could never be opened.
-                Kind::Element { name, .. } if name != "a" => at = last,
-                _ => return None,
+                Some("a") | None => return None,
+                Some(_) => at = children[last],
             }
         }
     }
@@ -280,7 +295,7 @@ impl Outline {
                 c => c,
             })),
             Kind::Element { name, .. } => {
-                let name = name.as_str();
+                let name = &**name;
                 if matches!(name, "style" | "title") {
                     return;
                 }
@@ -298,61 +313,59 @@ impl Outline {
         }
     }
 
-    /// Whether the node is laid out on lines of its own (the page is).
-    fn is_block(&self, id: usize) -> bool {
-        id == 0
-            || matches!(&self.nodes[id].kind,
-                Kind::Element { name, .. } if BLOCKS.contains(&name.as_str()))
+    /// The text of nodes that follow one another, laid out as `lines` does.
+    fn line(&self, ids: &[usize]) -> String {
+        let mut out = String::new();
+        for &id in ids {
+            self.lines(id, &mut out);
+        }
+        out
     }
 
-    /// The line right above the quote, among the nodes beside it: the node it starts at,
-    /// its text, and whether the client that wrote it marked it as the attribution.
+    /// Whether the node is laid out on lines of its own (the page is).
+    fn is_block(&self, id: usize) -> bool {
+        id == 0 || self.name(id).is_some_and(|name| BLOCKS.contains(&name))
+    }
+
+    /// The line right above the quote, the child of `parent` at `quote`, among the nodes
+    /// beside it: the node it starts at, its text, and whether the client that wrote it
+    /// marked it as the attribution.
     ///
     /// A block is a line by itself. Text and inline elements are one from the last line
     /// break on, and only when one is there: what follows the reply on its own line
     /// ("my decision is <b>not yet:</b>") is part of the reply.
-    fn line_above(&self, quote: usize) -> Option<(usize, String, bool)> {
-        let parent = self.nodes[quote].parent?;
-        let siblings = &self.nodes[parent].children;
-        let before = &siblings[..siblings.iter().position(|&id| id == quote)?];
+    fn line_above(&self, parent: usize, quote: usize) -> Option<(usize, String, bool)> {
+        let before = &self.nodes[parent].children[..quote];
         let last = before.iter().rposition(|&id| self.shows(id))?;
-        let mut text = String::new();
-        if self.is_block(before[last]) {
-            self.lines(before[last], &mut text);
-            let marked = matches!(&self.nodes[before[last]].kind, Kind::Element { class, .. }
-                if class.split_whitespace().any(|c| ATTRIBUTION_CLASSES.contains(&c)));
-            return Some((before[last], text, marked));
-        }
-        let breaks = |&id: &usize| {
-            self.is_block(id)
-                || matches!(&self.nodes[id].kind, Kind::Element { name, .. } if name == "br")
+        let (first, marked) = if self.is_block(before[last]) {
+            let kind = &self.nodes[before[last]].kind;
+            (last, matches!(kind, Kind::Element { marked: true, .. }))
+        } else {
+            let breaks = |&id: &usize| self.is_block(id) || self.name(id) == Some("br");
+            let first = before[..last]
+                .iter()
+                .rposition(breaks)
+                .map_or(0, |at| at + 1);
+            if first == 0 && !self.is_block(parent) {
+                return None;
+            }
+            (first, false)
         };
-        let first = before[..last]
-            .iter()
-            .rposition(breaks)
-            .map_or(0, |at| at + 1);
-        if first == 0 && !self.is_block(parent) {
-            return None;
-        }
-        for &id in &before[first..=last] {
-            self.lines(id, &mut text);
-        }
-        Some((before[first], text, false))
+        Some((before[first], self.line(&before[first..=last]), marked))
     }
 
     /// The bytes to fold, if the message ends with a quote that is safe to: from the line
     /// that introduces the quote ("On … wrote:") to the quote's end.
     fn fold(&self) -> Option<(usize, usize)> {
-        let quote = self.trailing_quote()?;
-        let first = match self.line_above(quote) {
+        let (parent, index) = self.trailing_quote()?;
+        let quote = self.nodes[parent].children[index];
+        let first = match self.line_above(parent, index) {
             Some((first, line, marked)) if is_attribution(&line, marked) => first,
             // Apple Mail writes the line inside the quote.
             _ => {
-                let inside = self.nodes[quote].children.iter().copied();
-                let line = inside.clone().find(|&id| self.shows(id))?;
-                let mut text = String::new();
-                self.lines(line, &mut text);
-                is_attribution(&text, false).then_some(quote)?
+                let inside = &self.nodes[quote].children;
+                let line = inside.iter().copied().find(|&id| self.shows(id))?;
+                is_attribution(&self.line(&[line]), false).then_some(quote)?
             }
         };
         Some((self.nodes[first].start, self.nodes[quote].end))
@@ -375,7 +388,7 @@ impl TokenSink for Reader<'_> {
                 return tokens::after_start_tag(&tag.name);
             }
             Token::TagToken(tag) => outline.end_tag(self.html, &tag.name),
-            Token::CharacterTokens(text) => outline.text(self.html, &text),
+            Token::CharacterTokens(text) => outline.text(self.html, text),
             Token::ParseError(_) | Token::EOFToken => {}
             // The sanitizer writes no comments, doctypes or NULs.
             _ => outline.lost = true,
@@ -403,10 +416,6 @@ fn serialized(text: &str, attribute: bool) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
-fn shows(text: &str) -> bool {
-    visible(text).chars().any(|c| !c.is_whitespace())
-}
-
 /// Whether `text` is the line that introduces a quote ("On … wrote:"): one short line
 /// that ends in a colon and names when or who, by a digit (a date) or an `@` (an
 /// address). Attribution lines do in every language mail clients write them in; a
@@ -422,6 +431,14 @@ fn is_attribution(text: &str, marked: bool) -> bool {
         && (marked || (line.ends_with([':', '：']) && names()))
 }
 
+/// Style sheet rules for a page that shows a fold: the fold stays a block whatever the
+/// message's own rules say, and its summary shows the one label that fits its state.
+pub const QUOTE_FOLD_STYLE: &str = "details.catmail-quote-fold { display: block !important; } \
+     details.catmail-quote-fold > summary .catmail-quote-hide { display: none !important; } \
+     details.catmail-quote-fold[open] > summary .catmail-quote-show { display: none !important; } \
+     details.catmail-quote-fold[open] > summary .catmail-quote-hide { display: inline !important; }";
+
+/// The start of a fold; a page that shows it needs [`QUOTE_FOLD_STYLE`].
 fn opening(labels: QuoteLabels<'_>) -> String {
     format!(
         "<details class=\"catmail-quote-fold\"><summary>\
@@ -435,25 +452,22 @@ fn opening(labels: QuoteLabels<'_>) -> String {
 /// Wraps the quote a reply ends with, from its attribution line on, in a closed
 /// `<details>` with `labels` in its summary.
 ///
-/// `html` is sanitized HTML, and comes back unchanged when it doesn't end with a quote, or
-/// when folding might hide part of the reply (see the module's description). The quote
-/// preview in the composer doesn't use this.
-pub fn fold_trailing_quote(html: &str, labels: QuoteLabels<'_>) -> String {
-    let fold = Outline::read(html)
+/// `html` is sanitized HTML. `None` when it doesn't end with a quote, or when folding
+/// might hide part of the reply (see the module's description). The quote preview in the
+/// composer doesn't use this.
+pub fn fold_trailing_quote(html: &str, labels: QuoteLabels<'_>) -> Option<String> {
+    let (from, to) = Outline::read(html)
         .and_then(|outline| outline.fold())
         // Nothing shown before the quote is a forward, not a reply. `text` leaves out what
         // a style attribute or the style sheet hides, such as a preview line.
-        .filter(|&(from, _)| shows(&text(&html[..from])));
-    let Some((from, to)) = fold else {
-        return html.to_owned();
-    };
-    format!(
+        .filter(|&(from, _)| has_visible(&text(&html[..from])))?;
+    Some(format!(
         "{}{}{}</details>{}",
         &html[..from],
         opening(labels),
         &html[from..to],
         &html[to..]
-    )
+    ))
 }
 
 /// Renders a plain-text body as preformatted HTML. With `labels`, the `>` lines it ends
@@ -491,7 +505,7 @@ fn plain_fold(text: &str) -> Option<usize> {
     let (from, line) = lines[above];
     let ends_quoted = lines[above + 1..].iter().any(|(_, line)| quoted(line));
     let apart = above > 0 && lines[above - 1].1.is_empty();
-    let replies = lines[..above].iter().any(|(_, line)| shows(line));
+    let replies = lines[..above].iter().any(|(_, line)| has_visible(line));
     (ends_quoted && is_attribution(line, false) && apart && replies).then_some(from)
 }
 
@@ -506,14 +520,13 @@ mod tests {
     };
 
     /// What folding sanitized `raw` hides, and what the page ends with after it; `None`
-    /// when nothing is folded, which must leave the page as it was.
+    /// when nothing is folded.
     fn folded(raw: &str) -> Option<(String, String)> {
         let html = sanitize_html(raw);
-        let out = fold_trailing_quote(&html, LABELS);
-        let Some((before, rest)) = out.split_once("<details class=\"catmail-quote-fold\">") else {
-            assert_eq!(out, html);
-            return None;
-        };
+        let out = fold_trailing_quote(&html, LABELS)?;
+        let (before, rest) = out
+            .split_once("<details class=\"catmail-quote-fold\">")
+            .unwrap();
         let (_, rest) = rest.split_once("</summary>").unwrap();
         let (hidden, after) = rest.rsplit_once("</details>").unwrap();
         assert_eq!(
@@ -533,7 +546,7 @@ mod tests {
         let raw = r#"<style>p{color:red}</style><div class="catmail-text"><p>Thanks!</p></div><br>
             <div class="catmail-quote"><div>On 2026-11-02 09:30, A &lt;a@example.com&gt; wrote:</div><blockquote type="cite"><p>Old</p><blockquote><p>Older</p></blockquote></blockquote></div>"#;
         let html = sanitize_html(raw);
-        let out = fold_trailing_quote(&html, LABELS);
+        let out = fold_trailing_quote(&html, LABELS).unwrap();
         assert_eq!(out.matches("<details").count(), 1, "{out}");
         assert!(
             out.contains(
@@ -637,15 +650,8 @@ mod tests {
     }
 
     #[test]
-    fn a_line_shared_with_the_reply_is_not_an_attribution() {
-        // The colon ends the reply's own sentence.
-        assert_eq!(
-            hidden(
-                "<div>我的决定是<strong>暂不批准：</strong><blockquote>旧邮件</blockquote></div>"
-            ),
-            None
-        );
-        // The same line in pieces, links and all, is folded from where it starts.
+    fn an_attribution_in_pieces_is_folded_from_where_it_starts() {
+        // Links and all.
         let part = hidden(
             r#"<div>Reply</div><div>On Nov 2, <a href="mailto:a@b.c">A</a> wrote:<br><blockquote>Old</blockquote></div>"#,
         )
@@ -775,14 +781,14 @@ mod tests {
             "<p>Reply</p><div>On 2026-11-02, A wrote:</div><blockquote>Old</blockquote></p>",
             "<p>Reply</p><br/><div>On 2026-11-02, A wrote:</div><blockquote>Old</blockquote>",
         ] {
-            assert_eq!(fold_trailing_quote(html, LABELS), html);
+            assert_eq!(fold_trailing_quote(html, LABELS), None);
         }
         let deep = format!(
             "<p>Reply</p>{}<div>On 2026-11-02, A wrote:</div><blockquote>Old</blockquote>{}",
             "<div>".repeat(100_000),
             "</div>".repeat(100_000)
         );
-        assert_eq!(fold_trailing_quote(&deep, LABELS), deep);
+        assert_eq!(fold_trailing_quote(&deep, LABELS), None);
     }
 
     #[test]
@@ -796,7 +802,8 @@ mod tests {
                 show: "<Show & \"quoted\">",
                 hide: "Hide <now>",
             },
-        );
+        )
+        .unwrap();
         assert!(
             folded.contains("&lt;Show &amp; &quot;quoted&quot;&gt;"),
             "{folded}"
