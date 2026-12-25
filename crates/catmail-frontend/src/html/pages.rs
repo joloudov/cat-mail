@@ -9,10 +9,10 @@
 
 use std::collections::HashMap;
 
-use catmail_core::html::{Image, RemoteImage, Served, ServedImage};
+use catmail_core::html::{Image, QuoteLabels, RemoteImage, Served, ServedImage};
 
 use super::pacer::Pacer;
-use super::page::{Appearance, IMAGE_ORIGIN, blank_page, body_page};
+use super::page::{Appearance, IMAGE_ORIGIN, blank_page, body_page_with_quotes};
 
 /// Extracts `(page_number, image)` from a [`IMAGE_SCHEME`](super::IMAGE_SCHEME) URL
 /// (`catmail-image://app/<page>/<path>`), or `None` for other URLs.
@@ -79,8 +79,31 @@ impl<R> BodyPages<R> {
         text: Option<&str>,
         appearance: &Appearance,
     ) -> Served {
+        self.make_page(html, text, appearance, None)
+    }
+
+    /// Like [`page`](Self::page), with the quote the message ends with folded into a native
+    /// `<details>` under `labels`. For a reply in the reader: the quote preview in the
+    /// composer, and a message that answers nothing, use [`page`](Self::page).
+    pub fn page_with_quotes(
+        &mut self,
+        html: Option<&str>,
+        text: Option<&str>,
+        appearance: &Appearance,
+        labels: QuoteLabels<'_>,
+    ) -> Served {
+        self.make_page(html, text, appearance, Some(labels))
+    }
+
+    fn make_page(
+        &mut self,
+        html: Option<&str>,
+        text: Option<&str>,
+        appearance: &Appearance,
+        quotes: Option<QuoteLabels<'_>>,
+    ) -> Served {
         let number = self.next();
-        let mut served = body_page(number, html, text, appearance);
+        let mut served = body_page_with_quotes(number, html, text, appearance, quotes);
         served
             .remote_urls
             .retain(|url| !self.remote.contains_key(url));

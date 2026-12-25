@@ -252,6 +252,8 @@
   "reader.loading": "メールを読み込んでいます…",
   "reader.unnamed_attachment": "名称未設定の添付ファイル",
   "reader.attachment_label": "%{name} · %{size}",
+  "reader.quotes.show": "引用文を表示",
+  "reader.quotes.hide": "引用文を隠す",
   "reader.save_attachment_tooltip": "「%{name}」を保存",
   "reader.saved_attachment": "「%{name}」を保存しました",
   "reader.sender_blocked": "この差出人をブロックしています",

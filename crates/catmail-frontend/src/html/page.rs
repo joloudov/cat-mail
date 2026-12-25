@@ -9,7 +9,9 @@
 //! - Message scripts are disabled (`java_script_enabled(false)`); [`BRIDGE`] and
 //!   [`WATCH_IMAGES`] run as injected user scripts.
 
-use catmail_core::html::{DarkPalette, Served, escape, serve_images};
+use catmail_core::html::{
+    DarkPalette, QuoteLabels, Served, fold_trailing_quote, plain_text_html, serve_images,
+};
 
 use super::sideways::Sideways;
 
@@ -38,7 +40,16 @@ fn image_base(number: u64) -> String {
 const BASE_STYLE: &str = "html, body { margin: 0; } \
                           body { padding: 16px; overflow-wrap: break-word; \
                           font-family: sans-serif; } \
-                          body::-webkit-scrollbar { display: none !important; }";
+                          body::-webkit-scrollbar { display: none !important; } \
+                          details.catmail-quote-fold { display: block !important; } \
+                          details.catmail-quote-fold > summary { cursor: pointer; \
+                          margin: 8px 0; font: 12px sans-serif; } \
+                          details.catmail-quote-fold > summary .catmail-quote-hide { \
+                          display: none !important; } \
+                          details.catmail-quote-fold[open] > summary .catmail-quote-show { \
+                          display: none !important; } \
+                          details.catmail-quote-fold[open] > summary .catmail-quote-hide { \
+                          display: inline !important; }";
 
 /// Inline style overrides for `<html>` and `<body>` so message stylesheets cannot
 /// override sizing, even with `!important`.
@@ -232,26 +243,41 @@ pub fn tall_enough(height: f32, page_height: f32) -> bool {
     height + 1.0 >= page_height.max(MIN_HEIGHT)
 }
 
-/// Builds the HTML document for a message body (sanitized HTML or escaped plain text) and
-/// returns its [`Served`] metadata.
-///
-/// Rewrites image URLs to [`IMAGE_SCHEME`] with `number`. In dark mode, uses dark chrome
-/// when HTML colors were successfully shifted (or for plain text); HTML using CSS
-/// variables falls back to a light page.
+/// [`body_page_with_quotes`] with nothing folded.
 pub(super) fn body_page(
     number: u64,
     html: Option<&str>,
     text: Option<&str>,
     appearance: &Appearance,
 ) -> Served {
+    body_page_with_quotes(number, html, text, appearance, None)
+}
+
+/// Builds the HTML document for a message body (sanitized HTML or escaped plain text) and
+/// returns its [`Served`] metadata.
+///
+/// Rewrites image URLs to [`IMAGE_SCHEME`] with `number`. In dark mode, uses dark chrome
+/// when HTML colors were successfully shifted (or for plain text); HTML using CSS
+/// variables falls back to a light page. With `quotes`, the quote the message ends with is
+/// folded under those labels ([`fold_trailing_quote`]).
+pub(super) fn body_page_with_quotes(
+    number: u64,
+    html: Option<&str>,
+    text: Option<&str>,
+    appearance: &Appearance,
+    quotes: Option<QuoteLabels<'_>>,
+) -> Served {
     let palette = appearance.dark.as_ref().map(|dark| dark.palette);
     let served = match html {
-        Some(html) => serve_images(html, &image_base(number), palette),
+        Some(html) => {
+            let mut served = serve_images(html, &image_base(number), palette);
+            if let Some(labels) = quotes {
+                served.html = fold_trailing_quote(&served.html, labels);
+            }
+            served
+        }
         None => Served {
-            html: format!(
-                "<pre style=\"white-space: pre-wrap; font-family: inherit; margin: 0\">{}</pre>",
-                escape(text.unwrap_or_default())
-            ),
+            html: plain_text_html(text.unwrap_or_default(), quotes),
             remote_urls: Vec::new(),
             dark: palette.is_some(),
         },
@@ -319,6 +345,49 @@ pub(super) mod tests {
             light: colors(),
             dark: None,
         }
+    }
+
+    #[test]
+    fn trailing_quotes_fold_only_when_labels_are_passed() {
+        let html = r#"<p>My reply</p><div><div>On 2026-11-02 09:30, A wrote:</div><blockquote><p>Old</p></blockquote></div>"#;
+        let folded = body_page_with_quotes(
+            1,
+            Some(html),
+            None,
+            &light(),
+            Some(QuoteLabels {
+                show: "Show quoted text",
+                hide: "Hide quoted text",
+            }),
+        )
+        .html;
+        assert!(
+            folded.contains("<details class=\"catmail-quote-fold\">"),
+            "{folded}"
+        );
+        assert!(folded.contains("Show quoted text"), "{folded}");
+        assert!(folded.contains("Hide quoted text"), "{folded}");
+        let plain = body_page(1, Some(html), None, &light()).html;
+        assert!(!plain.contains("<details"), "{plain}");
+
+        let text = "My reply\n\nOn 2026-11-02 09:30, A wrote:\n> Old";
+        let folded = body_page_with_quotes(
+            1,
+            None,
+            Some(text),
+            &light(),
+            Some(QuoteLabels {
+                show: "Show quoted text",
+                hide: "Hide quoted text",
+            }),
+        )
+        .html;
+        assert!(
+            folded.contains("<details class=\"catmail-quote-fold\">"),
+            "{folded}"
+        );
+        let plain = body_page(1, None, Some(text), &light()).html;
+        assert!(!plain.contains("<details"), "{plain}");
     }
 
     #[test]

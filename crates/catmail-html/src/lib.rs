@@ -18,6 +18,7 @@
 mod css;
 mod dark;
 mod images;
+mod quotes;
 mod sanitize;
 mod text;
 mod tokens;
@@ -27,5 +28,6 @@ pub use images::{
     Image, MAX_REMOTE_IMAGES, Served, ServedImage, cid_image_ids, embed_inline_images,
     remote_image_url, rename_cid_images, serve_images, sniff_image,
 };
+pub use quotes::{QuoteLabels, fold_trailing_quote, plain_text_html};
 pub use sanitize::{nested, sanitize_html, without_sheet};
 pub use text::{escape, quoted_text_html, split_address, text, text_and_preheader, visible};

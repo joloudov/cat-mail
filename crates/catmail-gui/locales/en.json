@@ -252,6 +252,8 @@
   "reader.loading": "Loading the message…",
   "reader.unnamed_attachment": "Unnamed attachment",
   "reader.attachment_label": "%{name} · %{size}",
+  "reader.quotes.show": "Show quoted text",
+  "reader.quotes.hide": "Hide quoted text",
   "reader.save_attachment_tooltip": "Save “%{name}”",
   "reader.saved_attachment": "Saved “%{name}”",
   "reader.sender_blocked": "You blocked this sender",
