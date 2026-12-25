@@ -162,6 +162,41 @@ async fn a_conversation_spans_folders_and_grows_as_mail_arrives() {
     assert_ne!(thread("question"), thread("unrelated"));
 }
 
+/// A message naming two conversations rewrites rows in folders it didn't arrive in.
+#[tokio::test(flavor = "multi_thread")]
+async fn joining_two_conversations_tells_the_folders_of_the_rows_that_moved() {
+    let mut state = state_with(&[]);
+    for (name, subject, id) in [("Sent", "answer", "a@x"), ("Kept", "kept", "k@x")] {
+        let mut mailbox = FakeMailbox::new(name);
+        mailbox.append(&threaded(subject, id, 10, &[]), &[]);
+        state.mailboxes.push(mailbox);
+    }
+    let env = env(state).await;
+    env.sync().await;
+    let thread = async |name: &str| env.list(name).await[0].thread_id;
+    let before = [thread("Sent").await, thread("Kept").await];
+    assert_ne!(before[0], before[1]);
+
+    env.fake
+        .state()
+        .inbox()
+        .append(&threaded("both", "b@x", 11, &["a@x", "k@x"]), &[]);
+    let mut events = env.client.subscribe();
+    env.sync().await;
+    let seen = drain(&mut events);
+    let after = [thread("Sent").await, thread("Kept").await];
+    assert_eq!(after[0], after[1]);
+    // The older conversation stands for both; the other folder's rows are the ones a
+    // list has to read again.
+    for (name, was, is) in [("Sent", before[0], after[0]), ("Kept", before[1], after[1])] {
+        let changed = Event::MessagesChanged {
+            account: env.account,
+            folder: env.folder(name).await.id,
+        };
+        assert_eq!(seen.contains(&changed), was != is, "{name}");
+    }
+}
+
 /// NetEase (163, 126, yeah.net) rejects mailbox commands until the client sends IMAP `ID`.
 #[tokio::test(flavor = "multi_thread")]
 async fn syncs_servers_that_want_the_client_to_introduce_itself() {

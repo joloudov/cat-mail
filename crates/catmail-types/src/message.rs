@@ -192,6 +192,16 @@ impl MessageSummary {
     }
 }
 
+/// A message as its conversation lists it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConversationMessage {
+    pub summary: MessageSummary,
+    /// Its `Message-ID` without the brackets. Rows of a conversation with the same one
+    /// are copies of one message (in Sent and in a folder it was filed to, say), each a
+    /// row of its own.
+    pub message_id: Option<String>,
+}
+
 /// Keyset pagination cursor for message lists and search results.
 ///
 /// Results are ordered newest-first, breaking ties by ID, with undated messages last.

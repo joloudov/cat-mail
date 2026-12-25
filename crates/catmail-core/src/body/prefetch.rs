@@ -748,7 +748,7 @@ async fn store(
                 }
             }
             // Include Gmail labels (and Starred) that display these messages.
-            changed.extend(messages.touched_labels());
+            changed.extend(messages.touched_folders());
             for &id in &fetched.failed {
                 db.prefetch().failed(id, now)?;
             }

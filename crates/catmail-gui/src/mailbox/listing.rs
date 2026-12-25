@@ -247,10 +247,19 @@ pub fn open(w: Window, row: RowId) {
     let RowId::Message(id) = row else {
         return;
     };
-    if crate::shell::settings().mark_read_on_open
-        && message(w, id).is_some_and(|m| !m.flags.contains(Flags::SEEN))
-    {
-        run_change(w, catmail_frontend::mailbox::commands::mark_read(id));
+    if let Some(message) = untracked(|| message(w, id)) {
+        mark_read_on_open(w, &message);
+    }
+}
+
+/// Marks `message`, which was just opened, as read if it isn't and `mark_read_on_open` is
+/// enabled.
+pub fn mark_read_on_open(w: Window, message: &MessageSummary) {
+    if crate::shell::settings().mark_read_on_open && !message.flags.contains(Flags::SEEN) {
+        run_change(
+            w,
+            catmail_frontend::mailbox::commands::mark_read(message.id),
+        );
     }
 }
 
@@ -289,11 +298,6 @@ fn selected_row<T>(w: Window, pick: impl FnOnce(&Row) -> Option<T>) -> Option<T>
     w.local::<Listing>().with(|l| l.row(id).and_then(pick))
 }
 
-/// Returns the selected message summary (reactive).
-pub fn selected_message(w: Window) -> Option<MessageSummary> {
-    message(w, selected_id(w)?)
-}
-
 /// Returns checked messages in list order (reactive).
 pub fn checked_messages(w: Window) -> Vec<MessageSummary> {
     w.local::<Checked>()
@@ -306,15 +310,6 @@ pub fn dragged(w: Window, id: MessageId) -> Vec<MessageSummary> {
     // Tracked: what follows the pointer names them, and follows the checks.
     w.local::<Checked>()
         .with(|c| w.local::<Listing>().with(|l| l.dragged(id, &c.0)))
-}
-
-/// Returns the target messages for keyboard shortcuts: checked items, or the selected message.
-pub fn keyed(w: Window) -> Vec<MessageSummary> {
-    let selected = w.local::<Selected>().with_untracked(|s| s.0);
-    w.local::<Checked>().with_untracked(|c| {
-        w.local::<Listing>()
-            .with_untracked(|l| l.keyed(&c.0, selected))
-    })
 }
 
 /// Removes `ids` from [`Checked`] after move or delete actions (important on Gmail where moved messages may remain in All Mail).

@@ -6,7 +6,7 @@
 //! `References`) to a conversation, and a message joins the conversations of the IDs it
 //! names, so the order of arrival doesn't matter and neither does the folder.
 
-use catmail_types::{AccountId, MessageId, MessageSummary};
+use catmail_types::{AccountId, ConversationMessage, FolderId, MessageId};
 use rusqlite::{OptionalExtension, params};
 
 use super::lists::{SUMMARY_COLUMNS, summary_from_row};
@@ -18,14 +18,19 @@ impl Messages<'_> {
     /// Returns the messages of `id`'s conversation, `id` included, oldest first: every
     /// row of the account in it, whichever folder holds it. Copies of one message (the same
     /// `Message-ID` in two folders) are each a row. Empty if `id` does not exist.
-    pub fn conversation(&self, id: MessageId) -> Result<Vec<MessageSummary>> {
+    pub fn conversation(&self, id: MessageId) -> Result<Vec<ConversationMessage>> {
         let sql = format!(
-            "SELECT {SUMMARY_COLUMNS} FROM messages m
+            "SELECT {SUMMARY_COLUMNS}, m.message_id_hdr FROM messages m
              WHERE m.thread_id = (SELECT thread_id FROM messages WHERE id = ?1)
              ORDER BY m.list_date, m.id"
         );
         let mut stmt = self.conn.prepare_cached(&sql)?;
-        let rows = stmt.query_map([id.0], summary_from_row)?;
+        let rows = stmt.query_map([id.0], |r| {
+            Ok(ConversationMessage {
+                summary: summary_from_row(r)?,
+                message_id: r.get("message_id_hdr")?,
+            })
+        })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -136,16 +141,22 @@ impl Messages<'_> {
         Ok(thread)
     }
 
-    /// Moves everything in conversation `from` to `into`, of the same account.
+    /// Moves everything in conversation `from` to `into`, of the same account, and notes
+    /// the folders of the rows that move (see [`touched_folders`](Self::touched_folders)):
+    /// their lists hold rows of another conversation now, wherever the message that brought
+    /// the two together was stored. Only standard accounts get here, so a row's folder is
+    /// all that shows it.
     fn join(&self, from: i64, into: i64) -> Result<()> {
-        for sql in [
-            "UPDATE messages SET thread_id = ?2 WHERE thread_id = ?1",
-            "UPDATE thread_refs SET thread_id = ?2 WHERE thread_id = ?1",
-        ] {
-            self.conn
-                .prepare_cached(sql)?
-                .execute(params![from, into])?;
+        let mut moved = self.conn.prepare_cached(
+            "UPDATE messages SET thread_id = ?2 WHERE thread_id = ?1 RETURNING folder_id",
+        )?;
+        let folders = moved.query_map(params![from, into], |r| Ok(FolderId(r.get(0)?)))?;
+        for folder in folders {
+            self.touched.borrow_mut().insert(folder?);
         }
+        self.conn
+            .prepare_cached("UPDATE thread_refs SET thread_id = ?2 WHERE thread_id = ?1")?
+            .execute(params![from, into])?;
         self.conn
             .prepare_cached("DELETE FROM threads WHERE id = ?1")?
             .execute([from])?;
@@ -155,7 +166,7 @@ impl Messages<'_> {
 
 #[cfg(test)]
 mod tests {
-    use catmail_types::{FolderId, FolderRole, ThreadId};
+    use catmail_types::{FolderRole, ThreadId};
 
     use super::super::fixtures::{copy, folders, inbox, inserted, setup};
     use super::*;
@@ -176,6 +187,7 @@ mod tests {
     fn conversation(store: &Store, folder: FolderId, uid: u32) -> (ThreadId, Vec<String>) {
         let id = test_util::message_id(store, folder, uid);
         let found = store.read(|db| db.messages().conversation(id)).unwrap();
+        let found: Vec<_> = found.into_iter().map(|m| m.summary).collect();
         let thread = found[0].thread_id;
         assert!(found.iter().all(|m| m.thread_id == thread));
         assert!(found.iter().any(|m| m.id == id));
@@ -245,6 +257,46 @@ mod tests {
         // What named the conversation that went still leads here.
         inserted(&store, account, inbox, &[mail(6, "w", &["y"])]);
         assert_eq!(conversation(&store, inbox, 6).1, ["x", "y", "z", "w"]);
+    }
+
+    #[test]
+    fn a_merge_reports_the_folders_whose_rows_change_conversation() {
+        let (store, account, _) = setup();
+        let at = folders(
+            &store,
+            account,
+            &[
+                ("INBOX", None),
+                ("Sent", Some(FolderRole::Sent)),
+                ("Kept", None),
+            ],
+        );
+        let (inbox, sent, kept) = (at["INBOX"], at["Sent"], at["Kept"]);
+        inserted(&store, account, sent, &[mail(1, "b", &[])]);
+        inserted(
+            &store,
+            account,
+            kept,
+            &[mail(2, "x", &[]), mail(3, "y", &["x"])],
+        );
+        let stored = |folder, message: NewMessage| {
+            store
+                .write(|db| {
+                    let messages = db.messages();
+                    messages.upsert(account, folder, &[message])?;
+                    Ok(messages.touched_folders())
+                })
+                .unwrap()
+        };
+        let (b, _) = conversation(&store, sent, 1);
+        // Joining one conversation leaves every row elsewhere as it was.
+        assert_eq!(stored(inbox, mail(4, "c", &["b"])), []);
+        // Naming two brings the newer one over: the rows in Kept change, those in Sent
+        // (and the one that arrived a moment ago) don't.
+        assert_eq!(stored(inbox, mail(5, "d", &["b", "x"])), [kept]);
+        assert_eq!(conversation(&store, kept, 3).0, b);
+        assert_eq!(conversation(&store, sent, 1).0, b);
+        assert_eq!(stored(inbox, mail(6, "e", &["y", "c"])), []);
     }
 
     #[test]

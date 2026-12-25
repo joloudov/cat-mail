@@ -7,12 +7,12 @@ use std::time::Duration;
 use catmail_store::Db;
 use catmail_types::{
     Account, AccountAuth, AccountId, AccountOverview, AccountStatus, Address, Answer, AttachmentId,
-    BackupManifest, ChangeReport, DeleteMode, Draft, DraftAttachment, DraftAttachmentId,
-    DraftChanges, DraftContent, DraftId, DraftSummary, Event, Flags, FlushReport, Folder, FolderId,
-    FolderRole, FolderSyncReport, Forwarding, GatheredUnread, GcReport, Identity, IdentityId,
-    ListQuery, Message, MessageId, MessageSummary, NewAccount, NewFile, NewIdentity, OAuthProvider,
-    OutboxEntry, OutboxId, PasswordOf, PendingOp, PendingOpId, ReplayReport, SearchQuery,
-    SyncReport, UnifiedFolder, UnifiedPart, special_folder,
+    BackupManifest, ChangeReport, ConversationMessage, DeleteMode, Draft, DraftAttachment,
+    DraftAttachmentId, DraftChanges, DraftContent, DraftId, DraftSummary, Event, Flags,
+    FlushReport, Folder, FolderId, FolderRole, FolderSyncReport, Forwarding, GatheredUnread,
+    GcReport, Identity, IdentityId, ListQuery, Message, MessageId, MessageSummary, NewAccount,
+    NewFile, NewIdentity, OAuthProvider, OutboxEntry, OutboxId, PasswordOf, PendingOp, PendingOpId,
+    ReplayReport, SearchQuery, SyncReport, UnifiedFolder, UnifiedPart, special_folder,
 };
 use secrecy::SecretString;
 use tokio::sync::broadcast;
@@ -672,8 +672,10 @@ impl MailClient {
     /// in Sent, a copy in another folder, what is in Trash). Empty if `message` is gone.
     ///
     /// Read it again after a change to any of the account's folders: a message arriving
-    /// anywhere can join the conversation.
-    pub async fn conversation(&self, message: MessageId) -> Result<Vec<MessageSummary>> {
+    /// anywhere can join the conversation. (A list grouping rows by
+    /// [`MessageSummary::thread_id`] needs no such rule: when rows of its folder move to
+    /// another conversation, [`Event::MessagesChanged`] names that folder.)
+    pub async fn conversation(&self, message: MessageId) -> Result<Vec<ConversationMessage>> {
         self.read(move |db| db.messages().conversation(message))
             .await
     }

@@ -95,7 +95,7 @@
 - **只在三个位置中 FETCH `X-GM-LABELS`**：如果在标签邮箱里执行 FETCH，Gmail 返回的列表不会包含该邮箱自身的标签（例如在 INBOX 里看不到 `\Inbox`，在“重要”里看不到 `\Important`）。
 - **后台同步仍在 INBOX 上 IDLE**：在“所有邮件”上 IDLE 收不到任何标签变化（包括进出 INBOX），而在 INBOX 上能收到新邮件、flags 变动和进出 INBOX（`EXISTS` / `EXPUNGE`）。被唤醒后执行 `sync::sync_inbox` 同步三个位置，再重新 `EXAMINE INBOX` 继续 IDLE。因为 IDLE 报告的是 INBOX 这个标签邮箱的 UID（在位置里无意义），所以 flags 依赖 CONDSTORE 全量刷新变化部分，`CHANGEDSINCE` 会顺带取回其他标签的变化；与 INBOX 无关的纯标签改动则等下次完整同步。Gmail 大约每 30 秒推送一次，变化通常有二三十秒延迟。
 - **打开文件夹**（`MailClient::sync_folder`）：在 Gmail 账户上无论打开哪个文件夹或标签，同步的都是三个位置；三个位置都在 `max_age` 内同步过才算新鲜。打开标签时，返回的报告是三个位置汇总的结果。
-- **事件通知**：位置中的邮件变动后，除了位置自身，还需向所有展示这些邮件的标签（变动前后的标签，带 `\Flagged` 的还有“已加星标”）发出 `MessagesChanged`。`Messages` 会记录每次写入（插入、搬行、flags/标签改动、删除）影响到的标签列表（`touched_labels`，与本地改动共用 `messages::shown`），前端只需照常刷新当前正在看的视图即可。本地标记、移动、删除及回放被拒撤销时也走同一套逻辑（`PendingOps` 将展示该邮件的标签记入 `Touched`）。
+- **事件通知**：位置中的邮件变动后，除了位置自身，还需向所有展示这些邮件的标签（变动前后的标签，带 `\Flagged` 的还有“已加星标”）发出 `MessagesChanged`。`Messages` 会记录每次写入（插入、搬行、flags/标签改动、删除）影响到的标签列表（`touched_folders`，与本地改动共用 `messages::shown`），前端只需照常刷新当前正在看的视图即可。本地标记、移动、删除及回放被拒撤销时也走同一套逻辑（`PendingOps` 将展示该邮件的标签记入 `Touched`）。
 - **搜索**：由于一封邮件只有一行，搜索不再按 Message-ID 合并。普通账户的搜索默认排除 `all`、`flagged` 角色的虚拟文件夹（除非用户在其中直接搜索），避免与原文件夹重复；Gmail 上“所有邮件”就是邮件所在的位置，照常参与搜索。在某个标签或“已加星标”内搜索时，范围与该视图的列表一致。
 
 ## 协议

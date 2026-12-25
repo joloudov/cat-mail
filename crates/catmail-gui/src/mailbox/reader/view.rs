@@ -2,6 +2,7 @@
 
 use catmail_frontend::format;
 use catmail_frontend::mailbox::commands::MessageCommand;
+use catmail_frontend::mailbox::conversation::{Line, earlier_label};
 use catmail_frontend::mailbox::list as rows;
 use catmail_frontend::mailbox::reader::{self, Header};
 use nsh_base::theme;
@@ -15,7 +16,8 @@ use crate::mailbox::commands;
 use crate::mailbox::compose;
 use crate::mailbox::list::close_button;
 use crate::mailbox::list::{self};
-use crate::mailbox::listing::{self, Selected};
+use crate::mailbox::listing::Selected;
+use crate::mailbox::opened;
 use crate::mailbox::rules;
 use crate::shell::i18n;
 use crate::shell::theme::SelectableText as _;
@@ -112,7 +114,7 @@ fn failed(w: Window, error: String) -> impl IntoElement {
                 .justify_center()
                 .bg(move || theme().secondary)
                 .on_press(move || {
-                    // Clear `id` before bumping `Retry` so `follow_selection` restarts the load cleanly.
+                    // Clear `id` before bumping `Retry` so `follow_open` restarts the load cleanly.
                     w.local::<Reading>().update(|r| r.id = None);
                     w.local::<Retry>().update(|r| r.0 += 1);
                 })
@@ -126,10 +128,10 @@ fn failed(w: Window, error: String) -> impl IntoElement {
 
 /// Builds the reading pane toolbar with place, mark, content, reply/forward, and rule action groups.
 fn toolbar(w: Window) -> impl IntoElement {
-    // Share one selected-message memo and command applicability memo across all toolbar buttons.
-    let message = computed(move || listing::selected_message(w));
-    let selected = move || message.get().into_iter().collect::<Vec<_>>();
-    let applies = computed(move || commands::applies(w, &selected()));
+    // Share one open-message memo and command applicability memo across all toolbar buttons.
+    let message = computed(move || opened::message(w));
+    let open = move || message.get().into_iter().collect::<Vec<_>>();
+    let applies = computed(move || commands::applies(w, &open()));
     let can_edit_labels = move || {
         message.with(|m| {
             m.as_ref()
@@ -149,7 +151,7 @@ fn toolbar(w: Window) -> impl IntoElement {
         .child(commands::group(
             w,
             &MessageCommand::PLACE,
-            selected,
+            open,
             applies,
             Size::Bar,
         ))
@@ -166,7 +168,7 @@ fn toolbar(w: Window) -> impl IntoElement {
         .child(commands::group(
             w,
             &MessageCommand::MARKS,
-            selected,
+            open,
             applies,
             Size::Bar,
         ))
@@ -220,14 +222,14 @@ fn toolbar(w: Window) -> impl IntoElement {
             i18n::key("command.filter_like"),
             has_sender,
             Size::Bar,
-            move || rules::filter_like_selected(w),
+            move || rules::filter_like_open(w),
         ))
         .child(icon_button(
             || Icon::BLOCKED,
             i18n::key("command.block_sender"),
             has_sender,
             Size::Bar,
-            move || rules::block_selected_sender(w),
+            move || rules::block_open_sender(w),
         ))
 }
 
@@ -262,20 +264,68 @@ fn message(w: Window) -> impl IntoElement {
     let header = computed(move || reading.with(|r| r.header.clone()));
     let field = move |f: fn(&Header) -> String| move || header.with(f);
     let labels = computed(move || {
-        listing::selected_message(w)
+        opened::message(w)
             .map(|m| list::user_label_names(w, &m))
             .unwrap_or_default()
     });
     // Whether the header's fields are expanded rather than summarized: another message opens
     // with the summary again. A memo, as the selection is written again with the row it
     // already has (a press on the open row, a list that refreshed).
-    let selected = computed(move || listing::selected_id(w));
+    let open = computed(move || opened::id(w));
     let expanded = linked_signal(move || {
-        selected.get();
+        open.get();
         false
     });
     let details = move || expanded.get();
     let muted = move || theme().muted_foreground;
+    // The conversation's other messages: the earlier ones behind one line until asked for,
+    // so that the open message starts where a message alone would; the later ones below it.
+    let conversation = computed(move || opened::conversation(w));
+    let beside = move |later: bool| {
+        conversation.with(|c| {
+            let Some(c) = c else {
+                return Vec::new();
+            };
+            let messages = if later { c.later() } else { c.earlier() };
+            messages.iter().map(Line::of).collect::<Vec<_>>()
+        })
+    };
+    let earlier_count =
+        computed(move || conversation.with(|c| c.as_ref().map_or(0, |c| c.earlier().len())));
+    let earlier_shown = linked_signal(move || {
+        open.get();
+        false
+    });
+    let earlier = when(
+        move || earlier_count.get() > 0,
+        move || {
+            view()
+                .gap(px(2.0))
+                .test_id("reader-earlier")
+                .child(view().flex_row().child(toggle(
+                    move || {
+                        let label = earlier_label(earlier_count.get(), earlier_shown.get());
+                        i18n::text(&label)
+                    },
+                    move || earlier_shown.update(|on| *on = !*on),
+                )))
+                .child(when(
+                    move || earlier_shown.get(),
+                    move || lines(w, move || beside(false)),
+                ))
+        },
+    );
+    let later = when(
+        move || conversation.with(|c| c.as_ref().is_some_and(|c| !c.later().is_empty())),
+        move || {
+            view()
+                .pt(px(16.0))
+                .border_t_1()
+                .border_color(move || theme().border)
+                .test_id("reader-later")
+                .child(lines(w, move || beside(true)))
+        },
+    );
     let title = view()
         .gap(px(8.0))
         .child(
@@ -346,16 +396,9 @@ fn message(w: Window) -> impl IntoElement {
                         )
                         .child(view().flex_1())
                         .child(
-                            text(move || {
-                                let clock = clock(w);
-                                header.with(|h| {
-                                    format::date(h.date, &clock)
-                                        .map(|d| i18n::text(&d))
-                                        .unwrap_or_default()
-                                })
-                            })
-                            .text_xs()
-                            .text_color(muted),
+                            text(move || date_text(w, header.with(|h| h.date)))
+                                .text_xs()
+                                .text_color(muted),
                         ),
                 )
                 .child(
@@ -371,25 +414,16 @@ fn message(w: Window) -> impl IntoElement {
                                 .text_xs()
                                 .text_color(muted),
                         )
-                        .child(
-                            view()
-                                .px(px(6.0))
-                                .py(px(2.0))
-                                .rounded(px(4.0))
-                                .on_press(move || expanded.update(|on| *on = !*on))
-                                .child(
-                                    text(move || {
-                                        i18n::t(if details() {
-                                            "reader.hide_details"
-                                        } else {
-                                            "reader.details"
-                                        })
-                                    })
-                                    .text_xs()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(move || theme().foreground),
-                                ),
-                        ),
+                        .child(toggle(
+                            move || {
+                                i18n::t(if details() {
+                                    "reader.hide_details"
+                                } else {
+                                    "reader.details"
+                                })
+                            },
+                            move || expanded.update(|on| *on = !*on),
+                        )),
                 ),
         );
     let full_header = when(details, move || {
@@ -423,7 +457,7 @@ fn message(w: Window) -> impl IntoElement {
                 },
             ))
     });
-    let blocking = computed(move || rules::blocking_selected(w));
+    let blocking = computed(move || rules::blocking_open(w));
     let blocked = when(
         move || blocking.with(|entries| !entries.is_empty()),
         move || blocked_sender(w, blocking),
@@ -447,15 +481,84 @@ fn message(w: Window) -> impl IntoElement {
                     .gap(px(16.0))
                     .opacity(header_shown)
                     .child(title)
+                    .child(earlier)
                     .child(sender)
                     .child(full_header)
                     .child(blocked),
             )
             .child(body(w, sideways))
-            .child(view().opacity(shown).child(attachments(w))),
+            .child(view().opacity(shown).child(attachments(w)))
+            .child(later),
     );
     // Wrap the scroll area so horizontal overflow gets a pane-bottom scrollbar.
     sideways.around(pane)
+}
+
+/// A small text control saying what `label` returns, for turning something on and off.
+fn toggle(label: impl Fn() -> String + 'static, on_press: impl Fn() + 'static) -> impl IntoElement {
+    view()
+        .px(px(6.0))
+        .py(px(2.0))
+        .rounded(px(4.0))
+        .hover(|s| s.bg(move || theme().accent))
+        .on_press(on_press)
+        .child(
+            text(label)
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(move || theme().foreground),
+        )
+}
+
+/// The full date and time of `timestamp` on the user's clock (reactive), empty without one.
+fn date_text(w: Window, timestamp: Option<i64>) -> String {
+    format::date(timestamp, &clock(w))
+        .map(|d| i18n::text(&d))
+        .unwrap_or_default()
+}
+
+/// Other messages of the open one's conversation, each a line that opens it in its place.
+fn lines(w: Window, of: impl Fn() -> Vec<Line> + 'static) -> impl IntoElement {
+    let muted = move || theme().muted_foreground;
+    view().gap(px(2.0)).child(each(
+        of,
+        |line| line.id,
+        move |line, _| {
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(8.0))
+                .h(px(30.0))
+                .mx(px(-6.0))
+                .px(px(6.0))
+                .rounded(px(8.0))
+                .hover(|s| s.bg(move || theme().accent))
+                .on_press(move || opened::open(w, line.with_untracked(|l| l.id)))
+                .child(
+                    text(move || line.with(|l| l.sender.clone()))
+                        .flex_shrink_0()
+                        .max_w(px(200.0))
+                        .number_of_lines(1)
+                        .text_sm()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(move || theme().foreground),
+                )
+                .child(
+                    text(move || line.with(|l| l.snippet.clone()))
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .number_of_lines(1)
+                        .text_sm()
+                        .text_color(muted),
+                )
+                .child(
+                    text(move || date_text(w, line.with(|l| l.date)))
+                        .flex_shrink_0()
+                        .text_xs()
+                        .text_color(muted),
+                )
+        },
+    ))
 }
 
 fn body(w: Window, sideways: web::Sideways) -> impl IntoElement {

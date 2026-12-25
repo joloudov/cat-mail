@@ -156,8 +156,8 @@ async fn rebuild(engine: &Arc<Engine>, ids: Vec<MessageId>) -> (usize, usize) {
                         // displaying it.
                         let account = rebuilt.stale.account;
                         changed.insert((account, rebuilt.stale.folder));
-                        let labels = messages.touched_labels();
-                        changed.extend(labels.into_iter().map(|folder| (account, folder)));
+                        let elsewhere = messages.touched_folders();
+                        changed.extend(elsewhere.into_iter().map(|folder| (account, folder)));
                         stored += 1;
                     }
                 }
