@@ -217,11 +217,6 @@ impl Scope {
 
 /// Request-scoped MCP handler; cheap to clone because the router, limits, and uploads
 /// state are shared via `Arc`.
-///
-/// The `field-leak` allowlist entries for `client`, `scope`, `asked`, and `uploads`
-/// exist because `deslop-please` does not count `#[tool_router]` impl blocks as `Mail`'s
-/// own methods; plain `impl Mail` blocks access the same fields directly. See
-/// `docs/architecture/mcp.md`.
 #[derive(Clone)]
 pub(crate) struct Mail {
     client: MailClient,
