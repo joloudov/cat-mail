@@ -15,7 +15,7 @@ use crate::form::confirmed;
 use crate::form::fact;
 use crate::icons::{Icon, icon};
 use crate::mailbox::compose;
-use crate::mailbox::list::back_button;
+use crate::mailbox::list::close_button;
 use crate::mailbox::listing;
 use crate::shell::Window;
 use crate::shell::chrome;
@@ -40,7 +40,7 @@ fn toolbar(w: Window, draft: Memo<Option<Rc<DraftSummary>>>) -> impl IntoElement
     let id = move || draft.with(|d| d.as_ref().map(|d| d.id));
     chrome::toolbar()
         .gap(px(2.0))
-        .child(back_button(w))
+        .child(close_button(w))
         .child(separator(Size::Bar))
         .child(primary_button(
             Icon::PencilSquare,

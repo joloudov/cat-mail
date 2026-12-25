@@ -188,6 +188,7 @@ fn picker_dialog(w: Window, picker: Picker) -> impl IntoElement {
             .border_1()
             .border_color(move || theme().border)
             .bg(move || theme().popover)
+            .test_id("picker")
             .child(
                 view()
                     .flex_row()

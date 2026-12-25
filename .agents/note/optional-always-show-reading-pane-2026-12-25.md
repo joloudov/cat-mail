@@ -18,8 +18,9 @@ The reading pane currently slides in beside a widened single-line list when a me
 
 - `crates/catmail-frontend/src/settings/mod.rs`: add the persisted setting and cover it in settings round-trip/default tests.
 - `crates/catmail-gui/src/windows/settings/{mod.rs,reading.rs}`: expose the window-followed setting and render the Settings › Reading toggle.
-- `crates/catmail-gui/src/mailbox/list/mod.rs`: make `list_open` / `pane_open` honor the setting and branch `follow_selection` to skip transitions while revealing an out-of-view selected row.
+- `crates/catmail-gui/src/mailbox/list/mod.rs`: make `list_open` / `pane_open` honor the setting and branch `follow_selection` to skip transitions while revealing an out-of-view selected row (`reveal`, which shares the row measuring, `row_span`, with the transition). `pane_pinned` is the one place the mailbox reads the setting from.
+- `crates/catmail-gui/src/mailbox/list/mod.rs`: `back_button`, the leading button of the reader, draft and outbox toolbars, becomes `close_button` (×, "Close") in both layouts: with the pane always shown there is nothing to go back to, and "Back" never described closing a pane well.
 - `crates/catmail-gui/src/mailbox/panes.rs`: clear the retained draft/outbox overlay when selection clears in always-show mode.
-- `crates/catmail-gui/src/mailbox/reader/view.rs`: hide the toolbar and show the localized empty prompt only while the setting is enabled.
+- `crates/catmail-gui/src/mailbox/reader/view.rs`: hide the toolbar and show the localized empty prompt only while the setting is enabled and nothing is selected. A selected draft or outbox entry leaves the reader empty as well, but its own pane covers it, so the prompt follows the selection rather than the reader's state. On macOS the hidden toolbar leaves its row behind (`chrome::move_row`), since the window is dragged from there.
 - All four locale files gain `settings.reading.always_show_reading_pane` and `reader.no_message_selected`.
-- Headless tests cover toggling the setting on and off while running, keeping the list width fixed across open/clear, hiding the default prompt, and clearing a draft overlay. `gui.md` and `ROADMAP.md` describe the opt-in mode.
+- Headless tests cover toggling the setting on and off while running, keeping the list width fixed across open/clear, hiding the default prompt, clearing a draft overlay (with no prompt under the draft), and scrolling to a message opened out of view. `gui.md` and `ROADMAP.md` describe the opt-in mode.

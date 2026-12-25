@@ -19,8 +19,8 @@ use std::sync::Arc;
 
 use catmail_core::test_support::{OAuthFakes, add_fake_account, add_synced_account, local_account};
 use catmail_core::{
-    AccountId, Config, DraftSummary, ListQuery, MailClient, MailClientBuilder, MemorySecrets,
-    MessageId, OAuthProvider, SyncSchedule,
+    AccountId, Config, DraftBody, DraftContent, DraftSummary, ListQuery, MailClient,
+    MailClientBuilder, MemorySecrets, MessageId, OAuthProvider, SyncSchedule,
 };
 use catmail_testkit::{FakeImap, FakeMailbox, FakeSmtp, ServerState, SmtpState};
 use mail_parser::{Message, MessageParser};
@@ -176,6 +176,23 @@ impl TestMail {
             .find(|m| m.subject.as_deref() == Some(subject))
             .unwrap_or_else(|| panic!("no {subject:?} in the INBOX"));
         (account, message.id)
+    }
+
+    /// Writes a draft with `subject` on this computer and syncs the account.
+    pub fn local_draft(&self, subject: &str) {
+        let account = self.account.expect("an account");
+        pollster::block_on(self.client.create_draft(
+            account,
+            None,
+            DraftContent {
+                subject: subject.into(),
+                body: DraftBody::plain("Written here."),
+                ..DraftContent::default()
+            },
+            Vec::new(),
+        ))
+        .unwrap();
+        pollster::block_on(self.client.sync_account(account)).unwrap();
     }
 
     /// Returns `true` if the IMAP server currently contains mailbox `name`.

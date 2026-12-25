@@ -81,23 +81,20 @@ pub fn panes(w: Window) -> impl IntoElement {
     });
     // `list::follow_selection` sequences these: opening shrinks the list before sliding the pane
     // in; closing slides the pane out before widening the list.
-    let open = move || list::pane_open(w);
-    let list_open = move || list::list_open(w);
+    let open = computed(move || list::pane_open(w));
+    let open = move || open.get();
+    let list_open = computed(move || list::list_open(w));
+    let list_open = move || list_open.get();
     // Retain the most recent pane variant so its content remains visible while sliding out.
-    // When the reading pane is always shown, clearing selection removes a draft or outbox
-    // pane immediately and leaves the empty reader prompt underneath.
+    // A pinned pane doesn't slide out: clearing selection removes a draft or outbox pane
+    // at once and leaves the empty reader prompt underneath.
     let last = stored(None::<Pane>);
-    let always_show = move || crate::windows::settings::always_show_reading_pane(w);
-    let shown = computed(move || match pane.get() {
-        Some(now) => {
-            last.replace(Some(now));
-            Some(now)
-        }
-        None if always_show() => {
-            last.replace(None);
-            None
-        }
-        None => last.get(),
+    let shown = computed(move || {
+        let now = pane
+            .get()
+            .or_else(|| last.get().filter(|_| !list::pane_pinned(w)));
+        last.replace(now);
+        now
     });
     let widths = w.local::<PaneWidths>();
     // Split into separate memos so dragging one divider does not restyle the other pane.

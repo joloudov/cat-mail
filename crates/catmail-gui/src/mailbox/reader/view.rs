@@ -12,9 +12,9 @@ use crate::clock::clock;
 use crate::icons::{Icon, icon};
 use crate::mailbox::commands;
 use crate::mailbox::compose;
-use crate::mailbox::list::back_button;
+use crate::mailbox::list::close_button;
 use crate::mailbox::list::{self};
-use crate::mailbox::listing;
+use crate::mailbox::listing::{self, Selected};
 use crate::mailbox::rules;
 use crate::shell::i18n;
 use crate::shell::theme::SelectableText as _;
@@ -26,21 +26,29 @@ use super::{
     save_attachment, show_remote_images,
 };
 use crate::shell::Window;
-use crate::windows::settings;
 
 /// Builds the persistent reading pane view (kept mounted off-screen by `mailbox::panes` when closed so the WebView stays alive).
 pub fn reader(w: Window) -> View {
-    let state = computed(move || w.local::<Reading>().with(|r| r.state.clone()));
-    let failed_ = computed(move || match state.get() {
-        State::Failed(error) => Some(error),
-        _ => None,
+    let failed_ = computed(move || {
+        w.local::<Reading>().with(|r| match &r.state {
+            State::Failed(error) => Some(error.clone()),
+            _ => None,
+        })
     });
+    // Nothing selected at all: a draft or an outbox entry leaves the reader empty too, but
+    // its own pane covers it.
     let empty =
-        move || settings::always_show_reading_pane(w) && matches!(state.get(), State::Empty);
+        computed(move || list::pane_pinned(w) && w.local::<Selected>().with(|s| s.0.is_none()));
+    let empty = move || empty.get();
     view()
         .flex_1()
         .min_w(px(0.0))
         .child(when(move || !empty(), move || toolbar(w)))
+        // The toolbar is also where the window is dragged from on macOS.
+        .child(when(
+            move || empty() && chrome::has_window_buttons(),
+            chrome::move_row,
+        ))
         .child(dynamic(move || match failed_.get() {
             Some(error) => failed(w, error).into_element(),
             None => view().into_element(),
@@ -65,14 +73,11 @@ pub fn reader(w: Window) -> View {
 }
 
 /// Centered prompt shown while no message, draft, or outbox entry is selected and the
-/// reading pane is always shown.
+/// reading pane is pinned open.
 fn empty_state() -> impl IntoElement {
     view()
         .absolute()
-        .top(px(0.0))
-        .left(px(0.0))
-        .right(px(0.0))
-        .bottom(px(0.0))
+        .inset_0()
         .bg(move || theme().background)
         .items_center()
         .justify_center()
@@ -138,7 +143,7 @@ fn toolbar(w: Window) -> impl IntoElement {
     let has_sender = move || message.with(|m| m.as_ref().is_some_and(|m| !m.from.is_empty()));
     chrome::toolbar()
         .gap(px(2.0))
-        .child(back_button(w))
+        .child(close_button(w))
         .child(separator(Size::Bar))
         .child(commands::group(
             w,
