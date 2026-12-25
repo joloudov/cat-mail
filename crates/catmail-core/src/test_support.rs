@@ -183,6 +183,12 @@ impl TestSecrets {
         WritesHeld(self)
     }
 
+    /// Lets the writes [`hold_writes`](Self::hold_writes) blocked go on.
+    fn release_writes(&self) {
+        self.state().held = false;
+        self.opened.notify_all();
+    }
+
     /// Waits until at least one write is blocked by [`hold_writes`](Self::hold_writes).
     pub async fn write_held(&self) {
         loop {
@@ -248,7 +254,6 @@ pub struct WritesHeld<'a>(&'a TestSecrets);
 
 impl Drop for WritesHeld<'_> {
     fn drop(&mut self) {
-        self.0.state().held = false;
-        self.0.opened.notify_all();
+        self.0.release_writes();
     }
 }

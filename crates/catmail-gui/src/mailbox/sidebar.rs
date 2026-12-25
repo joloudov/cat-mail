@@ -225,7 +225,7 @@ fn toggle_folder(w: Window, item: ReadSignal<Item>) {
 pub fn sidebar(w: Window) -> impl IntoElement {
     // Expand every account automatically when `CATMAIL_GUI_UNFOLD` is set (for automated screenshots).
     if std::env::var_os("CATMAIL_GUI_UNFOLD").is_some() {
-        w.local::<Folds>().update(|f| f.unfold_all = true);
+        w.local::<Folds>().update(Folds::unfold_all);
     }
     let groups = computed(move || {
         w.local::<Folds>().with(|folds| {

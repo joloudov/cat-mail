@@ -3,16 +3,6 @@
   "findings": [
     {
       "rule": "field-leak",
-      "key": "catmail_core::test_support::TestSecrets::state",
-      "fingerprint": "21fc4b19f6d8403e"
-    },
-    {
-      "rule": "field-leak",
-      "key": "catmail_frontend::mailbox::sidebar::Folds::unfold_all",
-      "fingerprint": "53de2b54b35dff95"
-    },
-    {
-      "rule": "field-leak",
       "key": "catmail_mcp::uploads::Receiving::until",
       "fingerprint": "f680e868dbbd6e0b"
     },
