@@ -20,7 +20,9 @@ reading pane added three).
   `stored` per type), as nsh's guide asks for such values.
 - **A value that follows another is derived.** The rule dialog's "also apply" checkbox and
   the reader header's expanded state were reset by effects; both are `linked_signal`s now,
-  which reset when their source changes and can still be set.
+  which reset when their source changes and can still be set. The header's follows a memo
+  of the selected message, not the selection itself: that signal notifies on every write,
+  and it is written again with the row it already has.
 - **A reaction is marked as one.** The rest are not values but steps taken for a change:
   the reader loading a page, the list's open/close transition, a dialog counting itself as
   open, the rule preview starting its load, the sign-in page opening when the last account

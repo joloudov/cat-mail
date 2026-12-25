@@ -267,9 +267,11 @@ fn message(w: Window) -> impl IntoElement {
             .unwrap_or_default()
     });
     // Whether the header's fields are expanded rather than summarized: another message opens
-    // with the summary again.
+    // with the summary again. A memo, as the selection is written again with the row it
+    // already has (a press on the open row, a list that refreshed).
+    let selected = computed(move || listing::selected_id(w));
     let expanded = linked_signal(move || {
-        listing::selected_id(w);
+        selected.get();
         false
     });
     let details = move || expanded.get();

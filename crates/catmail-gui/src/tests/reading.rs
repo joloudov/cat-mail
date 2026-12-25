@@ -39,6 +39,34 @@ fn opens_a_message_from_the_list_and_marks_it_read() {
 }
 
 #[test]
+fn the_header_stays_expanded_until_another_message_opens() {
+    let mail = TestMail::start();
+    let (mut desktop, _main) = mail.open();
+    let app = &mut desktop.app;
+    app.wait_for("3 unread").unwrap();
+
+    open_message(app, "Lunch on Friday");
+    app.press("id:reader >> text:Details").unwrap();
+    app.wait_for_within("id:reader >> text:Hide details", WAIT)
+        .unwrap();
+    // Opening the row that is open already selects it again: the same message.
+    app.press("id:list >> text:Lunch on Friday").unwrap();
+    app.wait(std::time::Duration::from_millis(100)).unwrap();
+    assert!(
+        app.screen()
+            .matches("id:reader >> text:Hide details")
+            .unwrap()
+    );
+
+    open_message(app, "Quarterly report");
+    assert!(
+        !app.screen()
+            .matches("id:reader >> text:Hide details")
+            .unwrap()
+    );
+}
+
+#[test]
 fn escape_pressed_twice_still_lays_the_list_out_alone() {
     let mail = TestMail::start();
     let (mut desktop, _main) = mail.open();
