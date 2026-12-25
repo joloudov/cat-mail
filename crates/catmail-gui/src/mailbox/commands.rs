@@ -15,8 +15,8 @@ use crate::buttons::{Size, icon_button, separator};
 use crate::engine::client;
 use crate::form;
 use crate::icons::Icon;
-use crate::mailbox::listing;
 use crate::mailbox::picker::{Picker, Picking, open_picker};
+use crate::mailbox::{listing, opened};
 use crate::shell::Window;
 use crate::shell::i18n;
 use crate::toast::{Level, notify};
@@ -89,9 +89,9 @@ pub fn can_edit_labels(w: Window, message: &MessageSummary) -> bool {
     })
 }
 
-/// Opens the label picker for the currently selected message; it closes automatically if selection changes.
+/// Opens the label picker for the open message; it closes automatically when another opens.
 pub fn edit_labels(w: Window) {
-    let Some(message) = listing::selected_message(w) else {
+    let Some(message) = untracked(|| opened::message(w)) else {
         return;
     };
     let labels = with_account(w, message.account_id, |e| {

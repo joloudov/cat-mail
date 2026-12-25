@@ -471,15 +471,15 @@ async fn in_folder<T>(
 /// the server.
 async fn forget(engine: &Arc<Engine>, location: MessageLocation) -> Result<()> {
     let (account, folder) = (location.account, location.folder);
-    let (deleted, labels) = engine
+    let (deleted, elsewhere) = engine
         .write(move |db| {
             let messages = db.messages();
-            Ok((messages.delete_gone(&location)?, messages.touched_labels()))
+            Ok((messages.delete_gone(&location)?, messages.touched_folders()))
         })
         .await?;
     if deleted {
         // Notify both the location folder and any Gmail labels that showed the message.
-        for folder in BTreeSet::from_iter(labels.into_iter().chain([folder])) {
+        for folder in BTreeSet::from_iter(elsewhere.into_iter().chain([folder])) {
             engine.emit(Event::MessagesChanged { account, folder });
         }
     }
@@ -530,14 +530,14 @@ async fn ensure_downloaded(engine: &Arc<Engine>, id: MessageId, whole: bool) -> 
         let storage = engine.storage();
         move || {
             let body = content::parse(&storage, fetched)?;
-            let labels = storage.write(|db| {
+            let elsewhere = storage.write(|db| {
                 let messages = db.messages();
                 Ok(messages
                     .store_body(id, &body)?
-                    .then(|| messages.touched_labels()))
+                    .then(|| messages.touched_folders()))
             })?;
-            if labels.is_some() {
-                return Ok(labels);
+            if elsewhere.is_some() {
+                return Ok(elsewhere);
             }
             // `store_body` returned false: either another task stored it or the row vanished.
             let location = storage.read(|db| db.messages().location(id))?;
@@ -548,10 +548,10 @@ async fn ensure_downloaded(engine: &Arc<Engine>, id: MessageId, whole: bool) -> 
         }
     })
     .await?;
-    if let Some(labels) = stored {
+    if let Some(elsewhere) = stored {
         // Emit changes for the folder and Gmail labels because snippets and attachment flags
         // updated.
-        for folder in labels.into_iter().chain([folder]) {
+        for folder in elsewhere.into_iter().chain([folder]) {
             engine.emit(Event::MessagesChanged { account, folder });
         }
     }

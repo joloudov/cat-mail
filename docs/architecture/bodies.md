@@ -281,6 +281,6 @@ BlobStore；已在本地的直接引用。一封有 20 张内嵌图片的 newsle
   就说明它仍是下载开始时的那个（文件夹, UID）。
 - 正文、附件行、摘要、`has_attachments` 和全文索引在同一个事务里写入（`Messages::store_body`）；
   并发下载同一封邮件时只有一个写入，另一个直接读结果。提交后给列着它的每个文件夹发 `MessagesChanged`：所在
-  位置，Gmail 上还有它的标签和 Starred（`Messages::touched_labels`；一行邮件在那些列表里也显示摘要和附件
+  位置，Gmail 上还有它的标签和 Starred（`Messages::touched_folders`；一行邮件在那些列表里也显示摘要和附件
   标记），打开、预取、重建都一样。
 - 连接层把整条响应读进内存（见 [IMAP / 连接层](protocol.md#连接层)），所以附件是取回后再写入 BlobStore，不是流式落盘。

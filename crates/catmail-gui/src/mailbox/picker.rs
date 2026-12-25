@@ -13,7 +13,7 @@ use crate::accounts::with_accounts;
 use crate::buttons::{Size, icon_button};
 use crate::form;
 use crate::icons::{Icon, icon};
-use crate::mailbox::listing;
+use crate::mailbox::{listing, opened};
 use crate::shell::Window;
 use crate::shell::i18n;
 
@@ -59,9 +59,9 @@ fn picker_dialog(w: Window, picker: Picker) -> impl IntoElement {
         Picking::Move(_) => None,
     };
     if let Some(id) = labels {
-        // Close if the target message is no longer selected (e.g., removing the active label advances selection).
+        // Close if the target message is no longer open (e.g., removing the active label advances selection).
         effect(move || {
-            if listing::selected_id(w) != Some(id) {
+            if opened::id(w) != Some(id) {
                 untracked(move || close_picker(w));
             }
         });
@@ -69,7 +69,8 @@ fn picker_dialog(w: Window, picker: Picker) -> impl IntoElement {
     // Derive checked labels reactively from the list so external or rolled-back changes stay in sync.
     let checked = computed(move || -> HashSet<FolderId> {
         match labels {
-            Some(id) => listing::message(w, id)
+            Some(id) => opened::message(w)
+                .filter(|m| m.id == id)
                 .map(|m| m.labels.into_iter().collect())
                 .unwrap_or_default(),
             None => HashSet::new(),
@@ -258,9 +259,9 @@ fn move_to(w: Window, messages: &[MessageSummary], to: FolderId) {
     );
 }
 
-/// Toggles `label` on the selected message; removes it from the current view if viewing that label.
+/// Toggles `label` on the open message; removes it from the current view if viewing that label.
 fn toggle_label(w: Window, id: MessageId, label: FolderId) {
-    let Some(message) = listing::selected_message(w).filter(|m| m.id == id) else {
+    let Some(message) = untracked(|| opened::message(w)).filter(|m| m.id == id) else {
         return;
     };
     listing::run_change(w, commands::label_change(&message, label));

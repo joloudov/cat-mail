@@ -247,14 +247,21 @@ pub fn archivable(messages: &[MessageSummary], accounts: &[AccountEntry]) -> Cha
     )
 }
 
-/// Resolves the shared account for `messages` and its viewed folder in `source`.
+/// Resolves the shared account for `messages` and the folder they are viewed in: the one
+/// `source` lists of that account, if they are all there. A message opened from another's
+/// conversation need not be (a reply in Sent, read from the list of INBOX): it is then
+/// looked at nowhere, as a search result is, and a move takes no label off it.
 fn moving<'a>(
     messages: &[MessageSummary],
     accounts: &'a [AccountEntry],
     source: Option<&Source>,
 ) -> Option<(&'a AccountEntry, Option<FolderId>)> {
     let entry = AccountEntry::find(accounts, one_account(messages)?)?;
-    Some((entry, source.and_then(|s| s.shown_in(entry))))
+    let there = |m: &MessageSummary, folder| m.folder_id == folder || m.labels.contains(&folder);
+    let shown_in = source
+        .and_then(|s| s.shown_in(entry))
+        .filter(|&folder| messages.iter().all(|m| there(m, folder)));
+    Some((entry, shown_in))
 }
 
 /// Collects the subset of `messages` (from a single account) that moving to `to` changes.
@@ -493,6 +500,16 @@ mod tests {
         let targets = move_targets(&messages, &accounts, Some(&listed)).unwrap();
         assert!(targets.iter().any(|(id, _)| *id == inbox));
         assert!(!targets.iter().any(|(id, _)| *id == work), "it is there");
+        // Opened from a conversation read in INBOX, it isn't in INBOX itself: it can be
+        // moved there, and no label comes off.
+        let read_in = Source::Place(Place::Folder(inbox));
+        let targets = move_targets(&messages, &accounts, Some(&read_in)).unwrap();
+        assert!(targets.iter().any(|(id, _)| *id == inbox));
+        let change = movable(&messages, &accounts, Some(&read_in), inbox);
+        assert_eq!(
+            (ids(&change), &change.op),
+            (vec![1], &Op::Move { shown_in: None, to })
+        );
         // Search results span all folders, so no source label is removed.
         let search = Source::Search("lunch".into());
         let change = movable(&messages, &accounts, Some(&search), inbox);

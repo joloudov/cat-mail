@@ -98,24 +98,6 @@ impl Listing {
         checked.cloned().collect()
     }
 
-    /// Returns the target messages for a keyboard command: checked messages if any,
-    /// otherwise the selected message.
-    pub fn keyed(
-        &self,
-        checked: &HashSet<MessageId>,
-        selected: Option<RowId>,
-    ) -> Vec<MessageSummary> {
-        let messages = self.checked(checked);
-        if !messages.is_empty() {
-            return messages;
-        }
-        let selected = match selected {
-            Some(RowId::Message(id)) => self.message(id),
-            _ => None,
-        };
-        selected.into_iter().cloned().collect()
-    }
-
     /// Returns the messages a drag of the row `row` carries: every checked message when
     /// `row` is one of them, otherwise `row` alone.
     pub fn dragged(&self, row: MessageId, checked: &HashSet<MessageId>) -> Vec<MessageSummary> {
@@ -872,26 +854,6 @@ mod tests {
         );
         let next = list.model.refresh(&list.listing).unwrap();
         assert_eq!(list.load(&next, &[9, 1, 3]).unwrap().select, Select::Keep);
-    }
-
-    #[test]
-    fn a_key_acts_on_the_messages_checked_or_else_the_one_selected() {
-        let (mut list, first) = List::new();
-        list.load(&first, &[1, 2, 3]);
-        let keyed = |list: &List| -> Vec<i64> {
-            let keyed = list.listing.keyed(&list.checked, list.selected);
-            keyed.iter().map(|m| m.id.0).collect()
-        };
-        assert!(keyed(&list).is_empty());
-        list.open(m(2));
-        assert_eq!(keyed(&list), [2]);
-        // Checked rows stay ordered top to bottom regardless of insertion order.
-        list.checked = HashSet::from([MessageId(3), MessageId(1)]);
-        assert_eq!(keyed(&list), [1, 3]);
-        // Selecting a draft does not target message commands.
-        list.checked.clear();
-        list.selected = Some(RowId::Draft(catmail_core::DraftId(2)));
-        assert!(keyed(&list).is_empty());
     }
 
     #[test]

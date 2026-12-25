@@ -7,7 +7,7 @@ use nsh_core::prelude::*;
 
 use crate::accounts::with_accounts;
 use crate::engine::client;
-use crate::mailbox::listing;
+use crate::mailbox::{listing, opened};
 use crate::shell;
 use crate::shell::Window;
 use crate::shell::i18n;
@@ -37,16 +37,16 @@ pub fn new_message(w: Window) {
     }
 }
 
-/// Replies to the currently selected message (to the sender only, or to all recipients when `all` is `true`).
+/// Replies to the open message (to the sender only, or to all recipients when `all` is `true`).
 pub fn reply(w: Window, all: bool) {
-    if let Some(message) = untracked(move || listing::selected_id(w)) {
+    if let Some(message) = untracked(move || opened::id(w)) {
         open(w, ComposeFrom::Reply { message, all });
     }
 }
 
-/// Forwards the currently selected message inline or as an attachment when `as_attachment` is `true`.
+/// Forwards the open message inline or as an attachment when `as_attachment` is `true`.
 pub fn forward(w: Window, as_attachment: bool) {
-    if let Some(message) = untracked(move || listing::selected_id(w)) {
+    if let Some(message) = untracked(move || opened::id(w)) {
         open(
             w,
             ComposeFrom::Forward {

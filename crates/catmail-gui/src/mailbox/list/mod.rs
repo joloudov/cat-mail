@@ -28,8 +28,9 @@ use crate::icons::{Icon, icon};
 use crate::mailbox::commands;
 use crate::mailbox::listing::{
     Checked, ListRef, Loading, SearchText, Selected, SelectedPlace, checked_messages, clear_search,
-    filter, keyed, load_more, settle, toggle_checked, typed,
+    filter, load_more, settle, toggle_checked, typed,
 };
+use crate::mailbox::opened;
 use crate::mailbox::rules;
 use crate::motion;
 use crate::shell::Window;
@@ -114,7 +115,7 @@ fn clear_search_field(w: Window, search: ElementRef) {
     search.blur();
 }
 
-/// Binds message action shortcuts operating on checked messages, or the selected message.
+/// Binds message action shortcuts operating on checked messages, or the open message.
 fn bind_command_keys(w: Window) {
     let keys = [
         ("e", MessageCommand::Archive),
@@ -125,7 +126,7 @@ fn bind_command_keys(w: Window) {
         ("mod+shift+l", MessageCommand::ToggleFlag),
     ];
     for (key, command) in keys {
-        on_key(key, move |_| commands::run(w, command, keyed(w)));
+        on_key(key, move |_| commands::run(w, command, opened::keyed(w)));
     }
     // Match Gmail's shortcut for editing labels.
     on_key("l", move |_| commands::edit_labels(w));

@@ -334,7 +334,7 @@ impl Messages<'_> {
     }
 
     /// Records all label/Starred folders showing messages in `folder` before bulk operations
-    /// such as a `UIDVALIDITY` reset (see [`touched_labels`](Self::touched_labels)).
+    /// such as a `UIDVALIDITY` reset (see [`touched_folders`](Self::touched_folders)).
     pub fn note_folder_shown(&self, folder: FolderId) -> Result<()> {
         self.note_shown_in(folder, None)
     }
@@ -827,7 +827,7 @@ mod tests {
                     vec![inbox.clone(), user("Hidden"), user("Work")],
                 )];
                 messages.update_flags(all_mail, &relabelled)?;
-                Ok(messages.touched_labels())
+                Ok(messages.touched_folders())
             })
             .unwrap();
         let mut expected = vec![f["INBOX"], f["Work"], hidden.id];
@@ -861,13 +861,13 @@ mod tests {
             .write(|db| {
                 let messages = db.messages();
                 messages.store_body(three, &body())?;
-                let stored = messages.touched_labels();
+                let stored = messages.touched_folders();
                 let rebuilt = NewBody {
                     version: 2,
                     ..body()
                 };
                 messages.rebuild_body(three, 1, &rebuilt)?;
-                Ok([stored, messages.touched_labels()])
+                Ok([stored, messages.touched_folders()])
             })
             .unwrap();
         assert_eq!(touched, [showing.clone(), showing]);
@@ -906,7 +906,7 @@ mod tests {
         let (deleted, touched) = store
             .write(|db| {
                 let messages = db.messages();
-                Ok((messages.delete_gone(&gone)?, messages.touched_labels()))
+                Ok((messages.delete_gone(&gone)?, messages.touched_folders()))
             })
             .unwrap();
         assert!(deleted);
@@ -936,7 +936,7 @@ mod tests {
             .write(|db| {
                 let messages = db.messages();
                 let upserted = messages.upsert(account, trash, &[trashed])?;
-                Ok((upserted, messages.touched_labels()))
+                Ok((upserted, messages.touched_folders()))
             })
             .unwrap();
         assert_eq!(

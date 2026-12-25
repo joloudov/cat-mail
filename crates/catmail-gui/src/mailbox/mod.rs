@@ -11,6 +11,7 @@ mod drag;
 mod folder_commands;
 pub mod list;
 mod listing;
+mod opened;
 mod outbox;
 pub mod panes;
 mod picker;
@@ -132,7 +133,7 @@ fn mailbox(w: Window) -> impl IntoElement {
             listing::show(w, place.map(Source::Place));
         });
     });
-    effect(move || reader::follow_selection(w));
+    effect(move || reader::follow_open(w));
     // Remember the selected place so the next main window reopens here.
     effect(move || shell::left_at(w.local::<SelectedPlace>().with(|s| s.0.clone())));
     // Handle requests ([`Ask`]) queued before or arriving after the mailbox opens.
@@ -216,6 +217,7 @@ fn on_event(w: Window, event: Option<&Event>) {
     let refresh = Refresh::after(event, shown.as_ref(), &sidebar::shown_folders(w));
     let refresh = throttle(w).borrow_mut().ask(refresh);
     read_again(w, refresh);
+    opened::on_event(w, event);
     match event {
         Some(&Event::AccountStatusChanged { account }) => sidebar::status_changed(w, account),
         Some(&Event::DraftsChanged { account }) => sidebar::count_drafts(w, account),

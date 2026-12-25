@@ -61,6 +61,8 @@ src/
     folder_commands.rs  文件夹的右键菜单：新建、改名、删除
     listing.rs     列表显示什么：发起读取并交给 frontend 的 ListModel、选中、勾选、视图过滤、搜索、侧栏选中的地方；
                    对邮件的改动（run_change），之后选中跟着移
+    opened.rs      读信区打开的是哪封（选中的那封，或从读信区打开的同会话的另一封）、它的会话；
+                   工具栏、快捷键、回复转发问的都是它
     list/          中栏：mod.rs 列、标题、搜索框、快捷键、开合右栏时行留在原处（设置可改为始终显示）；rows.rs 日期标题和三种行
     commands.rs    对邮件的命令：图标按钮组、快捷键、被拒改动的通知
     compose.rs     从主窗口发起新邮件、回复、转发与对应快捷键
@@ -327,7 +329,7 @@ src/
 命令模型位于 `catmail_frontend::mailbox::commands`，直接基于当前账户列表（`&[AccountEntry]`）计算 `Applies`（可用状态）、命令名称、“Move to”目标文件夹列表、永久删除的确认文案以及被拒改动的说明。
 
 - **统一的改动描述（`Change`）**：每项改动描述目标邮件、要调用的引擎操作（`Op`，由 `Change::run` 分派至对应 `MailClient` 方法）、失败提示模板（`Change::failure`：“Couldn't {what}”，与删除文件夹、发件箱动作同一格式）、是否可能导致邮件离开当前列表（`may_remove`，除标记操作外均为 true），以及执行后是否取消勾选（`unchecks`，归档、移动、删除为 true）。
-- **状态查询与执行入口**：快捷键的作用对象由 `Listing::keyed` 决定；仅跟踪选中邮件是否离开由 `ListModel::expect_removal` 处理；一封邮件“在哪个视图下被查看”（影响 Gmail 移动时去掉哪个标签以及列表行省略哪个标签名）由 `Source::shown_in` 给出（列表行按账户预先缓存一份 `shown_in_each`）。所有变动操作——包括命令栏、“Move to”与“Labels”对话框以及“打开即标为已读”——最终都通过 `listing::run_change` 统一执行（先按 `Change` 取消勾选、登记预期移除、调用引擎、失败时弹通知）；`mailbox/commands.rs` 只负责画按钮和决定下发什么 `Change`。
+- **状态查询与执行入口**：快捷键的作用对象由 `opened::keyed` 决定（勾选的，否则读信区打开的那封）；仅跟踪选中邮件是否离开由 `ListModel::expect_removal` 处理；一封邮件“在哪个视图下被查看”（影响 Gmail 移动时去掉哪个标签以及列表行省略哪个标签名）由 `Source::shown_in` 给出（列表行按账户预先缓存一份 `shown_in_each`）。所有变动操作——包括命令栏、“Move to”与“Labels”对话框以及“打开即标为已读”——最终都通过 `listing::run_change` 统一执行（先按 `Change` 取消勾选、登记预期移除、调用引擎、失败时弹通知）；`mailbox/commands.rs` 只负责画按钮和决定下发什么 `Change`。
 
 - **三处同一套按钮**：读信区工具栏、勾选工具栏、悬停的行都由 `commands::group` 生成，只显示图标，按用途分组：
   位置（Archive、Delete、Move to）；标记（已读 / 未读、Flag）；读信区另有内容（Show remote images、Open in
@@ -336,12 +338,13 @@ src/
   一次点击，作为附件转发不常用，放在菜单里。
   哪些可用、开关显示哪一面由 `Applies` 按这些邮件算，一个工具栏的几组共用一份。
 - **Labels 不在这套里**：它只改一封邮件，不是 `MessageCommand`，只有读信区工具栏在位置一组后面单独放一个按钮
-  （Gmail 账户才有，`commands::can_edit_labels`），快捷键 L 也只对选中的那封（`commands::edit_labels`）；
+  （Gmail 账户才有，`commands::can_edit_labels`），快捷键 L 也只对读信区打开的那封（`commands::edit_labels`）；
   勾选工具栏和悬停的行没有它。要三处一致，得先定多封勾选时 Labels 怎么改（只许一封，或者对话框按"全部有 /
   部分有 / 都没有"三态显示）。
-- **快捷键作用于勾选的邮件**：E、Delete / Backspace、Ctrl+Shift+M / U / L 有勾选时对勾选的，没有时对选中的
-  那封；读信区工具栏的按钮只对它显示的那封；L（Labels）、回复、转发（Ctrl+R、Ctrl+Shift+R、Ctrl+Shift+F）只对
-  选中的那封。
+- **快捷键作用于勾选的邮件**：E、Delete / Backspace、Ctrl+Shift+M / U / L 有勾选时对勾选的，没有时对读信区
+  打开的那封（`opened::keyed`）；读信区工具栏的按钮只对它显示的那封；L（Labels）、回复、转发（Ctrl+R、
+  Ctrl+Shift+R、Ctrl+Shift+F）也只对打开的那封。打开的通常就是选中的那封，从读信区打开了同会话的另一封时是那一封
+  （见[读信](#读信)），都不会悄悄作用于整个会话。
 - **打开即已读**（设置可关）：只在用户选中、或移走后打开下一封时标记，刷新后恢复选中不算。
 - **归档 / 删除 / 移动后打开下一封**（`list::Removal`）：命令先记下要移走的邮件，刷新后它仍是选中的那封却
   不在了，就按身份选中原来排在它后面、现在还在的第一行。邮件不一定离开：Gmail 上在"所有邮件"里移到标签、在
@@ -368,6 +371,23 @@ src/
 读信区（`mailbox/reader/`）：工具栏、标题、头部、正文、附件，在同一个滚动区里。头部的模型（`reader::Header`、附件的
 名字、保存对话框的起始目录）在 frontend。
 
+- **会话**（#556 第 3 步）：读信区显示打开的那封所在会话的其余邮件，各一行（发件人、摘要、时间），点一行就在
+  原处打开那一封。
+  - **显示哪些**（`catmail_frontend::mailbox::conversation::Conversation`）：引擎给出会话的所有行
+    （`MailClient::conversation`，连同各行的 Message-ID），前端从中挑：同一 Message-ID 的副本只显示一封（打开的
+    那封优先，其次没被丢掉的，再次与打开的那封同文件夹的）；Trash、Junk 里的和草稿（Gmail 上草稿在 All Mail，按 Drafts 标签认）不显示，除非打开的那封就在
+    那个文件夹里。行从不合并，这只是显示。
+  - **布局**：比打开的那封早的收在标题下的一行"N earlier messages"后面，点开才列出，所以打开的那封总在不用滚动
+    就看得到的地方；晚的列在正文和附件下面。同一时间只展开一封，用的还是那一个 web view（每多一个 web view 多一个
+    渲染进程）。
+  - **打开的不等于选中的**（`mailbox/opened.rs`）：已发送里自己的回复在收件箱的列表里没有行，所以"打开的是哪封"
+    单独记（规则在 frontend 的 `conversation::Opened`，窗口里的 signal 在 `opened.rs`），列表的选中不动。它记着是在哪封选中的邮件下、从哪个文件夹打开的：选中别的行就回到那一行的邮件；打开的
+    那封被删除或移走（行没了，或换了文件夹），也回到选中的那封，和列表里一行离开后的表现一致。
+    "打开即已读"对这样打开的邮件同样生效。
+  - **何时重读**：同账户任一文件夹的 `MessagesChanged`（`conversation::reads_again`）以及漏收事件之后，
+    一次只读一遍（`Coalesce`）。读的是一次索引查找，不经列表的节流；读到的和上次一样就不写 signal。窗口里只存读到的
+    所有行，显示哪些是从它、打开的那封和账户的文件夹算出来的（`opened::conversation`），所以文件夹变了不用重读。
+  - **还没做**：对整个会话的操作（"Archive conversation (3)"这样带数量的菜单命令）、列表按会话分组（#553）。
 - **头部**：发件人头像；收件人一行只列名字，"Details"展开完整的 From / To / Cc / Reply-To / Date；Gmail 用户标签。
 - **附件**：列出非内嵌部分，点击后弹系统保存对话框（文件名经 `safe_filename`），需要时先下载，写文件在另一个
   线程。

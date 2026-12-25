@@ -61,8 +61,8 @@ pub(crate) fn shown(
 
 pub struct Messages<'c> {
     conn: &'c Connection,
-    /// Label and `Starred` folders whose lists changed through this [`Messages`] instance
-    /// (see [`touched_labels`](Self::touched_labels)).
+    /// Folders whose lists changed through this [`Messages`] instance though the caller named
+    /// another (see [`touched_folders`](Self::touched_folders)).
     touched: RefCell<BTreeSet<FolderId>>,
 }
 
@@ -74,15 +74,17 @@ impl<'c> Messages<'c> {
         }
     }
 
-    /// Returns and clears Gmail label folders (including `Starred`) affected by changes made
-    /// through this [`Messages`] handle.
+    /// Returns and clears the folders that show something changed through this [`Messages`]
+    /// handle, besides the folder the change was made in: on Gmail the label folders
+    /// (including `Starred`) of the messages, on a standard account the folders whose rows
+    /// moved to another conversation when a stored message brought two together.
     ///
     /// Covers [`upsert`](Self::upsert), [`update_flags`](Self::update_flags), `delete_uids`,
     /// [`delete_gone`](Self::delete_gone), and body updates ([`store_body`](Self::store_body),
     /// [`rebuild_body`](Self::rebuild_body), [`refresh_html`](Self::refresh_html)) because
     /// snippets and attachment indicators also appear in label lists. Scoped to this handle;
     /// a new handle from [`Db::messages`](crate::Db::messages) starts with an empty set.
-    pub fn touched_labels(&self) -> Vec<FolderId> {
+    pub fn touched_folders(&self) -> Vec<FolderId> {
         self.touched.take().into_iter().collect()
     }
 

@@ -195,6 +195,22 @@ impl TestMail {
         pollster::block_on(self.client.sync_account(account)).unwrap();
     }
 
+    /// Appends the `raw` RFC 822 message to server mailbox `name` and syncs the account.
+    pub fn deliver_to(&self, name: &str, raw: &str) {
+        (self.imap.state().mailbox_mut(name)).append(raw.as_bytes(), &[]);
+        let account = self.account.expect("an account");
+        pollster::block_on(self.client.sync_account(account)).unwrap();
+    }
+
+    /// Returns the flags of the message with `subject` in server mailbox `name`.
+    pub fn flags_on_server(&self, name: &str, subject: &str) -> Vec<String> {
+        let state = self.imap.state();
+        let mailbox = state.mailboxes.iter().find(|m| m.name == name);
+        let mut messages = mailbox.into_iter().flat_map(|m| &m.messages);
+        let message = messages.find(|m| parse(&m.raw).subject() == Some(subject));
+        message.map(|m| m.flags.clone()).unwrap_or_default()
+    }
+
     /// Returns `true` if the IMAP server currently contains mailbox `name`.
     pub fn has_folder(&self, name: &str) -> bool {
         self.imap.state().mailbox_names().iter().any(|n| n == name)

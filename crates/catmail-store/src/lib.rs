@@ -175,8 +175,8 @@ impl<'c> Db<'c> {
     }
 
     /// Returns a fresh [`Messages`] handle with its own
-    /// [`touched_labels`](Messages::touched_labels) buffer. Reuse the same handle across
-    /// mutations before reading `touched_labels`, because a new `Messages` starts empty.
+    /// [`touched_folders`](Messages::touched_folders) buffer. Reuse the same handle across
+    /// mutations before reading `touched_folders`, because a new `Messages` starts empty.
     pub fn messages(&self) -> Messages<'c> {
         Messages::new(self.conn)
     }

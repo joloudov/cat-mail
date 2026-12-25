@@ -377,7 +377,9 @@ impl Env {
     pub async fn conversation(&self, name: &str, subject: &str) -> Vec<String> {
         let id = self.id_of(name, subject).await;
         let found = self.client.conversation(id).await.unwrap();
-        found.into_iter().map(|m| m.subject.unwrap()).collect()
+        (found.into_iter())
+            .map(|m| m.summary.subject.unwrap())
+            .collect()
     }
 
     /// (subject, flags) of the folder's messages, newest first.

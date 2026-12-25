@@ -471,11 +471,11 @@ impl Unit {
             return Ok(());
         }
         for (folder, uidvalidity, uids) in vanished {
-            let (removed, labels) = engine
+            let (removed, elsewhere) = engine
                 .write(move |db| {
                     let messages = db.messages();
                     let removed = messages.delete_uids_of(folder, uidvalidity, &uids)?;
-                    Ok((removed as u32, messages.touched_labels()))
+                    Ok((removed as u32, messages.touched_folders()))
                 })
                 .await?;
             if removed == 0 {
@@ -484,7 +484,7 @@ impl Unit {
             if let Some(report) = reports.iter_mut().find(|r| r.folder == folder) {
                 report.removed += removed;
             }
-            emit_changed(engine, account, [folder].into_iter().chain(labels));
+            emit_changed(engine, account, [folder].into_iter().chain(elsewhere));
         }
         Ok(())
     }
@@ -748,7 +748,7 @@ async fn sync_folder(
     let (gmail, items) = (unit.gmail, unit.items());
     // On Gmail, label views and Starred (`\Flagged`) reflect messages from this location.
     let changed =
-        |labels: Vec<FolderId>| emit_changed(engine, account, [id].into_iter().chain(labels));
+        |elsewhere: Vec<FolderId>| emit_changed(engine, account, [id].into_iter().chain(elsewhere));
     let began = Instant::now();
     let status = session.examine(&folder.remote_name).await?;
 
@@ -757,21 +757,21 @@ async fn sync_folder(
     if !status.same_generation(folder.uidvalidity) {
         // Old UIDs now refer to different messages or nothing; reset the folder.
         let uidvalidity = status.uidvalidity;
-        let (touched, labels) = engine
+        let (touched, elsewhere) = engine
             .write(move |db| {
                 let messages = db.messages();
                 if gmail {
                     messages.note_folder_shown(id)?;
                 }
                 let touched = db.reset_uidvalidity(id, uidvalidity)?;
-                Ok((touched, messages.touched_labels()))
+                Ok((touched, messages.touched_folders()))
             })
             .await?;
         // Announce conflicts so messages moved out locally disappear from target folders.
         events::announce(engine, &touched);
         report.uidvalidity_changed = folder.uidvalidity.is_some();
         if report.uidvalidity_changed {
-            changed(labels);
+            changed(elsewhere);
         }
         (uidnext, modseq, count, max_uid) = (None, None, 0, 0);
     }
@@ -806,16 +806,16 @@ async fn sync_folder(
         };
         for ranges in windows {
             let states = session.fetch_flags(&ranges, since, items).await?;
-            let (updated, labels) = engine
+            let (updated, elsewhere) = engine
                 .write(move |db| {
                     let messages = db.messages();
                     let updated = messages.update_flags(id, &states)? as u32;
-                    Ok((updated, messages.touched_labels()))
+                    Ok((updated, messages.touched_folders()))
                 })
                 .await?;
             if updated > 0 {
                 report.updated += updated;
-                changed(labels);
+                changed(elsewhere);
             }
         }
     }
@@ -884,15 +884,15 @@ async fn fill_previews(
         .into_iter()
         .map(|uid| (uid, answered.remove(&uid).flatten()))
         .collect();
-    let (stored, labels) = engine
+    let (stored, elsewhere) = engine
         .write(move |db| {
             let messages = db.messages();
             let stored = messages.store_previews(id, uidvalidity, &previews)?;
-            Ok((stored, messages.touched_labels()))
+            Ok((stored, messages.touched_folders()))
         })
         .await?;
     if stored > 0 {
-        emit_changed(engine, account, [id].into_iter().chain(labels));
+        emit_changed(engine, account, [id].into_iter().chain(elsewhere));
     }
     Ok(())
 }
@@ -970,13 +970,14 @@ async fn fetch_new(
                     new_mail = messages.new_mail(&upserted.added, from, inbox)?;
                     new_mail.retain(|m| !ruled.blocked.contains(m));
                 }
-                Ok((upserted, messages.touched_labels(), new_mail, ruled))
+                Ok((upserted, messages.touched_folders(), new_mail, ruled))
             })
             .await?;
         complete &= upserted.held == 0;
         report.added += (upserted.added.len() + upserted.moved) as u32;
         report.sorted += ruled.sorted as u32;
-        // Include affected labels and source locations on Gmail.
+        // Include affected labels and source locations on Gmail, and the folders whose rows
+        // a message brought into another conversation.
         touched.extend(upserted.moved_from);
         // Claim arrivals before background prefetch sees the events.
         arrivals.claim(engine, &new_mail);

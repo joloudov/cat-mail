@@ -21,7 +21,7 @@ use nsh_core::element::{ElementRef, Spawned, file_dialog, open_path};
 use nsh_core::prelude::*;
 
 use crate::engine::client;
-use crate::mailbox::listing;
+use crate::mailbox::opened;
 use crate::shell::Window;
 use crate::shell::i18n;
 use crate::shell::tasks::off_thread;
@@ -92,25 +92,28 @@ fn page_state(w: Window) -> Rc<RefCell<Page>> {
     w.local::<PageState>().with_untracked(|p| p.0.clone())
 }
 
-/// Tracks the selected message and loads it into the reader (clearing to blank when no message is selected). Runs inside an effect so selecting a new message cancels the previous load.
-pub fn follow_selection(w: Window) {
+/// Tracks the open message (the selected one, or another of its conversation opened from
+/// the reader) and loads it into the reader, clearing to blank when no message is selected.
+/// Runs inside an effect so opening another message cancels the previous load.
+pub fn follow_open(w: Window) {
     // Subscribe to theme and language changes so the page re-renders its appearance and
     // quote labels.
     let dark = dark();
     let labels = (i18n::t("reader.quotes.show"), i18n::t("reader.quotes.hide"));
     w.local::<Retry>().with(|r| r.0);
-    let selected = listing::selected_id(w);
+    let open = opened::id(w);
     // What follows loads the page for what was read above, as a resource does: a step of
-    // its own, not a value that follows the selection.
+    // its own, not a value that follows the open message.
     untracked(|| {
         let id = w.local::<Reading>().with(|r| r.id);
-        if id != selected {
+        if id != open {
+            opened::read(w);
             web::with_pages(w, |p| p.forget_message());
             if let Some(fetch) = page_state(w).borrow_mut().fetch.take() {
                 fetch.cancel();
             }
         }
-        match selected {
+        match open {
             Some(id) => {
                 spawn(open_message(w, id, dark, labels));
             }
@@ -244,10 +247,10 @@ async fn open_message(w: Window, id: MessageId, dark: bool, labels: (String, Str
     }
 }
 
-/// Hides the WebView/attachments behind a spinner and populates the header from list summary data while `id` loads.
+/// Hides the WebView/attachments behind a spinner and populates the header from summary data (the list's, or the conversation's) while `id` loads.
 fn show_loading(w: Window, r: &mut Reading, id: MessageId) {
     r.hidden = true;
-    match untracked(|| listing::message(w, id)) {
+    match untracked(|| opened::message(w)).filter(|m| m.id == id) {
         Some(summary) => {
             r.header = Header::of_summary(&summary);
             r.header_hidden = false;

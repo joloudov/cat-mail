@@ -28,13 +28,8 @@ fn opens_a_message_from_the_list_and_marks_it_read() {
     );
     app.wait_for("2 unread").unwrap();
     wait_until("the server has it read", || {
-        let mut state = mail.imap.state();
-        state
-            .inbox()
-            .messages
-            .iter()
-            .find(|m| String::from_utf8_lossy(&m.raw).contains("Lunch on Friday"))
-            .is_some_and(|m| m.flags.iter().any(|f| f == "\\Seen"))
+        let flags = mail.flags_on_server("INBOX", "Lunch on Friday");
+        flags.iter().any(|f| f == "\\Seen")
     });
 }
 
@@ -460,4 +455,141 @@ fn clearing_the_search_shows_the_place_again() {
     app.wait_for_gone("Lunch on Friday", WAIT).unwrap();
     app.press("label:Clear search").unwrap();
     app.wait_for_within("Lunch on Friday", WAIT).unwrap();
+}
+
+/// A message of the conversation the tests read: `id` answering `references`, at `minute`.
+fn in_conversation(
+    subject: &str,
+    from: &str,
+    to: &str,
+    (id, references): (&str, &[&str]),
+    minute: u32,
+    text: &str,
+) -> String {
+    let named: Vec<_> = references.iter().map(|r| format!("<{r}>")).collect();
+    let answering = match named.last() {
+        Some(parent) => format!(
+            "In-Reply-To: {parent}\r\nReferences: {}\r\n",
+            named.join(" ")
+        ),
+        None => String::new(),
+    };
+    format!(
+        "From: {from}\r\nTo: {to}\r\nSubject: {subject}\r\n\
+         Date: Sat, 17 Oct 2026 10:{minute}:00 +0800\r\nMessage-ID: <{id}>\r\n{answering}\
+         \r\n{text}\r\n"
+    )
+}
+
+/// Bob's question and his thanks in INBOX, Alice's answer between them in Sent.
+fn mail_with_a_conversation() -> TestMail {
+    let (bob, alice) = ("Bob <bob@example.com>", "Alice <alice@example.com>");
+    let question = in_conversation(
+        "Where to?",
+        bob,
+        alice,
+        ("q@x", &[]),
+        10,
+        "Which place did you mean?",
+    );
+    let thanks = in_conversation(
+        "Thanks",
+        bob,
+        alice,
+        ("t@x", &["q@x", "a@x"]),
+        12,
+        "See you there.",
+    );
+    let answer = in_conversation(
+        "The answer",
+        alice,
+        bob,
+        ("a@x", &["q@x"]),
+        11,
+        "The one by the river.",
+    );
+    let mail = TestMail::start_with_messages(&[&question, &thanks]);
+    mail.deliver_to("Sent", &answer);
+    mail
+}
+
+#[test]
+fn the_reader_shows_the_conversation_around_the_open_message() {
+    let mail = mail_with_a_conversation();
+    let (mut desktop, _main) = mail.open();
+    let app = &mut desktop.app;
+
+    open_message(app, "Thanks");
+    // The earlier ones wait behind one line: the open message starts where it would alone.
+    let earlier = "id:reader-earlier >> text:2 earlier messages";
+    app.wait_for_within(earlier, WAIT).unwrap();
+    assert!(!app.screen().matches("id:reader >> text:Alice").unwrap());
+    assert!(!app.screen().matches("id:reader-later").unwrap());
+    app.press(earlier).unwrap();
+    app.wait_for_within("id:reader-earlier >> text:Alice", WAIT)
+        .unwrap();
+    assert!(
+        app.screen()
+            .matches("id:reader-earlier >> text:Hide earlier messages")
+            .unwrap()
+    );
+
+    // The answer is in Sent: it opens in the reader, and the list keeps its row.
+    app.press("id:reader-earlier >> text:Alice").unwrap();
+    app.wait_for_within("id:reader >> text:The answer", WAIT)
+        .unwrap();
+    app.wait_for_within("id:reader >> text:To Bob", WAIT)
+        .unwrap();
+    app.wait_for_within("id:reader-earlier >> text:1 earlier message", WAIT)
+        .unwrap();
+    app.wait_for_within("id:reader-later >> text:Bob", WAIT)
+        .unwrap();
+    assert!(app.screen().matches("id:list >> text:Thanks").unwrap());
+
+    // The row that is selected already opens its own message again.
+    app.press("id:list >> text:Thanks").unwrap();
+    app.wait_for_within("id:reader >> text:To Alice", WAIT)
+        .unwrap();
+    app.wait_for_within("id:reader-earlier >> text:2 earlier messages", WAIT)
+        .unwrap();
+
+    // Another row opens that row's message, alone in its conversation.
+    open_message(app, "Lunch on Friday");
+    app.wait_for_gone("id:reader-earlier", WAIT).unwrap();
+    assert!(!app.screen().matches("id:reader-later").unwrap());
+}
+
+#[test]
+fn shortcuts_act_on_the_open_message_of_a_conversation() {
+    let mail = mail_with_a_conversation();
+    let (mut desktop, _main) = mail.open();
+    let app = &mut desktop.app;
+
+    open_message(app, "Thanks");
+    app.press("id:reader-earlier >> text:2 earlier messages")
+        .unwrap();
+    app.press("id:reader-earlier >> text:Alice").unwrap();
+    app.wait_for_within("id:reader >> text:The answer", WAIT)
+        .unwrap();
+
+    app.press_key("mod+shift+l").unwrap();
+    wait_until("the server has the answer flagged", || {
+        let flags = mail.flags_on_server("Sent", "The answer");
+        flags.iter().any(|f| f == "\\Flagged")
+    });
+    assert!(
+        !(mail.flags_on_server("INBOX", "Thanks").iter()).any(|f| f == "\\Flagged"),
+        "the selected row's message was left alone"
+    );
+
+    // Deleted, it leaves the conversation: the reader goes back to the selected message.
+    app.press_key("delete").unwrap();
+    wait_until("the server has the answer in Trash", || {
+        mail.on_server("Trash") == ["The answer"]
+    });
+    assert_eq!(mail.on_server("INBOX").len(), 5);
+    app.wait_for_within("id:reader >> text:Thanks", WAIT)
+        .unwrap();
+    app.wait_for_within("id:reader-earlier >> text:1 earlier message", WAIT)
+        .unwrap();
 }

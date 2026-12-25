@@ -12,6 +12,7 @@
 
 mod asks;
 pub mod commands;
+pub mod conversation;
 pub mod folders;
 pub mod list;
 pub mod reader;

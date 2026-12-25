@@ -41,8 +41,8 @@ pub use ids::{
     OutboxId, PendingOpId, ThreadId,
 };
 pub use message::{
-    Address, Attachment, FlagState, Flags, GmailLabel, Message, MessageBody, MessageCursor,
-    MessageSummary,
+    Address, Attachment, ConversationMessage, FlagState, Flags, GmailLabel, Message, MessageBody,
+    MessageCursor, MessageSummary,
 };
 pub use ops::{ChangeReport, OpKind, OpStatus, PendingOp, ReplayCounts, ReplayReport};
 pub use outbox::{FlushReport, OutboxEntry, OutboxStatus};
