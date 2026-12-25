@@ -28,7 +28,7 @@ use catmail_types::BlobHash;
 use rusqlite::{Connection, OpenFlags, TransactionBehavior};
 
 pub use accounts::Accounts;
-pub use blob::BlobStore;
+pub use blob::{BlobStore, remove_if_exists};
 pub use cascade::{DeletedIdentity, Reconciled};
 pub use drafts::{DraftReply, DraftSnapshot, DraftUpload, Drafts, NewDraftAttachment, UploadDue};
 pub use error::{Error, Result};

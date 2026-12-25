@@ -159,7 +159,8 @@ fn open_browser(url: &str) -> io::Result<()> {
         .stderr(Stdio::null())
         .spawn()?;
     // Detach and reap in the background; the launcher may stay alive with the browser.
-    std::thread::spawn(move || child.wait());
+    // How it ends says nothing about the browser, so its status is dropped.
+    std::thread::spawn(move || drop(child.wait()));
     Ok(())
 }
 

@@ -1,5 +1,4 @@
-//! Atomic file writes and safe file removal for settings, themes, autostart entries,
-//! and the single-instance socket.
+//! Atomic file writes for settings, themes and autostart entries.
 
 use std::path::Path;
 
@@ -25,14 +24,6 @@ pub(crate) fn write_atomically(path: &Path, contents: &[u8]) -> std::io::Result<
     Ok(())
 }
 
-/// Removes the file at `path`, succeeding if it does not exist.
-pub(crate) fn remove_if_present(path: &Path) -> std::io::Result<()> {
-    match std::fs::remove_file(path) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
-        _ => Ok(()),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -49,17 +40,5 @@ mod tests {
             std::fs::read_dir(path.parent().unwrap()).unwrap().count(),
             1
         );
-    }
-
-    #[test]
-    fn removing_a_file_that_is_not_there_succeeds() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("file");
-        remove_if_present(&path).unwrap();
-        std::fs::write(&path, b"").unwrap();
-        remove_if_present(&path).unwrap();
-        assert!(!path.exists());
-        // Removing a directory as a file still fails.
-        assert!(remove_if_present(dir.path()).is_err());
     }
 }

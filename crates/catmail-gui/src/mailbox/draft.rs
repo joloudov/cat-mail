@@ -143,7 +143,6 @@ fn page(draft: Rc<DraftSummary>) -> impl IntoElement {
             }))
             .into_element()
     });
-    let subject = draft.subject.clone();
     scroll().flex_1().child(
         view()
             .px(px(24.0))
@@ -152,7 +151,7 @@ fn page(draft: Rc<DraftSummary>) -> impl IntoElement {
             .gap(px(12.0))
             .children(upload_error)
             .child(
-                text(i18n::live(format::subject(Some(&subject))))
+                text(i18n::live(format::subject(Some(&draft.subject))))
                     .text_xl()
                     .font_weight(FontWeight::SEMIBOLD)
                     .selectable_text()

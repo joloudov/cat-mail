@@ -8,6 +8,13 @@ pub enum Error {
     #[error("database migration failed: {0}")]
     Migration(String),
 
+    /// The statements of migration `number` (from 1) failed.
+    #[error("database migration failed: migration {number}: {source}")]
+    MigrationSql {
+        number: usize,
+        source: rusqlite::Error,
+    },
+
     #[error("i/o error: {0}")]
     Io(#[from] std::io::Error),
 

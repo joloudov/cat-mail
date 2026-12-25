@@ -38,6 +38,14 @@ pub(crate) fn local_date(timestamp: Option<i64>) -> Option<String> {
     )
 }
 
+/// Formats a Unix timestamp (seconds) as UTC RFC 3339 (`2026-10-19T14:05:00Z`), the form
+/// machine-readable output gives times in; `None` when it is out of range.
+pub fn rfc3339(unix: i64) -> Option<String> {
+    jiff::Timestamp::from_second(unix)
+        .ok()
+        .map(|t| t.to_string())
+}
+
 /// Returns the address's display name, or its email address when no display name is set.
 pub fn name(address: &Address) -> &str {
     address.name.as_deref().unwrap_or(&address.email)

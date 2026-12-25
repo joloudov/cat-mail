@@ -250,7 +250,7 @@ fn hand(socket: &Path, request: &Request) -> Result<Handing, HandError> {
 /// Binds `socket` and spawns a background thread that forwards incoming requests.
 fn serve(socket: &Path) -> io::Result<Requests> {
     // Remove any stale socket file left by an ungraceful exit.
-    crate::fs::remove_if_present(socket)?;
+    catmail_core::remove_if_exists(socket)?;
     let listener = UnixListener::bind(socket)?;
     // Restrict socket permissions in case the user widened directory permissions.
     #[cfg(unix)]

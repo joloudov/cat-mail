@@ -10,11 +10,12 @@
 
 use std::fs::{self, OpenOptions};
 use std::io::{self, BufRead as _, BufReader, Read as _, Write as _};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::SystemTime;
 
 use catmail_html::remote_image_url;
 use catmail_proto::http::RemoteImage;
+use catmail_store::remove_if_exists;
 use sha2::{Digest, Sha256};
 
 /// Maximum cache size before least-recently-used images are evicted.
@@ -73,7 +74,7 @@ impl ImageCache {
             .filter(|t| t.starts_with("image/"));
         let Some(mime_type) = mime_type else {
             drop(reader);
-            remove(&path)?;
+            remove_if_exists(&path)?;
             return Ok(None);
         };
         let mut bytes = Vec::new();
@@ -104,7 +105,7 @@ impl ImageCache {
     pub(crate) fn clear(&self) -> io::Result<u64> {
         let mut freed = 0;
         for entry in self.entries()? {
-            if remove(&entry.path)? {
+            if remove_if_exists(&entry.path)? {
                 freed += entry.len;
             }
         }
@@ -121,7 +122,7 @@ impl ImageCache {
         for entry in entries {
             if kept + entry.len <= max {
                 kept += entry.len;
-            } else if remove(&entry.path)? {
+            } else if remove_if_exists(&entry.path)? {
                 freed += entry.len;
             }
         }
@@ -162,15 +163,6 @@ struct Entry {
     len: u64,
     used: SystemTime,
     temp: bool,
-}
-
-/// Removes `path` if it exists and returns whether a file was removed.
-fn remove(path: &Path) -> io::Result<bool> {
-    match fs::remove_file(path) {
-        Ok(()) => Ok(true),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(e) => Err(e),
-    }
 }
 
 #[cfg(test)]

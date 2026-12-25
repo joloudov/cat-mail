@@ -40,8 +40,8 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all --check
 
-  # Module structure (korsai: module cycles, tangles, field leaks, wide directories, long
-  # files; `[workspace.metadata.korsai]` in Cargo.toml names the rules). The debt that was
+  # Module structure and more (korsai: module cycles, tangles, field leaks, wide directories,
+  # long files, and the other rules `[workspace.metadata.korsai]` in Cargo.toml names). The debt that was
   # there when the check came in is listed in `.korsai-baseline.json`; anything new fails.
   # A run compiles one configuration, and code behind another OS's `cfg` isn't in it, so
   # each OS checks itself, all against the one list. The action runs the release it is

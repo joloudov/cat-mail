@@ -11,7 +11,7 @@ use catmail_core::{
     Account, AccountMode, Address, Attachment, BackupManifest, BackupScope, DraftAttachment,
     DraftSummary, ErrorKind, Event, Flags, Folder, FolderRole, FolderSyncReport, GcReport,
     Identity, Message, MessageSummary, OpKind, OutboxEntry, PendingOp, ReplayReport, ReportedError,
-    Restored, Rule, ServerConfig, SyncReport,
+    Restored, Rule, ServerConfig, SyncReport, display,
 };
 use serde::Serialize;
 
@@ -63,12 +63,6 @@ fn to_string(body: &impl Serialize, pretty: bool) -> Result<String> {
     })
 }
 
-fn time(unix: i64) -> Option<String> {
-    jiff::Timestamp::from_second(unix)
-        .ok()
-        .map(|t| t.to_string())
-}
-
 fn flags(flags: Flags) -> Vec<&'static str> {
     flags.names()
 }
@@ -109,7 +103,7 @@ impl JsonAccount {
             mode: a.mode.map(AccountMode::as_str),
             gmail_server: a.gmail_server,
             all_mail_hidden: a.all_mail_hidden(),
-            created_at: time(a.created_at),
+            created_at: display::rfc3339(a.created_at),
         }
     }
 }
@@ -148,7 +142,7 @@ impl JsonIdentity {
             own_login: i.own_login,
             server_saves_sent: i.server_saves_sent(account),
             server_saves_sent_auto: i.saves_sent.is_none(),
-            created_at: time(i.created_at),
+            created_at: display::rfc3339(i.created_at),
         }
     }
 }
@@ -286,7 +280,7 @@ impl From<&Folder> for JsonFolder {
             selectable: f.selectable,
             unread: f.unread_count,
             total: f.total_count,
-            last_synced_at: f.last_synced_at.and_then(time),
+            last_synced_at: f.last_synced_at.and_then(display::rfc3339),
         }
     }
 }
@@ -329,7 +323,7 @@ impl From<&MessageSummary> for JsonSummary {
             folder: m.folder_id.0,
             subject: m.subject.clone(),
             from: addresses(&m.from),
-            date: m.date.and_then(time),
+            date: m.date.and_then(display::rfc3339),
             snippet: m.snippet.clone(),
             flags: flags(m.flags),
             has_attachments: m.has_attachments,
@@ -454,7 +448,7 @@ impl From<&DraftSummary> for JsonDraft {
             outbox: d.outbox.map(|id| id.0),
             on_server: d.on_server,
             upload_error: d.upload_error.clone(),
-            updated_at: time(d.updated_at),
+            updated_at: display::rfc3339(d.updated_at),
         }
     }
 }
@@ -506,9 +500,9 @@ impl From<&OutboxEntry> for JsonOutboxEntry {
             message_id: e.message_id.clone(),
             status: e.status.as_str(),
             attempts: e.attempts,
-            next_attempt_at: e.next_attempt_at.and_then(time),
+            next_attempt_at: e.next_attempt_at.and_then(display::rfc3339),
             last_error: e.last_error.clone(),
-            created_at: time(e.created_at),
+            created_at: display::rfc3339(e.created_at),
         }
     }
 }
@@ -568,7 +562,7 @@ impl From<&PendingOp> for JsonPendingOp {
             status: op.status.as_str(),
             attempts: op.attempts,
             last_error: op.last_error.clone(),
-            created_at: time(op.created_at),
+            created_at: display::rfc3339(op.created_at),
         }
     }
 }
@@ -690,7 +684,7 @@ impl From<&Rule> for JsonRule {
             replaces: r.replaces.map(|id| id.0),
             revision: r.revision,
             hits: r.hits,
-            last_hit_at: r.last_hit_at.and_then(time),
+            last_hit_at: r.last_hit_at.and_then(display::rfc3339),
         }
     }
 }
@@ -706,7 +700,7 @@ impl From<&catmail_core::BlockedSender> for JsonBlocked {
     fn from(b: &catmail_core::BlockedSender) -> Self {
         Self {
             address: b.address.clone(),
-            blocked_at: time(b.blocked_at),
+            blocked_at: display::rfc3339(b.blocked_at),
         }
     }
 }
@@ -760,7 +754,7 @@ impl From<&BackupManifest> for JsonManifest {
     fn from(m: &BackupManifest) -> Self {
         Self {
             format: m.format,
-            created_at: time(m.created_at),
+            created_at: display::rfc3339(m.created_at),
             catmail: m.catmail.clone(),
             commit: m.commit.clone(),
             schema: m.schema,
@@ -848,7 +842,7 @@ impl JsonToken {
             name: token.name.clone(),
             tier: token.access.tier,
             accounts: token.access.accounts.clone(),
-            created_at: time(token.created_at),
+            created_at: display::rfc3339(token.created_at),
             secret,
         }
     }
