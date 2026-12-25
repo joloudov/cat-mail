@@ -165,7 +165,7 @@ UID 只在一个 UIDVALIDITY 内有意义。凡是持久化的、指向远端 UI
 2. **核心聚合层**（`Engine`，`engine/mod.rs`）：持有并管理上述资源与每账户状态，字段不对外暴露。
 3. **上层业务与门面**：各领域工作模块（`sync/`、`body/`、`drafts/`、`send`、`search`、`accounts`）通过 `&Arc<Engine>` 协作，最外层由 `MailClient`（`client/`）暴露统一异步接口。
 
-底层模块禁止反向引入 `Engine`，工作模块之间也只向下依赖，避免出现模块环状依赖（CI 会通过 `scripts/deslop.sh` 检查）。
+底层模块禁止反向引入 `Engine`，工作模块之间也只向下依赖，避免出现模块环状依赖（CI 会用 korsai 检查，见 `ci.yml` 的 `structure`）。
 
 ### 安全边界
 

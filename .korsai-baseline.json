@@ -1,0 +1,75 @@
+{
+  "version": 1,
+  "findings": [
+    {
+      "rule": "field-leak",
+      "key": "catmail_core::test_support::TestSecrets::state",
+      "fingerprint": "21fc4b19f6d8403e"
+    },
+    {
+      "rule": "field-leak",
+      "key": "catmail_frontend::mailbox::sidebar::Folds::unfold_all",
+      "fingerprint": "53de2b54b35dff95"
+    },
+    {
+      "rule": "field-leak",
+      "key": "catmail_mcp::uploads::Receiving::until",
+      "fingerprint": "f680e868dbbd6e0b"
+    },
+    {
+      "rule": "field-leak",
+      "key": "catmail_store::Reader::conn",
+      "fingerprint": "eaed1c092f222735"
+    },
+    {
+      "rule": "field-leak",
+      "key": "catmail_testkit::imap::ServerState::connections",
+      "fingerprint": "656d9505efe5c657"
+    },
+    {
+      "rule": "field-leak",
+      "key": "catmail_testkit::imap::ServerState::faults",
+      "fingerprint": "011ad4ec0b9c523f"
+    },
+    {
+      "rule": "field-leak",
+      "key": "catmail_testkit::imap::ServerState::log",
+      "fingerprint": "70187bd08809f5d0"
+    },
+    {
+      "rule": "field-leak",
+      "key": "catmail_testkit::imap::ServerState::mailboxes",
+      "fingerprint": "da833ce1e900990e"
+    },
+    {
+      "rule": "field-leak",
+      "key": "catmail_testkit::imap::ServerState::open_connections",
+      "fingerprint": "64d1463e4c783344"
+    },
+    {
+      "rule": "field-leak",
+      "key": "catmail_testkit::imap::ServerState::subscriptions",
+      "fingerprint": "13559b91bb9f8734"
+    },
+    {
+      "rule": "field-leak",
+      "key": "catmail_testkit::imap::ServerState::synchronized_literals",
+      "fingerprint": "7da371bad90550d9"
+    },
+    {
+      "rule": "field-leak",
+      "key": "catmail_testkit::oauth::FakeTokenEndpoint::state",
+      "fingerprint": "1a478c8dcafdf8f8"
+    },
+    {
+      "rule": "long-file",
+      "key": "crates/catmail-testkit/src/imap/mod.rs",
+      "fingerprint": "f8fa78c26f649016"
+    },
+    {
+      "rule": "tangle",
+      "key": "catmail_core::client::DraftEditor,catmail_core::client::MailClient,catmail_core::client::builder::MailClientBuilder",
+      "fingerprint": "bf5d3671f1945eba"
+    }
+  ]
+}

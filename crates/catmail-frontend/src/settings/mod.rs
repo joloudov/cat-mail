@@ -151,7 +151,7 @@ impl Settings {
     pub fn font_scale(&self) -> Option<f32> {
         let (smallest, largest) = (TEXT_SIZES[0].0, TEXT_SIZES[TEXT_SIZES.len() - 1].0);
         let size = self.text_size.clamp(smallest, largest);
-        (size != DEFAULT_TEXT_SIZE).then(|| size / DEFAULT_TEXT_SIZE)
+        (size != DEFAULT_TEXT_SIZE).then_some(size / DEFAULT_TEXT_SIZE)
     }
 }
 
