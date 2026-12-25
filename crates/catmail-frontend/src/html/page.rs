@@ -243,12 +243,7 @@ pub fn tall_enough(height: f32, page_height: f32) -> bool {
     height + 1.0 >= page_height.max(MIN_HEIGHT)
 }
 
-/// Builds the HTML document for a message body (sanitized HTML or escaped plain text) and
-/// returns its [`Served`] metadata.
-///
-/// Rewrites image URLs to [`IMAGE_SCHEME`] with `number`. In dark mode, uses dark chrome
-/// when HTML colors were successfully shifted (or for plain text); HTML using CSS
-/// variables falls back to a light page.
+/// [`body_page_with_quotes`] with nothing folded.
 pub(super) fn body_page(
     number: u64,
     html: Option<&str>,
@@ -258,6 +253,13 @@ pub(super) fn body_page(
     body_page_with_quotes(number, html, text, appearance, None)
 }
 
+/// Builds the HTML document for a message body (sanitized HTML or escaped plain text) and
+/// returns its [`Served`] metadata.
+///
+/// Rewrites image URLs to [`IMAGE_SCHEME`] with `number`. In dark mode, uses dark chrome
+/// when HTML colors were successfully shifted (or for plain text); HTML using CSS
+/// variables falls back to a light page. With `quotes`, the quote the message ends with is
+/// folded under those labels ([`fold_trailing_quote`]).
 pub(super) fn body_page_with_quotes(
     number: u64,
     html: Option<&str>,

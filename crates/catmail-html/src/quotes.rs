@@ -1,10 +1,19 @@
-//! Folds the trailing quoted reply at the end of a message into a native `<details>`.
+//! Folds the quoted history at the end of a reply into a native `<details>`.
 //!
-//! This runs on sanitized HTML and only rewrites the outermost trailing `<blockquote>` plus
-//! its attribution line. Messages without visible text before the quote (forwards), text
-//! after it (inline replies), or an unrecognized attribution are left unchanged.
+//! The reader asks for this on replies only, after sanitizing. What is folded runs from a
+//! point in the page, the attribution line as a rule, to the end of the outermost quote the
+//! message ends with. Nothing is folded when the message shows no text before that point
+//! (a forward), shows text after the quote (replies written between the quoted lines), or
+//! when the line before the quote can't be told from the reply itself: a fold that is
+//! missed makes a page longer, a wrong one hides what was written.
 
-use crate::text::{escape, text, visible};
+use std::borrow::Cow;
+use std::cell::RefCell;
+
+use html5ever::tokenizer::{Tag, TagKind, Token, TokenSink, TokenSinkResult};
+
+use crate::text::{escape, visible};
+use crate::tokens;
 
 /// Labels shown in the fold summary; `show` while closed and `hide` while expanded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -13,340 +22,451 @@ pub struct QuoteLabels<'a> {
     pub hide: &'a str,
 }
 
+/// Longest attribution line, in characters. Gmail's, with a long name and address, stays
+/// well under it; a paragraph of the reply doesn't.
+const MAX_ATTRIBUTION: usize = 200;
+
+/// Classes mail clients put on the attribution line itself (Gmail, Thunderbird), which is
+/// then taken as one whatever language it is in.
+const ATTRIBUTION_CLASSES: [&str; 2] = ["gmail_attr", "moz-cite-prefix"];
+
+/// Elements nested deeper than this are not looked at, so that walking the outline can't
+/// run out of stack on a message made to.
+const MAX_DEPTH: usize = 256;
+
+/// Elements the serializer writes no end tag for.
+const VOID: [&str; 18] = [
+    "area", "base", "basefont", "bgsound", "br", "col", "embed", "frame", "hr", "img", "input",
+    "keygen", "link", "meta", "param", "source", "track", "wbr",
+];
+
+/// Elements whose text the serializer writes as it is.
+const RAW_TEXT: [&str; 8] = [
+    "style",
+    "script",
+    "xmp",
+    "iframe",
+    "noembed",
+    "noframes",
+    "noscript",
+    "plaintext",
+];
+
+/// Elements that start a line of their own.
+const BLOCKS: [&str; 30] = [
+    "address",
+    "article",
+    "aside",
+    "blockquote",
+    "center",
+    "dd",
+    "div",
+    "dl",
+    "dt",
+    "footer",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "header",
+    "hr",
+    "li",
+    "ol",
+    "p",
+    "pre",
+    "section",
+    "table",
+    "tbody",
+    "td",
+    "th",
+    "thead",
+    "tr",
+    "ul",
+];
+
+enum Kind {
+    Element { name: String, class: String },
+    Text(String),
+}
+
+/// An element or a run of text, and the bytes of the page it was read from.
 struct Node {
     start: usize,
     end: usize,
-    /// Lower-case tag name, or `None` for a text node.
-    tag: Option<String>,
+    kind: Kind,
     parent: Option<usize>,
     children: Vec<usize>,
 }
 
-struct Tree {
+/// The elements and text of sanitized HTML, each with its place in the string.
+///
+/// The tokenizer reports no positions, so every token is written back the way the
+/// sanitizer's serializer writes it and matched against the string where the last one
+/// ended. HTML that doesn't read back as itself (not from the sanitizer, or a serializer
+/// that changed) gives no outline, and so no fold, rather than a fold in the wrong place.
+struct Outline {
+    /// Node 0 stands for the page and holds the top-level nodes.
     nodes: Vec<Node>,
-    roots: Vec<usize>,
+    /// The elements still open, outermost first, starting with node 0.
+    open: Vec<usize>,
+    at: usize,
+    lost: bool,
 }
 
-impl Tree {
-    fn parse(html: &str) -> Option<Self> {
-        let bytes = html.as_bytes();
-        let mut nodes = Vec::new();
-        let mut roots = Vec::new();
-        let mut stack: Vec<usize> = Vec::new();
-        let mut pos = 0;
-        while pos < bytes.len() {
-            if bytes[pos] != b'<' {
-                let end = bytes[pos..]
-                    .iter()
-                    .position(|&b| b == b'<')
-                    .map_or(bytes.len(), |offset| pos + offset);
-                let id = nodes.len();
-                let parent = stack.last().copied();
-                nodes.push(Node {
-                    start: pos,
-                    end,
-                    tag: None,
-                    parent,
-                    children: Vec::new(),
-                });
-                attach(&mut nodes, &mut roots, id, parent);
-                pos = end;
-                continue;
-            }
-            let tag_end = tag_end(bytes, pos)?;
-            let inner = html.get(pos + 1..tag_end - 1)?.trim();
-            if inner.is_empty() || inner.starts_with('!') || inner.starts_with('?') {
-                pos = tag_end;
-                continue;
-            }
-            if let Some(name) = inner.strip_prefix('/') {
-                let name = tag_name(name).to_ascii_lowercase();
-                let mut found = None;
-                while let Some(id) = stack.pop() {
-                    if nodes[id].tag.as_deref() == Some(name.as_str()) {
-                        found = Some(id);
-                        break;
-                    }
-                }
-                let id = found?;
-                nodes[id].end = tag_end;
-                pos = tag_end;
-                continue;
-            }
-            let (name, self_closing) = if let Some(name) = inner.strip_suffix('/') {
-                (tag_name(name).to_ascii_lowercase(), true)
-            } else {
-                (tag_name(inner).to_ascii_lowercase(), false)
-            };
-            let id = nodes.len();
-            let parent = stack.last().copied();
-            nodes.push(Node {
-                start: pos,
-                end: tag_end,
-                tag: Some(name.clone()),
-                parent,
-                children: Vec::new(),
-            });
-            attach(&mut nodes, &mut roots, id, parent);
-            if self_closing || is_void(&name) {
-                pos = tag_end;
-                continue;
-            }
-            if name == "style" || name == "script" || name == "title" || name == "textarea" {
-                let close = format!("</{name}");
-                let offset = find_ignore_case(&html[tag_end..], &close)?;
-                let close_end = tag_end + offset + close.len();
-                let rest = html.get(close_end..)?;
-                let after_name = rest.find('>')?;
-                nodes[id].end = close_end + after_name + 1;
-                pos = nodes[id].end;
-                continue;
-            }
-            stack.push(id);
-            pos = tag_end;
-        }
-        if !stack.is_empty() {
+impl Outline {
+    fn read(html: &str) -> Option<Self> {
+        let page = Node {
+            start: 0,
+            end: html.len(),
+            kind: Kind::Element {
+                name: String::new(),
+                class: String::new(),
+            },
+            parent: None,
+            children: Vec::new(),
+        };
+        let reader = Reader {
+            html,
+            outline: RefCell::new(Outline {
+                nodes: vec![page],
+                open: vec![0],
+                at: 0,
+                lost: false,
+            }),
+        };
+        let outline = tokens::tokenize(html, reader).outline.into_inner();
+        (!outline.lost && outline.open.len() == 1 && outline.at == html.len()).then_some(outline)
+    }
+
+    fn innermost(&self) -> usize {
+        self.open.last().copied().unwrap_or_default()
+    }
+
+    /// Moves past `written` if the page continues with it, returning where it is.
+    fn take(&mut self, html: &str, written: &str) -> Option<(usize, usize)> {
+        let start = self.at;
+        if self.lost || !html[start..].starts_with(written) {
+            self.lost = true;
             return None;
         }
-        Some(Self { nodes, roots })
+        self.at += written.len();
+        Some((start, self.at))
     }
 
-    fn text_of(&self, html: &str, id: usize) -> String {
-        text(&html[self.nodes[id].start..self.nodes[id].end])
+    fn add(&mut self, kind: Kind, (start, end): (usize, usize)) -> usize {
+        let id = self.nodes.len();
+        let parent = self.innermost();
+        self.nodes.push(Node {
+            start,
+            end,
+            kind,
+            parent: Some(parent),
+            children: Vec::new(),
+        });
+        self.nodes[parent].children.push(id);
+        id
     }
-}
 
-fn attach(nodes: &mut [Node], roots: &mut Vec<usize>, id: usize, parent: Option<usize>) {
-    if let Some(parent) = parent {
-        nodes[parent].children.push(id);
-    } else {
-        roots.push(id);
-    }
-}
-
-fn tag_end(bytes: &[u8], pos: usize) -> Option<usize> {
-    let mut quote = None;
-    let mut ix = pos + 1;
-    while ix < bytes.len() {
-        match (quote, bytes[ix]) {
-            (Some(q), b) if b == q => quote = None,
-            (None, b'"' | b'\'') => quote = Some(bytes[ix]),
-            (None, b'>') => return Some(ix + 1),
-            _ => {}
+    fn start_tag(&mut self, html: &str, tag: &Tag) {
+        let name = &*tag.name;
+        let mut written = format!("<{name}");
+        let mut class = String::new();
+        for attribute in &tag.attrs {
+            let local = &*attribute.name.local;
+            if local == "class" {
+                class = attribute.value.to_string();
+            }
+            written.push_str(&format!(
+                " {local}=\"{}\"",
+                serialized(&attribute.value, true)
+            ));
         }
-        ix += 1;
-    }
-    None
-}
-
-fn tag_name(inner: &str) -> &str {
-    inner
-        .trim_start()
-        .split(|c: char| c.is_whitespace() || c == '/')
-        .next()
-        .unwrap_or_default()
-}
-
-fn is_void(name: &str) -> bool {
-    matches!(
-        name,
-        "area"
-            | "base"
-            | "br"
-            | "col"
-            | "embed"
-            | "hr"
-            | "img"
-            | "input"
-            | "link"
-            | "meta"
-            | "param"
-            | "source"
-            | "track"
-            | "wbr"
-    )
-}
-
-fn find_ignore_case(haystack: &str, needle: &str) -> Option<usize> {
-    let haystack = haystack.as_bytes();
-    let needle = needle.as_bytes();
-    haystack
-        .windows(needle.len())
-        .position(|window| window.eq_ignore_ascii_case(needle))
-}
-
-fn has_ancestor(tree: &Tree, node: &Node, tag: &str) -> bool {
-    let mut current = node.parent;
-    while let Some(id) = current {
-        let parent = &tree.nodes[id];
-        if parent.tag.as_deref() == Some(tag) {
-            return true;
+        written.push('>');
+        // Inside `<svg>` and `<math>` the tokenizer and the serializer follow other rules.
+        if matches!(name, "svg" | "math") || tag.self_closing || self.open.len() > MAX_DEPTH {
+            self.lost = true;
         }
-        current = parent.parent;
-    }
-    false
-}
-
-/// Returns whether `node` is at the end of the message: after it, every ancestor has only
-/// whitespace text siblings left, so no visible content or markup follows the quote.
-fn is_trailing(html: &str, tree: &Tree, node: &Node) -> bool {
-    let mut current = node.parent;
-    let mut end = node.end;
-    while let Some(id) = current {
-        let parent = &tree.nodes[id];
-        let Some(pos) = parent
-            .children
-            .iter()
-            .position(|&child| tree.nodes[child].start < end && tree.nodes[child].end > end - 1)
-        else {
-            return false;
+        let Some(place) = self.take(html, &written) else {
+            return;
         };
-        for &sibling in &parent.children[pos + 1..] {
-            let sibling = &tree.nodes[sibling];
-            if sibling.tag.is_some() || !html[sibling.start..sibling.end].trim().is_empty() {
-                return false;
+        let name = name.to_owned();
+        let void = VOID.contains(&name.as_str());
+        let id = self.add(Kind::Element { name, class }, place);
+        if !void {
+            self.open.push(id);
+        }
+    }
+
+    fn end_tag(&mut self, html: &str, name: &str) {
+        let id = self.innermost();
+        let closes =
+            matches!(&self.nodes[id].kind, Kind::Element { name: open, .. } if open == name);
+        if id == 0 || !closes {
+            self.lost = true;
+        }
+        if let Some((_, end)) = self.take(html, &format!("</{name}>")) {
+            self.nodes[id].end = end;
+            self.open.pop();
+        }
+    }
+
+    fn text(&mut self, html: &str, text: &str) {
+        let parent = self.innermost();
+        let raw = matches!(&self.nodes[parent].kind,
+            Kind::Element { name, .. } if RAW_TEXT.contains(&name.as_str()));
+        let written = if raw {
+            Cow::Borrowed(text)
+        } else {
+            serialized(text, false)
+        };
+        let Some((start, end)) = self.take(html, &written) else {
+            return;
+        };
+        // The tokenizer hands over one run of text in pieces.
+        if let Some(&last) = self.nodes[parent].children.last() {
+            let node = &mut self.nodes[last];
+            if node.end == start
+                && let Kind::Text(run) = &mut node.kind
+            {
+                run.push_str(text);
+                node.end = end;
+                return;
             }
         }
-        end = parent.end;
-        current = parent.parent;
+        self.add(Kind::Text(text.to_owned()), (start, end));
     }
-    for &root in &tree.roots {
-        if root == node.parent.unwrap_or(usize::MAX) {
-            continue;
-        }
-        let root_node = &tree.nodes[root];
-        if root_node.start >= end
-            && (root_node.tag.is_some() || !html[root_node.start..root_node.end].trim().is_empty())
-        {
-            return false;
+
+    /// Whether the node has text a reader would see. Images don't count: a tracking pixel
+    /// after the quote is not a reply written below it.
+    fn shows(&self, id: usize) -> bool {
+        match &self.nodes[id].kind {
+            Kind::Text(text) => shows(text),
+            Kind::Element { name, .. } => {
+                !matches!(name.as_str(), "style" | "title")
+                    && self.nodes[id]
+                        .children
+                        .iter()
+                        .any(|&child| self.shows(child))
+            }
         }
     }
-    true
+
+    /// The outermost quote the message ends with: nothing shown follows it, at any level.
+    fn trailing_quote(&self) -> Option<usize> {
+        let mut at = 0;
+        loop {
+            let last = self.nodes[at].children.iter().rev().copied();
+            let last = last.clone().find(|&id| self.shows(id))?;
+            match &self.nodes[last].kind {
+                Kind::Element { name, .. } if name == "blockquote" => return Some(last),
+                // A click inside a link opens the link; the fold could never be opened.
+                Kind::Element { name, .. } if name != "a" => at = last,
+                _ => return None,
+            }
+        }
+    }
+
+    /// The node's text as a reader sees it laid out: a line break and the edges of a block
+    /// start a new line.
+    fn lines(&self, id: usize, out: &mut String) {
+        match &self.nodes[id].kind {
+            Kind::Text(text) => out.extend(text.chars().map(|c| match c {
+                c if c.is_whitespace() => ' ',
+                c => c,
+            })),
+            Kind::Element { name, .. } => {
+                let name = name.as_str();
+                if matches!(name, "style" | "title") {
+                    return;
+                }
+                let block = BLOCKS.contains(&name);
+                if block || name == "br" {
+                    out.push('\n');
+                }
+                for &child in &self.nodes[id].children {
+                    self.lines(child, out);
+                }
+                if block {
+                    out.push('\n');
+                }
+            }
+        }
+    }
+
+    /// Whether the node is the line that introduces a quote ("On … wrote:"): one short
+    /// line, ending in a colon or marked as the attribution by the client that wrote it.
+    /// A node that holds more than that line may hold part of the reply.
+    fn is_attribution(&self, id: usize) -> bool {
+        let mut text = String::new();
+        self.lines(id, &mut text);
+        let marked = matches!(&self.nodes[id].kind, Kind::Element { class, .. }
+            if class.split_whitespace().any(|c| ATTRIBUTION_CLASSES.contains(&c)));
+        is_attribution(&text, marked)
+    }
+
+    /// Whether the page shows any text before the node.
+    fn shows_before(&self, mut id: usize) -> bool {
+        while let Some(parent) = self.nodes[id].parent {
+            let before = self.nodes[parent]
+                .children
+                .iter()
+                .take_while(|&&at| at != id);
+            if before.clone().any(|&at| self.shows(at)) {
+                return true;
+            }
+            id = parent;
+        }
+        false
+    }
+
+    /// The bytes to fold, if the message ends with a quote that is safe to.
+    fn fold(&self) -> Option<(usize, usize)> {
+        let quote = self.trailing_quote()?;
+        let siblings = &self.nodes[self.nodes[quote].parent?].children;
+        let before = &siblings[..siblings.iter().position(|&id| id == quote)?];
+        let line = before.iter().rev().copied().find(|&id| self.shows(id));
+        let first = match line {
+            Some(line) if self.is_attribution(line) => line,
+            // Apple Mail writes the line inside the quote.
+            _ => {
+                let inside = self.nodes[quote].children.iter().copied();
+                let line = inside.clone().find(|&id| self.shows(id))?;
+                self.is_attribution(line).then_some(quote)?
+            }
+        };
+        self.shows_before(first)
+            .then_some((self.nodes[first].start, self.nodes[quote].end))
+    }
 }
 
-/// Wraps the outermost trailing `<blockquote>` (with its preceding attribution line) in a
-/// native closed `<details>`. Returns `html` unchanged when the trailing quote cannot be
-/// identified safely or has no visible text before it.
-pub fn fold_trailing_quote(html: &str, labels: QuoteLabels<'_>) -> String {
-    let Some(tree) = Tree::parse(html) else {
-        return html.to_owned();
-    };
-    let Some(quote_id) = tree
-        .nodes
-        .iter()
-        .enumerate()
-        .filter(|(_, node)| {
-            node.tag.as_deref() == Some("blockquote")
-                && is_trailing(html, &tree, node)
-                && !has_ancestor(&tree, node, "details")
-        })
-        .min_by_key(|(_, node)| node.start)
-        .map(|(id, _)| id)
-    else {
-        return html.to_owned();
-    };
-    let quote = &tree.nodes[quote_id];
-    let siblings = quote.parent.map_or(tree.roots.as_slice(), |parent| {
-        tree.nodes[parent].children.as_slice()
-    });
-    let Some(quote_pos) = siblings.iter().position(|&id| id == quote_id) else {
-        return html.to_owned();
-    };
-    // Find the nearest preceding sibling with visible text; whitespace, `<br>`, and empty
-    // wrappers between the attribution and quote stay inside the folded region.
-    let mut attribution = None;
-    for &id in siblings[..quote_pos].iter().rev() {
-        let node = &tree.nodes[id];
-        let slice = &html[node.start..node.end];
-        if node.tag.is_none() && slice.trim().is_empty() {
-            continue;
+struct Reader<'a> {
+    html: &'a str,
+    outline: RefCell<Outline>,
+}
+
+impl TokenSink for Reader<'_> {
+    type Handle = ();
+
+    fn process_token(&self, token: Token, _line: u64) -> TokenSinkResult<()> {
+        let mut outline = self.outline.borrow_mut();
+        match token {
+            Token::TagToken(tag) if tag.kind == TagKind::StartTag => {
+                outline.start_tag(self.html, &tag);
+                return tokens::after_start_tag(&tag.name);
+            }
+            Token::TagToken(tag) => outline.end_tag(self.html, &tag.name),
+            Token::CharacterTokens(text) => outline.text(self.html, &text),
+            Token::ParseError(_) | Token::EOFToken => {}
+            // The sanitizer writes no comments, doctypes or NULs.
+            _ => outline.lost = true,
         }
-        if node.tag.is_some() && tree.text_of(html, id).trim().is_empty() {
-            continue;
+        TokenSinkResult::Continue
+    }
+}
+
+/// Writes text, or an attribute's value, as the sanitizer's serializer does.
+fn serialized(text: &str, attribute: bool) -> Cow<'_, str> {
+    if !text.contains(['&', '<', '>', '"', '\u{a0}']) {
+        return Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len() + 8);
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '\u{a0}' => out.push_str("&nbsp;"),
+            '"' if attribute => out.push_str("&quot;"),
+            c => out.push(c),
         }
-        attribution = Some(id);
-        break;
     }
-    let Some(attribution_id) = attribution else {
-        return html.to_owned();
-    };
-    let attr = &tree.nodes[attribution_id];
-    let attr_text = tree.text_of(html, attribution_id);
-    let attr_text = attr_text.trim();
-    if attr_text.is_empty()
-        || attr_text.len() > 1000
-        || !attr_text
-            .to_ascii_lowercase()
-            .trim_end()
-            .ends_with("wrote:")
-    {
-        return html.to_owned();
-    }
-    let start = attr.start;
-    let prefix_text = text(&html[..start]);
-    let has_visible_prefix = visible(&prefix_text).chars().any(|c| !c.is_whitespace());
-    if !has_visible_prefix {
-        return html.to_owned();
-    }
-    let show = escape(labels.show);
-    let hide = escape(labels.hide);
+    Cow::Owned(out)
+}
+
+fn shows(text: &str) -> bool {
+    visible(text).chars().any(|c| !c.is_whitespace())
+}
+
+/// Whether `text` is one short line that ends in a colon, as attribution lines do in the
+/// languages mail clients write them in (`marked`: the client said it is one, so the colon
+/// is not asked for).
+fn is_attribution(text: &str, marked: bool) -> bool {
+    let line = visible(text);
+    let line = line.trim();
+    !line.is_empty()
+        && !line.contains('\n')
+        && line.chars().count() <= MAX_ATTRIBUTION
+        && (marked || line.ends_with([':', '：']))
+}
+
+fn opening(labels: QuoteLabels<'_>) -> String {
     format!(
-        "{before}<details class=\"catmail-quote-fold\"><summary>\
-         <span class=\"catmail-quote-show\">{show}</span>\
-         <span class=\"catmail-quote-hide\">{hide}</span></summary>{wrapped}</details>{after}",
-        before = &html[..start],
-        wrapped = &html[start..quote.end],
-        after = &html[quote.end..],
+        "<details class=\"catmail-quote-fold\"><summary>\
+         <span class=\"catmail-quote-show\">{}</span>\
+         <span class=\"catmail-quote-hide\">{}</span></summary>",
+        escape(labels.show),
+        escape(labels.hide)
     )
 }
 
-/// Renders plain text in reader-preformatted HTML, folding a trailing quoted block (with its
-/// preceding attribution line) into the same native `<details>` when present and safe.
+/// Wraps the quote a reply ends with, from its attribution line on, in a closed
+/// `<details>` with `labels` in its summary.
+///
+/// `html` is sanitized HTML, and comes back unchanged when it doesn't end with a quote, or
+/// when folding might hide part of the reply (see the module's description). The quote
+/// preview in the composer doesn't use this.
+pub fn fold_trailing_quote(html: &str, labels: QuoteLabels<'_>) -> String {
+    let Some((from, to)) = Outline::read(html).and_then(|outline| outline.fold()) else {
+        return html.to_owned();
+    };
+    format!(
+        "{}{}{}</details>{}",
+        &html[..from],
+        opening(labels),
+        &html[from..to],
+        &html[to..]
+    )
+}
+
+/// Renders a plain-text body as preformatted HTML. With `labels`, the `>` lines it ends
+/// with are folded like [`fold_trailing_quote`] folds a quote, from their attribution
+/// line on.
 pub fn plain_text_html(text: &str, labels: Option<QuoteLabels<'_>>) -> String {
     const PRE: &str = "<pre style=\"white-space: pre-wrap; font-family: inherit; margin: 0\">";
-    let folded = labels.and_then(|labels| {
-        let lines: Vec<&str> = text.split('\n').collect();
-        let last = lines.iter().rposition(|line| !line.trim().is_empty())?;
-        if !lines[last].trim_start().starts_with('>') {
-            return None;
-        }
-        let mut quote_start = last;
-        while quote_start > 0 && lines[quote_start - 1].trim_start().starts_with('>') {
-            quote_start -= 1;
-        }
-        let mut attr = quote_start.checked_sub(1)?;
-        while attr > 0 && lines[attr].trim().is_empty() {
-            attr -= 1;
-        }
-        let attr_text = lines[attr].trim();
-        if attr_text.is_empty()
-            || attr_text.len() > 1000
-            || !attr_text
-                .to_ascii_lowercase()
-                .trim_end()
-                .ends_with("wrote:")
-        {
-            return None;
-        }
-        if !lines[..attr]
-            .iter()
-            .any(|line| !visible(line).chars().all(char::is_whitespace))
-        {
-            return None;
-        }
-        let before = lines[..attr].join("\n") + "\n";
-        let quoted = lines[attr..].join("\n");
-        let show = escape(labels.show);
-        let hide = escape(labels.hide);
-        Some(format!(
-            "{PRE}{before}</pre><details class=\"catmail-quote-fold\"><summary>\
-             <span class=\"catmail-quote-show\">{show}</span>\
-             <span class=\"catmail-quote-hide\">{hide}</span></summary>{PRE}{quoted}</pre></details>",
-            before = escape(&before),
-            quoted = escape(&quoted),
-        ))
-    });
-    folded.unwrap_or_else(|| format!("{PRE}{}</pre>", escape(text)))
+    match labels.and_then(|labels| Some((labels, plain_fold(text)?))) {
+        Some((labels, from)) => format!(
+            "{PRE}{}</pre>{}{PRE}{}</pre></details>",
+            escape(text[..from].trim_end()),
+            opening(labels),
+            escape(&text[from..])
+        ),
+        None => format!("{PRE}{}</pre>", escape(text)),
+    }
+}
+
+/// Where the attribution line of the quote that ends `text` starts.
+///
+/// The line has to stand apart from the reply, after a blank line: one that follows the
+/// reply directly, or the second half of one that was wrapped, can't be told from the
+/// reply's own last line.
+fn plain_fold(text: &str) -> Option<usize> {
+    let mut lines = Vec::new();
+    let mut at = 0;
+    for line in text.split_inclusive('\n') {
+        lines.push((at, line.trim()));
+        at += line.len();
+    }
+    let quoted = |line: &str| line.starts_with('>');
+    let above = lines
+        .iter()
+        .rposition(|(_, line)| !line.is_empty() && !quoted(line))?;
+    let (from, line) = lines[above];
+    let ends_quoted = lines[above + 1..].iter().any(|(_, line)| quoted(line));
+    let apart = above > 0 && lines[above - 1].1.is_empty();
+    let replies = lines[..above].iter().any(|(_, line)| shows(line));
+    (ends_quoted && is_attribution(line, false) && apart && replies).then_some(from)
 }
 
 #[cfg(test)]
@@ -354,72 +474,219 @@ mod tests {
     use super::*;
     use crate::sanitize_html;
 
-    fn fold(html: &str) -> String {
-        fold_trailing_quote(
-            html,
-            QuoteLabels {
-                show: "Show quoted text",
-                hide: "Hide quoted text",
-            },
-        )
-    }
+    const LABELS: QuoteLabels<'static> = QuoteLabels {
+        show: "Show quoted text",
+        hide: "Hide quoted text",
+    };
 
-    #[test]
-    fn folds_a_trailing_reply_quote_with_its_attribution() {
-        let raw = r#"<div class="catmail-text"><p>Thanks!</p></div>
-            <div class="catmail-quote">
-              <div>On 2026-11-02 09:30, A wrote:</div>
-              <blockquote type="cite"><p>Old message</p><blockquote><p>Older</p></blockquote></blockquote>
-            </div>"#;
+    /// What folding sanitized `raw` hides, and what the page ends with after it; `None`
+    /// when nothing is folded, which must leave the page as it was.
+    fn folded(raw: &str) -> Option<(String, String)> {
         let html = sanitize_html(raw);
-        let folded = fold(&html);
+        let out = fold_trailing_quote(&html, LABELS);
+        let Some((before, rest)) = out.split_once("<details class=\"catmail-quote-fold\">") else {
+            assert_eq!(out, html);
+            return None;
+        };
+        let (_, rest) = rest.split_once("</summary>").unwrap();
+        let (hidden, after) = rest.rsplit_once("</details>").unwrap();
+        assert_eq!(
+            format!("{before}{hidden}{after}"),
+            html,
+            "only tags are added"
+        );
+        Some((hidden.to_owned(), after.to_owned()))
+    }
+
+    fn hidden(raw: &str) -> Option<String> {
+        folded(raw).map(|(hidden, _)| hidden)
+    }
+
+    #[test]
+    fn folds_the_quote_of_our_own_reply_from_its_attribution() {
+        let raw = r#"<style>p{color:red}</style><div class="catmail-text"><p>Thanks!</p></div><br>
+            <div class="catmail-quote"><div>On 2026-11-02 09:30, A &lt;a@example.com&gt; wrote:</div><blockquote type="cite"><p>Old</p><blockquote><p>Older</p></blockquote></blockquote></div>"#;
+        let html = sanitize_html(raw);
+        let out = fold_trailing_quote(&html, LABELS);
+        assert_eq!(out.matches("<details").count(), 1, "{out}");
         assert!(
-            folded.contains("<details class=\"catmail-quote-fold\"><summary>"),
-            "{folded}"
+            out.contains(
+                "<details class=\"catmail-quote-fold\"><summary>\
+                 <span class=\"catmail-quote-show\">Show quoted text</span>\
+                 <span class=\"catmail-quote-hide\">Hide quoted text</span></summary>\
+                 <div>On 2026-11-02"
+            ),
+            "{out}"
         );
-        assert!(folded.contains("Show quoted text"), "{folded}");
-        assert!(folded.contains("Hide quoted text"), "{folded}");
-        let details_at = folded.find("<details").unwrap();
-        let attr_at = folded.find("On 2026-11-02").unwrap();
-        let quote_end = folded.rfind("</blockquote>").unwrap();
-        let details_end = folded.rfind("</details>").unwrap();
-        assert!(details_at < attr_at && quote_end < details_end, "{folded}");
-        assert!(folded.contains("Old message"), "{folded}");
-        assert_eq!(fold(&folded), folded, "folding is idempotent");
+        assert!(
+            out.ends_with("<p>Older</p></blockquote></blockquote></details></div>"),
+            "{out}"
+        );
     }
 
     #[test]
-    fn skips_forwards_without_visible_text_before_the_quote() {
-        let html = sanitize_html(
-            r#"<style>p{color:red}</style>
-               <div><div>On 2026-11-02 09:30, A wrote:</div><blockquote><p>Old</p></blockquote></div>"#,
+    fn folds_what_mail_clients_write() {
+        // Gmail, in English and in Chinese.
+        let gmail = |attribution: &str| {
+            format!(
+                r#"<div dir="ltr">Reply</div><br><div class="gmail_quote gmail_quote_container"><div dir="ltr" class="gmail_attr">{attribution}<br></div><blockquote class="gmail_quote" style="margin:0 0 0 .8ex">Old</blockquote></div>"#
+            )
+        };
+        for attribution in [
+            r#"On Mon, Nov 2, 2026 at 9:30 AM A &lt;<a href="mailto:a@b.c">a@b.c</a>&gt; wrote:"#,
+            "张三 &lt;a@b.c&gt; 于2026年11月2日周一 09:30写道：",
+            // Marked as the attribution, so taken as one without the colon.
+            "A &lt;a@b.c&gt; schrieb am Mo., 2. Nov. 2026 um 09:30 Uhr",
+        ] {
+            let part = hidden(&gmail(attribution)).unwrap();
+            assert!(
+                part.starts_with(r#"<div dir="ltr" class="gmail_attr">"#),
+                "{part}"
+            );
+            assert!(part.ends_with("Old</blockquote>"), "{part}");
+        }
+        // Thunderbird.
+        let part = hidden(
+            r#"<p>Reply</p><div class="moz-cite-prefix">Am 02.11.26 um 09:30 schrieb A:<br></div><blockquote type="cite"><p>Old</p></blockquote>"#,
+        )
+        .unwrap();
+        assert!(
+            part.starts_with(r#"<div class="moz-cite-prefix">"#),
+            "{part}"
         );
-        assert_eq!(fold(&html), html, "no visible text before the quote");
+        // ProtonMail: the line is text beside the quote, not an element.
+        let part = hidden(
+            r#"<div>Reply</div><div class="protonmail_quote">On Monday, November 2nd, 2026 at 09:30, A &lt;a@b.c&gt; wrote:<br><blockquote class="protonmail_quote" type="cite">Old</blockquote></div>"#,
+        )
+        .unwrap();
+        assert!(part.starts_with("On Monday,"), "{part}");
+        // Apple Mail: the line is inside the quote, so the quote is folded whole.
+        let part = hidden(
+            r#"<div>Reply</div><div><br><blockquote type="cite"><div>On Nov 2, 2026, at 09:30, A &lt;a@b.c&gt; wrote:</div><br><div>Old</div></blockquote></div>"#,
+        )
+        .unwrap();
+        assert!(part.starts_with("<blockquote"), "{part}");
     }
 
     #[test]
-    fn skips_inline_replies_with_text_after_the_quote() {
-        let html = sanitize_html(
-            r#"<p>My reply</p>
-               <div><div>On 2026-11-02 09:30, A wrote:</div><blockquote><p>Old</p></blockquote></div>
-               <p>More reply</p>"#,
-        );
-        assert_eq!(fold(&html), html);
+    fn what_shows_no_text_after_the_quote_stays_after_the_fold() {
+        let (hidden, after) = folded(
+            r#"<p>Reply</p><div>On 2026-11-02, A wrote:</div><blockquote>Old</blockquote><br><div><img src="https://x/pixel.gif"></div>"#,
+        )
+        .unwrap();
+        assert!(hidden.ends_with("Old</blockquote>"), "{hidden}");
+        assert!(after.starts_with("<br><div><img"), "{after}");
     }
 
     #[test]
-    fn requires_a_recognized_attribution_line() {
-        let html = sanitize_html(
-            r#"<p>My reply</p><div><p>Some earlier paragraph</p><blockquote><p>Old</p></blockquote></div>"#,
+    fn text_before_the_attribution_reads_back_as_it_was_written() {
+        // Entities, a no-break space and quotes in an attribute all have to match the
+        // serializer's spelling for the places to be right.
+        let hidden = hidden(
+            "<p title='a \"b\" <c>'>Tom &amp; Jerry&nbsp;&lt;3 \"x\" > y</p>\
+             <pre>\n\ncode</pre><div>A wrote:</div><blockquote>Old</blockquote>",
         );
-        assert_eq!(fold(&html), html);
+        assert_eq!(
+            hidden.as_deref(),
+            Some("<div>A wrote:</div><blockquote>Old</blockquote>")
+        );
     }
 
     #[test]
-    fn escapes_labels_and_keeps_them_out_of_markup() {
-        let html = sanitize_html(
-            r#"<p>Body</p><div><div>On 2026-11-02 09:30, A wrote:</div><blockquote><p>Old</p></blockquote></div>"#,
+    fn a_reply_in_the_same_element_as_the_attribution_is_not_folded() {
+        assert_eq!(
+            hidden(
+                "<p>Intro</p><div>My long reply here.<br><br>On X, A wrote:<br></div>\
+                 <blockquote><p>Old</p></blockquote>"
+            ),
+            None
         );
+        assert_eq!(
+            hidden(
+                "<p>Intro</p><div><p>My long reply here.</p><p>On X, A wrote:</p></div>\
+                 <blockquote><p>Old</p></blockquote>"
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn a_forward_with_nothing_written_before_it_is_not_folded() {
+        assert_eq!(
+            hidden(
+                "<style>p{color:red}</style>\
+                 <div><div>On 2026-11-02 09:30, A wrote:</div><blockquote><p>Old</p></blockquote></div>"
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn replies_between_the_quoted_lines_are_not_folded() {
+        assert_eq!(
+            hidden(
+                "<p>My reply</p><div><div>On 2026-11-02 09:30, A wrote:</div>\
+                 <blockquote><p>Old</p></blockquote></div><p>More reply</p>"
+            ),
+            None
+        );
+        // The last quote follows an answer, not an attribution.
+        assert_eq!(
+            hidden(
+                "<div>On 2026-11-02 09:30, A wrote:</div><blockquote>One</blockquote>\
+                 <p>An answer</p><blockquote>Two</blockquote>"
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn a_quote_without_an_attribution_line_is_not_folded() {
+        assert_eq!(
+            hidden(
+                "<p>My reply</p><p>Some earlier paragraph</p><blockquote><p>Old</p></blockquote>"
+            ),
+            None
+        );
+        let long = "word ".repeat(50);
+        assert_eq!(
+            hidden(&format!(
+                "<p>My reply</p><p>{long} wrote:</p><blockquote><p>Old</p></blockquote>"
+            )),
+            None
+        );
+        // Its summary could not be clicked inside a link.
+        assert_eq!(
+            hidden(
+                "<p>My reply</p><a href=\"https://x/\"><div>A wrote:</div><blockquote>Old</blockquote></a>"
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn html_that_is_not_the_sanitizers_is_left_alone() {
+        for html in [
+            "<p>Reply</p><DIV>A wrote:</DIV><blockquote>Old</blockquote>",
+            "<p>Reply</p><!-- x --><div>A wrote:</div><blockquote>Old</blockquote>",
+            "<p>Reply</p><div>A wrote:</div><blockquote>Old",
+            "<p>Reply</p><div>A wrote:</div><blockquote>Old</blockquote></p>",
+            "<p>Reply</p><br/><div>A wrote:</div><blockquote>Old</blockquote>",
+        ] {
+            assert_eq!(fold_trailing_quote(html, LABELS), html);
+        }
+        let deep = format!(
+            "<p>Reply</p>{}<div>A wrote:</div><blockquote>Old</blockquote>{}",
+            "<div>".repeat(100_000),
+            "</div>".repeat(100_000)
+        );
+        assert_eq!(fold_trailing_quote(&deep, LABELS), deep);
+    }
+
+    #[test]
+    fn labels_are_escaped() {
+        let html =
+            sanitize_html("<p>Body</p><div>A wrote:</div><blockquote><p>Old</p></blockquote>");
         let folded = fold_trailing_quote(
             &html,
             QuoteLabels {
@@ -427,57 +694,49 @@ mod tests {
                 hide: "Hide <now>",
             },
         );
-        assert!(folded.contains("&lt;Show &amp; &quot;quoted&quot;&gt;"));
-        assert!(folded.contains("Hide &lt;now&gt;"));
+        assert!(
+            folded.contains("&lt;Show &amp; &quot;quoted&quot;&gt;"),
+            "{folded}"
+        );
+        assert!(folded.contains("Hide &lt;now&gt;"), "{folded}");
     }
 
     #[test]
-    fn plain_text_folds_only_a_trailing_quote_with_a_body() {
-        let labels = Some(QuoteLabels {
-            show: "Show quoted text",
-            hide: "Hide quoted text",
-        });
-        let folded = plain_text_html(
-            "Thanks!\n\nOn 2026-11-02 09:30, A wrote:\n> old\n> older",
-            labels,
-        );
+    fn plain_text_folds_the_quote_it_ends_with() {
+        let pre = "<pre style=\"white-space: pre-wrap; font-family: inherit; margin: 0\">";
+        let fold = |text| plain_text_html(text, Some(LABELS));
+        let folded =
+            fold("Thanks!\n\nOn 2026-11-02 09:30, A <a@b.c> wrote:\n> old\n>\n\n> older\n");
         assert!(
-            folded.contains("<details class=\"catmail-quote-fold\">"),
+            folded.starts_with(&format!("{pre}Thanks!</pre><details")),
             "{folded}"
         );
-        assert!(folded.contains("Thanks!\n\n</pre>"), "{folded}");
         assert!(
-            folded.contains("On 2026-11-02 09:30, A wrote:\n&gt; old\n&gt; older"),
+            folded.ends_with(&format!(
+                "</summary>{pre}On 2026-11-02 09:30, A &lt;a@b.c&gt; wrote:\n&gt; old\n&gt;\n\n&gt; older\n</pre></details>"
+            )),
             "{folded}"
         );
-        // No body before the quote (a forward) and text after the quote stay unfolded.
-        let forward = plain_text_html("On 2026-11-02 09:30, A wrote:\n> old", labels);
-        assert!(!forward.contains("<details"), "{forward}");
-        let inline = plain_text_html(
-            "Hi\nOn 2026-11-02 09:30, A wrote:\n> old\nreply after",
-            labels,
-        );
-        assert!(!inline.contains("<details"), "{inline}");
-        // Without labels the old single-pre output is preserved.
+        for unfolded in [
+            // Nothing written before the quote.
+            "On 2026-11-02 09:30, A wrote:\n> old",
+            "\n\nOn 2026-11-02 09:30, A wrote:\n> old",
+            // Text after the quote.
+            "Hi\n\nOn 2026-11-02 09:30, A wrote:\n> old\nreply after",
+            // An attribution wrapped onto two lines, or right below the reply: the line
+            // above it may be either.
+            "On Mon, Nov 2, 2026 at 9:30 AM Some Person <a@b.c>\nwrote:\n> old",
+            "Hi\n\nOn Mon, Nov 2, 2026 at 9:30 AM Some Person <a@b.c>\nwrote:\n> old",
+            "Hi Bob,\nthanks.\nOn X, A wrote:\n> old",
+            // No attribution, and no quote.
+            "Hi\n\nSee below\n> old",
+            "Hi\n\nThe list:",
+        ] {
+            assert_eq!(fold(unfolded), format!("{pre}{}</pre>", escape(unfolded)));
+        }
         assert_eq!(
-            plain_text_html("body\n> old", None),
-            "<pre style=\"white-space: pre-wrap; font-family: inherit; margin: 0\">body\n&gt; old</pre>"
-        );
-    }
-
-    #[test]
-    fn folded_markup_survives_the_sanitizer() {
-        let html = sanitize_html(
-            r#"<details class="catmail-quote-fold"><summary><span class="catmail-quote-show">Show</span><span class="catmail-quote-hide">Hide</span></summary><blockquote><p>Old</p></blockquote></details>"#,
-        );
-        assert!(
-            html.contains("<details class=\"catmail-quote-fold\">"),
-            "{html}"
-        );
-        assert!(html.contains("<summary>"), "{html}");
-        assert!(
-            html.contains("<span class=\"catmail-quote-show\">"),
-            "{html}"
+            plain_text_html("Thanks!\n\nA wrote:\n> old", None),
+            format!("{pre}Thanks!\n\nA wrote:\n&gt; old</pre>")
         );
     }
 }

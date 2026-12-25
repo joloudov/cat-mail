@@ -178,14 +178,18 @@ async fn open_message(w: Window, id: MessageId, dark: bool) {
         i18n::t_now("reader.quotes.show"),
         i18n::t_now("reader.quotes.hide"),
     );
-    let labels = catmail_core::html::QuoteLabels {
+    // Only a reply ends with what it answers: a newsletter that closes on a quotation is
+    // shown whole.
+    let quotes = (!message.references.is_empty()).then_some(catmail_core::html::QuoteLabels {
         show: &show,
         hide: &hide,
-    };
+    });
     let (made, page_dark, remote) = {
         let text = body.and_then(|b| b.text.as_deref());
-        let made = web::with_pages(w, |p| {
-            p.page_with_quotes(html, text, &web::appearance(dark), labels)
+        let appearance = web::appearance(dark);
+        let made = web::with_pages(w, |p| match quotes {
+            Some(labels) => p.page_with_quotes(html, text, &appearance, labels),
+            None => p.page(html, text, &appearance),
         });
         let page = page_state(w);
         let mut page = page.borrow_mut();

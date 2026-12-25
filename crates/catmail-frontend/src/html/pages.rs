@@ -82,8 +82,9 @@ impl<R> BodyPages<R> {
         self.make_page(html, text, appearance, None)
     }
 
-    /// Like [`page`](Self::page), folding a trailing quoted reply into a native `<details>`
-    /// with `labels` for the reader. Composer quote previews use [`page`](Self::page).
+    /// Like [`page`](Self::page), with the quote the message ends with folded into a native
+    /// `<details>` under `labels`. For a reply in the reader: the quote preview in the
+    /// composer, and a message that answers nothing, use [`page`](Self::page).
     pub fn page_with_quotes(
         &mut self,
         html: Option<&str>,
