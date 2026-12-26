@@ -10,14 +10,15 @@ use nsh_base::theme;
 use nsh_core::element::linked_signal;
 use nsh_core::prelude::*;
 
-use crate::buttons::{Size, busy_note, icon_button, menu_button, separator, text_button};
+use crate::buttons::{
+    Size, busy_note, edit_button, icon_button, menu_button, separator, text_button,
+};
 use crate::clock::clock;
 use crate::icons::{Icon, icon};
 use crate::mailbox::commands;
 use crate::mailbox::compose;
 use crate::mailbox::list::close_button;
 use crate::mailbox::list::{self};
-use crate::mailbox::listing;
 use crate::mailbox::listing::Selected;
 use crate::mailbox::opened;
 use crate::mailbox::rules;
@@ -148,27 +149,30 @@ fn toolbar(w: Window) -> impl IntoElement {
     };
     let has_html = move || w.local::<Reading>().with(|r| r.html.is_some());
     let has_sender = move || message.with(|m| m.as_ref().is_some_and(|m| !m.from.is_empty()));
-    let server_draft = computed(move || listing::server_draft_selected(w));
+    let server_draft = computed(move || opened::server_draft(w));
     chrome::toolbar()
         .gap(px(2.0))
         .child(close_button(w))
+        .child(separator(Size::Bar))
+        // Where a local draft has it (`mailbox::draft`), and the same button.
         .child(when(
             move || server_draft.get().is_some(),
             move || {
-                view().flex_row().child(icon_button(
-                    || Icon::PencilSquare,
-                    i18n::key("common.edit"),
-                    || true,
-                    Size::Bar,
-                    move || {
-                        if let Some(message) = server_draft.get_untracked() {
-                            compose::open(w, ComposeFrom::ServerDraft(message));
-                        }
-                    },
-                ))
+                view()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(2.0))
+                    .child(edit_button(
+                        || true,
+                        move || {
+                            if let Some(message) = server_draft.get_untracked() {
+                                compose::open(w, ComposeFrom::ServerDraft(message));
+                            }
+                        },
+                    ))
+                    .child(separator(Size::Bar))
             },
         ))
-        .child(separator(Size::Bar))
         .child(commands::group(
             w,
             &MessageCommand::PLACE,

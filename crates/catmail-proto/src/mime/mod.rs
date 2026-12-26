@@ -81,56 +81,35 @@ fn summary_headers(raw: &[u8]) -> Headers {
     }
 }
 
+/// Converts a parsed mailbox to the crate's address pair, if it has an address.
+fn address(mailbox: mail_parser::Mailbox<'_>) -> Option<Address> {
+    Some(Address {
+        name: mailbox
+            .name()
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+            .map(String::from),
+        email: mailbox.address()?.trim().to_owned(),
+    })
+}
+
 /// Converts a parsed address list to the crate's address pairs.
 pub(super) fn addresses(value: Option<AddressList<'_>>) -> Vec<Address> {
     value
         .into_iter()
         .flat_map(|a| a.mailboxes())
-        .filter_map(|mailbox| {
-            Some(Address {
-                name: mailbox
-                    .name()
-                    .map(str::trim)
-                    .filter(|n| !n.is_empty())
-                    .map(String::from),
-                email: mailbox.address()?.trim().to_owned(),
-            })
-        })
+        .filter_map(address)
         .collect()
 }
 
 /// Converts a draft's parsed address list strictly: an unfinished or malformed mailbox
 /// makes the whole field unreadable instead of silently dropping that recipient.
 pub(super) fn draft_addresses(value: Option<AddressList<'_>>) -> Option<Vec<Address>> {
-    fn convert(mailbox: mail_parser::Mailbox<'_>) -> Option<Address> {
-        let email = mailbox.address()?.trim();
-        if email.is_empty() {
-            return None;
-        }
-        Some(Address {
-            name: mailbox
-                .name()
-                .map(str::trim)
-                .filter(|n| !n.is_empty())
-                .map(String::from),
-            email: email.to_owned(),
-        })
-    }
-    let Some(list) = value else {
-        return Some(Vec::new());
-    };
-    let mut out = Vec::new();
-    for item in list.iter() {
-        match item {
-            mail_parser::Address::Mailbox(mailbox) => out.push(convert(mailbox)?),
-            mail_parser::Address::Group(group) => {
-                for mailbox in group.mailboxes() {
-                    out.push(convert(mailbox)?);
-                }
-            }
-        }
-    }
-    Some(out)
+    value
+        .into_iter()
+        .flat_map(|a| a.mailboxes())
+        .map(|mailbox| address(mailbox).filter(|a| !a.email.is_empty()))
+        .collect()
 }
 
 /// Decodes raw 8-bit non-UTF-8 header fields in `raw` using the first matching charset in `hints`.

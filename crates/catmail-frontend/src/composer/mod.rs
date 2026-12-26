@@ -47,7 +47,7 @@ pub enum ComposeFrom {
     },
     /// A local draft to edit.
     Draft(DraftId),
-    /// A server-side draft message in an account's Drafts folder to import and edit.
+    /// A draft another client left in an account's Drafts folder, to edit as a local draft.
     ServerDraft(MessageId),
 }
 
@@ -70,6 +70,7 @@ pub struct Opening {
 impl ComposeFrom {
     /// Creates or loads the draft, opens it for editing, and fetches valid sender identities.
     pub async fn start(self, client: &MailClient) -> catmail_core::Result<(Opening, EditMark)> {
+        let mut created_here = !matches!(self, ComposeFrom::Draft(_));
         let id = match self {
             ComposeFrom::New(account) => {
                 client
@@ -97,7 +98,13 @@ impl ComposeFrom {
                     .id
             }
             ComposeFrom::Draft(id) => id,
-            ComposeFrom::ServerDraft(message) => client.import_server_draft(message).await?.id,
+            ComposeFrom::ServerDraft(message) => {
+                let imported = client.import_server_draft(message).await?;
+                // Closed untouched, a draft made just now is deleted, which leaves the
+                // message as it was; one made of it before is the user's.
+                created_here = imported.created;
+                imported.draft.id
+            }
         };
         // Re-read the draft as it opens; this snapshot holds until the window closes.
         let (editor, mark, draft) = client.edit_draft(id).await?;
@@ -116,7 +123,7 @@ impl ComposeFrom {
             identities,
             draft,
             editor,
-            created_here: !matches!(self, ComposeFrom::Draft(_) | ComposeFrom::ServerDraft(_)),
+            created_here,
             focus_body,
             images,
         };

@@ -960,62 +960,53 @@ async fn replaced_draft_copies_are_deleted() {
     assert_eq!(ops[0].status, OpStatus::Conflict);
 }
 
-/// A draft written elsewhere is stored in All Mail with the Drafts label; importing it
-/// edits a local draft and later deletes the old copy from the Drafts label.
+/// A draft written elsewhere is stored in All Mail with the Drafts label. Editing it
+/// changes nothing on the server until the draft changes; then the new copy is uploaded
+/// and the original is deleted in the Drafts label, where it is found by its X-GM-MSGID.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_gmail_server_draft_can_be_imported_and_replaced() {
     let mut state = gmail();
     let all = state.all_mail();
+    // No Message-ID: the message is told by its row.
     let phone = all.append(
         b"From: Alice <alice@example.com>\r\n\
           To: bob@example.com\r\n\
           Subject: From phone\r\n\
-          Message-ID: <gmail-phone@example.com>\r\n\
           \r\n\
           Written on phone\r\n",
         &[],
     );
     all.set_labels(phone, &["\\Draft"]);
     let env = synced_env(state).await;
-    let listed = env
-        .client
-        .list_server_drafts(Some(env.account))
-        .await
-        .unwrap();
-    assert_eq!(listed.len(), 1);
-    assert_eq!(listed[0].subject.as_deref(), Some("From phone"));
+    let message = env.server_draft().await;
 
-    let draft = env.client.import_server_draft(listed[0].id).await.unwrap();
+    let start = env.fake.state().log.len();
+    let draft = env.client.import_server_draft(message).await.unwrap().draft;
     assert_eq!(draft.content.subject, "From phone");
+    assert_eq!(draft.content.to[0].email, "bob@example.com");
     assert_eq!(
-        draft
-            .content
-            .to
-            .iter()
-            .map(|a| a.email.as_str())
-            .collect::<Vec<_>>(),
-        ["bob@example.com"]
+        env.drafts_listed().await,
+        (vec!["From phone".into()], vec![]),
+        "the local draft is listed in the message's place"
     );
+    // Nothing is looked up in the Drafts label to edit it, and nothing uploaded.
+    let report = env.replay().await;
+    assert_eq!((report.drafts_uploaded, report.drafts_failed), (0, 0));
+    let examined = env.examined(start);
     assert!(
-        env.client
-            .list_server_drafts(Some(env.account))
-            .await
-            .unwrap()
-            .is_empty(),
-        "the original is now the local draft's previous server copy"
+        !examined.iter().any(|name| name.contains("Drafts")),
+        "{examined:?}"
     );
-    env.client
-        .update_draft(
-            draft.id,
-            catmail_core::DraftChanges {
-                subject: Some("Edited from catmail".into()),
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap();
+    assert_eq!(env.on_server("From phone").1, ["\\Draft"]);
+
+    env.retitle(draft.id, "Edited from catmail").await;
     let report = env.replay().await;
     assert_eq!((report.drafts_uploaded, report.drafts_failed), (1, 0));
+    assert_eq!(
+        env.drafts_listed().await,
+        (vec!["Edited from catmail".into()], vec![]),
+        "the original isn't listed while it waits for the sync to find it gone"
+    );
     env.client.sync_account(env.account).await.unwrap();
 
     let subjects = env.subjects(ALL_MAIL).await;
