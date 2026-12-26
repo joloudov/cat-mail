@@ -10,13 +10,21 @@ use catmail_core::MessageId;
 
 use super::{Row, RowId};
 
-/// Selection update returned after reloading rows ([`Loaded`](super::Loaded)).
+/// Selection update returned after reloading rows ([`Loaded`](super::Loaded)), or when a
+/// message to reveal is listed already.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Select {
     Keep,
     /// Select and open the given row (either the neighbor after a removal or a revealed
     /// notification target).
     Open(RowId),
+    /// Select the given row and open the given message, one of the others the row stands
+    /// for: a revealed notification target that isn't the newest of its conversation.
+    OpenUnder(RowId, MessageId),
+    /// Select the given row without opening it: the selected row's message is now one of
+    /// those it stands for (a newer message of its conversation arrived), and what is
+    /// being read stays open.
+    Follow(RowId),
     /// Clear the selection because the selected row vanished on its own (expunged, sent,
     /// or UIDVALIDITY reset).
     Clear,
@@ -54,7 +62,14 @@ fn reselect(
     };
     // Only advance if the user did not select a different row while waiting.
     let removing = removing.filter(|m| id == RowId::Message(*m));
-    let position = |id: RowId| rows.iter().position(|r| r.id() == id);
+    // Its own row, else the row of its conversation.
+    let position = |id: RowId| {
+        let own = rows.iter().position(|r| r.id() == id);
+        own.or_else(|| match id {
+            RowId::Message(message) => rows.iter().position(|r| r.holds(message)),
+            _ => None,
+        })
+    };
     match position(id) {
         Some(ix) => Reselect::Keep {
             ix: Some(ix),
@@ -133,7 +148,7 @@ impl Removal {
         // `expect` always clears `settled` for earlier removals.
         debug_assert_eq!(removal, self.count);
         if let Some(id) = self.removing
-            && rows.iter().any(|r| r.id() == RowId::Message(id))
+            && rows.iter().any(|r| r.holds(id))
         {
             self.removing = None;
         }
@@ -144,9 +159,12 @@ impl Removal {
     pub fn reselect(&mut self, selected: Option<RowId>, before: &[Row], rows: &[Row]) -> Select {
         let at = selected.and_then(|id| before.iter().position(|r| r.id() == id));
         match reselect(at.zip(selected), self.removing.take(), before, rows) {
-            Reselect::Keep { removing, .. } => {
+            Reselect::Keep { ix, removing } => {
                 self.removing = removing;
-                Select::Keep
+                match ix.map(|ix| rows[ix].id()) {
+                    Some(row) if Some(row) != selected => Select::Follow(row),
+                    _ => Select::Keep,
+                }
             }
             Reselect::Next(ix) => Select::Open(rows[ix].id()),
             Reselect::Gone => Select::Clear,
@@ -184,15 +202,16 @@ impl Reveal {
         self.0 = None;
     }
 
-    /// Checks `rows` from `read` for the target message, returning its index if found.
+    /// Checks `rows` from `read` for the target message, returning the index of the row
+    /// that holds it and the message if found (the row may be its conversation's).
     /// Clears the wait once the message is found or once `read >= expected_read`.
-    pub fn read(&mut self, read: u64, rows: &[Row]) -> Option<usize> {
+    pub fn read(&mut self, read: u64, rows: &[Row]) -> Option<(usize, MessageId)> {
         let (id, from) = self.0?;
-        let at = rows.iter().position(|r| r.id() == RowId::Message(id));
+        let at = rows.iter().position(|r| r.holds(id));
         if at.is_some() || read >= from {
             self.0 = None;
         }
-        at
+        Some((at?, id))
     }
 
     pub fn is_waiting(&self) -> bool {
@@ -258,7 +277,7 @@ mod tests {
         let mut reveal = Reveal::default();
         // Already present in the current rows.
         reveal.ask(MessageId(2), 4);
-        assert_eq!(reveal.read(3, &rows(&[1, 2])), Some(1));
+        assert_eq!(reveal.read(3, &rows(&[1, 2])), Some((1, MessageId(2))));
         assert!(!reveal.is_waiting());
 
         // Older in-flight read does not cancel the wait; read 4 ends it.
@@ -269,7 +288,7 @@ mod tests {
         assert!(!reveal.is_waiting());
 
         reveal.ask(MessageId(5), 4);
-        assert_eq!(reveal.read(4, &rows(&[5, 1, 2])), Some(0));
+        assert_eq!(reveal.read(4, &rows(&[5, 1, 2])), Some((0, MessageId(5))));
         reveal.ask(MessageId(5), 4);
         reveal.forget();
         assert_eq!(reveal.read(4, &rows(&[5])), None);

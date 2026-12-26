@@ -47,6 +47,12 @@ pub struct ListQuery {
     pub after: Option<MessageCursor>,
     #[serde(default)]
     pub filter: ListFilter,
+    /// One row for each conversation instead of each message: the newest message of it
+    /// that the list holds and the filter lets through, carrying the others the list
+    /// holds ([`MessageSummary::others`](crate::MessageSummary)). Pages follow these
+    /// rows. A search lists messages whatever this says.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_conversation: bool,
 }
 
 impl ListQuery {
@@ -56,6 +62,7 @@ impl ListQuery {
             limit,
             after: None,
             filter: ListFilter::default(),
+            by_conversation: false,
         }
     }
 }
@@ -89,7 +96,8 @@ impl FlagFilter {
 ///
 /// Matches messages accepted by `flags`, plus any IDs in `also` regardless of their
 /// current flags so items remain visible in a filtered view (for example, after marking
-/// read in Unread) until the user leaves it.
+/// read in Unread) until the user leaves it. In a list read by conversation they also
+/// stay the rows of their conversations: no other message of one becomes its row.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ListFilter {
     #[serde(default)]

@@ -90,6 +90,15 @@ pub fn show(w: Window, source: Option<Source>) {
     shown(w, listing, fetch);
 }
 
+/// Lists a row for each conversation (`on`) or for each message from now on, starting
+/// with the list that is shown: read again from the top when this changes.
+pub fn group_conversations(w: Window, on: bool) {
+    if !state(w, |s| s.model.group_conversations(on)) {
+        return;
+    }
+    filter(w, w.local::<Listing>().with_untracked(Listing::filter));
+}
+
 /// Reloads the current source from the top, keeping only messages matching `filter`.
 pub fn filter(w: Window, filter: FlagFilter) {
     let (listing, fetch) = reads(w, |model, listing| {
@@ -197,17 +206,55 @@ fn show_loaded(w: Window, loaded: Loaded) {
         w.local::<Listing>()
             .update(|listing| rows.apply(listing, &calendar));
     }
-    match loaded.select {
-        Select::Keep => {}
-        Select::Open(row) => open(w, row),
-        Select::Clear => w.local::<Selected>().set(Selected(None)),
-    }
+    select(w, loaded.select);
     if replaced {
         open_from_env(w);
     }
     if loaded.again {
         refresh(w);
     }
+}
+
+/// Makes the change to the selection that the list's model asks for.
+fn select(w: Window, select: Select) {
+    match select {
+        Select::Keep => {}
+        Select::Open(row) => open(w, row),
+        Select::OpenUnder(row, id) => open_under(w, row, id),
+        Select::Follow(row) => follow(w, row),
+        Select::Clear => w.local::<Selected>().set(Selected(None)),
+    }
+}
+
+/// Selects `row` and opens `id`, one of the other messages it stands for, as the reader
+/// does from a conversation's lines.
+fn open_under(w: Window, row: RowId, id: MessageId) {
+    let (RowId::Message(under), Some(message)) = (row, untracked(|| message(w, id))) else {
+        return open(w, row);
+    };
+    state(w, |s| s.model.opened());
+    open_from_reader(w, under, &message);
+    w.local::<Selected>().set(Selected(Some(row)));
+}
+
+/// Opens `message` in the reader as one of those the row of `under` stands for or leads
+/// to, in place of the row's own, marking it read as opening a row does.
+pub fn open_from_reader(w: Window, under: MessageId, message: &MessageSummary) {
+    w.local::<FromReader>()
+        .set(FromReader(Some(Opened::new(under, message))));
+    mark_read_on_open(w, message);
+}
+
+/// Selects `row`, which now stands for the selected row's message (a newer message of
+/// its conversation arrived), keeping open what is open.
+fn follow(w: Window, row: RowId) {
+    let selected = untracked(|| selected_id(w).and_then(|id| message(w, id)));
+    if let (RowId::Message(under), Some(selected)) = (row, selected) {
+        let from_reader = w.local::<FromReader>();
+        let open = Opened::under(from_reader.get_untracked().0, &selected, under);
+        from_reader.set(FromReader(Some(open)));
+    }
+    w.local::<Selected>().set(Selected(Some(row)));
 }
 
 /// Returns `true` when `rows` replaces a non-empty listing so incremental changes animate (`motion::still_rows` suppresses this during pane transitions).
@@ -234,11 +281,11 @@ fn open_from_env(w: Window) {
 
 /// Opens `id` immediately if already listed, or queues a reveal for the next reload; cancels if missing, source changes, or the user selects another row.
 pub fn reveal(w: Window, id: MessageId) {
-    let (row, again) = reads(w, |model, listing| model.reveal(id, listing));
-    tracing::info!(message = %id, listed = row.is_some(), read_again = again,
+    let (found, again) = reads(w, |model, listing| model.reveal(id, listing));
+    tracing::info!(message = %id, listed = found.is_some(), read_again = again,
         "revealing a message");
-    if let Some(row) = row {
-        open(w, row);
+    if let Some(found) = found {
+        select(w, found);
     }
     if again {
         refresh(w);

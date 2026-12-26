@@ -1,6 +1,7 @@
 //! Folder and label message list paging, full-text search, message loading, and
 //! new-mail detection.
 
+use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use catmail_types::{
@@ -53,28 +54,96 @@ fn filter_params(filter: &ListFilter) -> (u32, u32, String) {
     (mask.bits(), want.bits(), to_json(&filter.also))
 }
 
-/// Two-step keyset query for [`Messages::list`]: remaining rows on the cursor's `list_date`,
-/// then older dates. Unlike [`AFTER`], this seeks directly into the index even across large
-/// groups of identical or missing dates.
+/// The queries that page one kind of list ([`Messages::list`]).
 struct Page {
+    /// A row for each message.
+    messages: Seek,
+    /// A row for each conversation ([`ListQuery::by_conversation`]).
+    conversations: Seek,
+    /// The other messages the list holds of the conversations of the rows `:heads`, each
+    /// with its row as `head`, newest first.
+    others: String,
+}
+
+/// Two-step keyset query: remaining rows on the cursor's `list_date`, then older dates.
+/// Unlike [`AFTER`], this seeks directly into the index even across large groups of
+/// identical or missing dates.
+struct Seek {
     same_date: String,
     older: String,
 }
 
+/// Returns `condition`, written for `messages m`, for `messages o`: each `m.` that is
+/// the alias, not the end of a longer name.
+fn of_other(condition: &str) -> String {
+    let mut other = String::with_capacity(condition.len());
+    let mut before = ' ';
+    let mut rest = condition.chars().peekable();
+    while let Some(c) = rest.next() {
+        let alias = c == 'm' && rest.peek() == Some(&'.') && !is_name(before);
+        other.push(if alias { 'o' } else { c });
+        before = c;
+    }
+    other
+}
+
+/// Whether `c` can be part of a name in SQL.
+fn is_name(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+/// Returns the condition that keeps of each conversation the newest message `m` among
+/// those the list holds (`listed`) and the filter lets through, so that a list read by
+/// conversation is the same rows in the same order with the others left out, and a
+/// cursor means what it does in a list of messages.
+fn newest_of_its_conversation(listed: &str) -> String {
+    format!(
+        " AND NOT EXISTS (SELECT 1 FROM messages o INDEXED BY messages_thread
+                          WHERE o.thread_id = m.thread_id AND {} AND {}
+                            AND (o.list_date, o.id) > (m.list_date, m.id))",
+        of_other(listed),
+        of_other(FILTERED),
+    )
+}
+
+/// See [`Page::others`]; `listed` says which messages `m` the list holds.
+fn others(listed: &str) -> String {
+    format!(
+        "SELECT h.id AS head, {SUMMARY_COLUMNS}
+         FROM json_each(:heads) j CROSS JOIN messages h ON h.id = j.value
+         JOIN messages m INDEXED BY messages_thread ON m.thread_id = h.thread_id
+         WHERE m.id <> h.id AND {listed}
+         ORDER BY m.list_date DESC, m.id DESC"
+    )
+}
+
 impl Page {
-    /// Builds a [`Page`] seeking on `(date, id)` over `from` matching `filter`.
-    fn new(from: &str, filter: &str, date: &str, id: &str) -> Self {
-        Self {
+    /// Builds a [`Page`] seeking on `(date, id)` over `from` matching `filter`; `listed`
+    /// is the condition that a message `m` is in the list, whatever `from` joins.
+    fn new(from: &str, filter: &str, date: &str, id: &str, listed: &str) -> Self {
+        let seek = |only: &str| Seek {
             same_date: format!(
                 "SELECT {SUMMARY_COLUMNS} FROM {from}
                  WHERE {filter} AND {FILTERED} AND {date} = :after_date AND {id} < :after_id
+                   {only}
                  ORDER BY {id} DESC LIMIT :limit"
             ),
             older: format!(
                 "SELECT {SUMMARY_COLUMNS} FROM {from}
-                 WHERE {filter} AND {FILTERED} AND {date} < :after_date
+                 WHERE {filter} AND {FILTERED} AND {date} < :after_date {only}
                  ORDER BY {date} DESC, {id} DESC LIMIT :limit"
             ),
+        };
+        Self::of(listed, seek)
+    }
+
+    /// Builds the queries of a list that holds the messages `m` that are `listed`, from
+    /// `seek`, which is given one more condition to add, or none.
+    fn of(listed: &str, seek: impl Fn(&str) -> Seek) -> Self {
+        Self {
+            messages: seek(""),
+            conversations: seek(&newest_of_its_conversation(listed)),
+            others: others(listed),
         }
     }
 
@@ -86,26 +155,27 @@ impl Page {
     /// SQLite selects the partial index. `:also` rows are fetched via `CROSS JOIN` by row ID
     /// so SQLite does not scan the folder index for them.
     fn sparse(taken: &str, listed: &str) -> Self {
-        let page = |cursor: &str| {
+        let page = |cursor: &str, only: &str| {
             format!(
                 "SELECT {SUMMARY_COLUMNS}, m.list_date FROM messages m
-                 WHERE {taken} AND {cursor}
+                 WHERE {taken} AND {cursor} {only}
                  UNION ALL
                  SELECT {SUMMARY_COLUMNS}, m.list_date
                  FROM json_each(:also) a CROSS JOIN messages m ON m.id = a.value
-                 WHERE m.flags & :mask <> :want AND {listed} AND {cursor}"
+                 WHERE m.flags & :mask <> :want AND {listed} AND {cursor} {only}"
             )
         };
-        Self {
+        let seek = |only: &str| Seek {
             same_date: format!(
                 "{} ORDER BY id DESC LIMIT :limit",
-                page("m.list_date = :after_date AND m.id < :after_id")
+                page("m.list_date = :after_date AND m.id < :after_id", only)
             ),
             older: format!(
                 "{} ORDER BY list_date DESC, id DESC LIMIT :limit",
-                page("m.list_date < :after_date")
+                page("m.list_date < :after_date", only)
             ),
-        }
+        };
+        Self::of(listed, seek)
     }
 }
 
@@ -140,7 +210,10 @@ static STILL_NEW: LazyLock<String> = LazyLock::new(|| {
 
 /// Paging queries for a location folder using `messages_folder_date`.
 static LIST_FOLDER: LazyLock<Page> =
-    LazyLock::new(|| Page::new("messages m", "m.folder_id = :key", "m.list_date", "m.id"));
+    LazyLock::new(|| Page::new("messages m", IN_FOLDER, "m.list_date", "m.id", IN_FOLDER));
+
+/// Matches `messages m` in the location `:key`.
+const IN_FOLDER: &str = "m.folder_id = :key";
 
 /// Paging queries for a Gmail label using `message_labels_list` (rows in `All Mail`).
 static LIST_LABEL: LazyLock<Page> = LazyLock::new(|| {
@@ -149,6 +222,7 @@ static LIST_LABEL: LazyLock<Page> = LazyLock::new(|| {
         "l.folder_id = :key AND m.folder_id IN all_mail",
         "l.list_date",
         "l.message_id",
+        LABELLED,
     )
 });
 
@@ -200,14 +274,11 @@ static FLAGGED_IN_LABEL: LazyLock<Page> = LazyLock::new(|| {
 });
 
 /// Paging queries for Gmail `Starred` (flagged messages in `All Mail`) via `messages_flagged`.
-static LIST_STARRED: LazyLock<Page> = LazyLock::new(|| {
-    Page::new(
-        "messages m",
-        "m.account_id = :key AND m.flags & 2 <> 0 AND m.folder_id IN all_mail",
-        "m.list_date",
-        "m.id",
-    )
-});
+static LIST_STARRED: LazyLock<Page> =
+    LazyLock::new(|| Page::new("messages m", STARRED, "m.list_date", "m.id", STARRED));
+
+/// Matches the messages `m` of account `:key` that Gmail's `Starred` lists.
+const STARRED: &str = "m.account_id = :key AND m.flags & 2 <> 0 AND m.folder_id IN all_mail";
 
 /// Matches the messages `m` of account `:key` that are flagged ([`UnifiedPart::Flagged`]).
 /// Trash and Junk are left out, as Gmail's `Starred` does.
@@ -217,7 +288,7 @@ const FLAGGED: &str = "m.account_id = :key AND m.flags & 2 <> 0
 
 /// Paging queries for the flagged messages of an account using `messages_flagged`.
 static LIST_FLAGGED: LazyLock<Page> =
-    LazyLock::new(|| Page::new("messages m", FLAGGED, "m.list_date", "m.id"));
+    LazyLock::new(|| Page::new("messages m", FLAGGED, "m.list_date", "m.id", FLAGGED));
 
 /// Matches the messages `m` of Gmail's `All Mail` (`:key`) that are archived
 /// ([`UnifiedPart::Archived`]).
@@ -227,7 +298,7 @@ const ARCHIVED: &str = "m.folder_id = :key
 
 /// Paging queries for the archived messages in `All Mail` using `messages_folder_date`.
 static LIST_ARCHIVED: LazyLock<Page> =
-    LazyLock::new(|| Page::new("messages m", ARCHIVED, "m.list_date", "m.id"));
+    LazyLock::new(|| Page::new("messages m", ARCHIVED, "m.list_date", "m.id", ARCHIVED));
 
 /// Paging queries for the unread ones using `messages_unread`.
 static UNREAD_ARCHIVED: LazyLock<Page> =
@@ -390,9 +461,14 @@ impl Messages<'_> {
     }
 
     /// Runs the paging queries `sql` with `key`.
-    fn page(&self, sql: &Page, key: i64, query: &ListQuery) -> Result<Vec<MessageSummary>> {
+    fn page(&self, list: &Page, key: i64, query: &ListQuery) -> Result<Vec<MessageSummary>> {
         let (after_date, after_id) = cursor_params(query.after);
         let (mask, want, also) = filter_params(&query.filter);
+        let sql = if query.by_conversation {
+            &list.conversations
+        } else {
+            &list.messages
+        };
         let mut same_date = self.conn.prepare_cached(&sql.same_date)?;
         let mut page = same_date
             .query_map(
@@ -424,7 +500,29 @@ impl Messages<'_> {
             )?;
             page.extend(rows.collect::<rusqlite::Result<Vec<_>>>()?);
         }
+        if query.by_conversation {
+            self.others(&list.others, key, &mut page)?;
+        }
         Ok(page)
+    }
+
+    /// Gives each of `rows`, read by conversation, the other messages it stands for.
+    fn others(&self, sql: &str, key: i64, rows: &mut [MessageSummary]) -> Result<()> {
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let heads: Vec<MessageId> = rows.iter().map(|m| m.id).collect();
+        let mut stmt = self.conn.prepare_cached(sql)?;
+        let mut found = stmt.query(named_params! {":key": key, ":heads": to_json(&heads)})?;
+        let mut others: HashMap<MessageId, Vec<MessageSummary>> = HashMap::new();
+        while let Some(row) = found.next()? {
+            let head = MessageId(row.get("head")?);
+            others.entry(head).or_default().push(summary_from_row(row)?);
+        }
+        for row in rows {
+            row.others = others.remove(&row.id).unwrap_or_default();
+        }
+        Ok(())
     }
 
     /// Merges pages across `parts`, deduplicating shared messages and keeping the top
@@ -629,6 +727,7 @@ pub(super) fn summary_from_row(row: &Row<'_>) -> rusqlite::Result<MessageSummary
                     .collect()
             })
             .unwrap_or_default(),
+        others: Vec::new(),
     })
 }
 
@@ -722,6 +821,47 @@ mod tests {
             .unwrap();
         assert_eq!(ids(list(2, Some(all[1].cursor()))), [1, 6]);
         assert_eq!(ids(list(10, None)), [7, 4, 1, 6, 5, 2]);
+    }
+
+    #[test]
+    fn a_condition_is_rewritten_for_the_other_message_by_its_alias_alone() {
+        assert_eq!(
+            of_other("m.flags & 2 <> 0 AND +m.folder_id = :key AND (m.id, tm.id) < (am.id, 1)"),
+            "o.flags & 2 <> 0 AND +o.folder_id = :key AND (o.id, tm.id) < (am.id, 1)"
+        );
+    }
+
+    #[test]
+    fn every_list_can_be_read_by_conversation() {
+        let (store, _, _) = setup();
+        let lists = [
+            &*LIST_FOLDER,
+            &*LIST_LABEL,
+            &*UNREAD_IN_FOLDER,
+            &*UNREAD_IN_LABEL,
+            &*FLAGGED_IN_FOLDER,
+            &*FLAGGED_IN_LABEL,
+            &*LIST_STARRED,
+            &*LIST_FLAGGED,
+            &*LIST_ARCHIVED,
+            &*UNREAD_ARCHIVED,
+            &*FLAGGED_ARCHIVED,
+        ];
+        store
+            .read(|db| {
+                let conn = db.messages().conn;
+                for list in lists {
+                    for sql in [
+                        &list.conversations.same_date,
+                        &list.conversations.older,
+                        &list.others,
+                    ] {
+                        conn.prepare(sql)?;
+                    }
+                }
+                Ok(())
+            })
+            .unwrap();
     }
 
     fn merged(store: &Store, folders: &[FolderId], query: &ListQuery) -> Vec<MessageSummary> {
@@ -824,14 +964,15 @@ mod tests {
                         let stmt = db.conn.prepare_cached(sql)?;
                         Ok(stmt.reset_status(rusqlite::StatementStatus::VmStep))
                     };
-                    steps(&LIST_FOLDER.same_date)?;
-                    steps(&LIST_FOLDER.older)?;
+                    steps(&LIST_FOLDER.messages.same_date)?;
+                    steps(&LIST_FOLDER.messages.older)?;
                     let query = ListQuery {
                         after: Some(after),
                         ..ListQuery::new(2)
                     };
                     db.messages().list(folder.id, &query)?;
-                    Ok(steps(&LIST_FOLDER.same_date)? + steps(&LIST_FOLDER.older)?)
+                    Ok(steps(&LIST_FOLDER.messages.same_date)?
+                        + steps(&LIST_FOLDER.messages.older)?)
                 })
                 .unwrap()
         };
@@ -868,6 +1009,7 @@ mod tests {
                 limit,
                 after,
                 filter: filter.clone(),
+                by_conversation: false,
             };
             store
                 .read(|db| db.messages().list(folder.id, &query))
@@ -976,6 +1118,7 @@ mod tests {
                 limit,
                 after,
                 filter: filter.clone(),
+                by_conversation: false,
             };
             store.read(|db| db.messages().list(folder, &query)).unwrap()
         };
@@ -1192,6 +1335,7 @@ mod tests {
                     limit,
                     after,
                     filter: ListFilter::new(flags),
+                    by_conversation: false,
                 };
                 store
                     .read(|db| db.messages().list_part(part, &query))
@@ -1527,7 +1671,8 @@ mod tests {
                     (&*UNREAD_ARCHIVED, "messages_unread", true),
                     (&*FLAGGED_ARCHIVED, "messages_flagged", true),
                 ] {
-                    for sql in [&page.same_date, &page.older] {
+                    let (rows, heads) = (&page.messages, &page.conversations);
+                    for sql in [&rows.same_date, &rows.older, &heads.same_date, &heads.older] {
                         let mut stmt = db.conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
                         for i in 1..=stmt.parameter_count() {
                             stmt.raw_bind_parameter(i, 1)?;

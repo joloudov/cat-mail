@@ -66,6 +66,11 @@ pub fn has_templates(w: Window) -> bool {
     prefs(w, |s| !s.templates.is_empty())
 }
 
+/// Returns whether lists have a row for each conversation instead of each message.
+pub(crate) fn group_conversations(w: Window) -> bool {
+    prefs(w, |s| s.group_conversations)
+}
+
 /// Returns whether the reading pane stays open beside the list in this window.
 pub(crate) fn always_show_reading_pane(w: Window) -> bool {
     prefs(w, |s| s.always_show_reading_pane)

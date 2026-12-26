@@ -18,6 +18,7 @@ use jiff::civil::Date;
 
 use crate::format::{self, Calendar};
 use crate::i18n::Text;
+use crate::mailbox::commands::common_flags;
 use crate::mailbox::{Place, Source};
 
 pub use model::{Fetch, Line, LineKey, ListModel, Listing, Loaded, Rows, ServerSearch, Typed};
@@ -70,6 +71,13 @@ impl Row {
         }
     }
 
+    /// Returns whether this is the row of the message `id`, or of its conversation (a list
+    /// read by conversation has one row for the messages of each).
+    pub fn holds(&self, id: MessageId) -> bool {
+        self.message()
+            .is_some_and(|m| m.whole().any(|m| m.id == id))
+    }
+
     /// Returns the row's sort timestamp (message date, draft update time, or outbox creation time).
     pub fn date(&self) -> Option<i64> {
         match self {
@@ -90,6 +98,7 @@ pub(crate) async fn fetch(
     found_on_server: &[MessageId],
     limit: u32,
     after: Option<MessageCursor>,
+    by_conversation: bool,
 ) -> catmail_core::Result<(Vec<Row>, bool)> {
     // Returning a full page indicates more rows may follow.
     let page = |messages: Vec<MessageSummary>| {
@@ -100,6 +109,7 @@ pub(crate) async fn fetch(
         limit,
         after,
         filter,
+        by_conversation,
     };
     Ok(match source {
         Source::Place(Place::Unified(folder)) => {
@@ -202,6 +212,31 @@ pub fn filter_label(filter: FlagFilter) -> Text {
     })
 }
 
+/// Returns the messages the row of `message` stands for, each on its own: the message,
+/// and in a list read by conversation the others of its conversation there. What is done
+/// to a row is done to these.
+pub fn stood_for(message: &MessageSummary) -> Vec<MessageSummary> {
+    let mut own = message.clone();
+    let others = std::mem::take(&mut own.others);
+    std::iter::once(own).chain(others).collect()
+}
+
+/// Returns the flags the row of `message` shows: read once every message it stands for
+/// is, flagged when one of them is.
+pub fn row_flags(message: &MessageSummary) -> Flags {
+    // Read as the toggle reads them: only once all are.
+    let seen = common_flags(message.whole()).contains(Flags::SEEN);
+    let flagged = message.whole().any(|m| m.flags.contains(Flags::FLAGGED));
+    let flag = |on: bool, flag| if on { flag } else { Flags::empty() };
+    (message.flags).apply(flag(flagged, Flags::FLAGGED), flag(!seen, Flags::SEEN))
+}
+
+/// Returns how many messages the row of `message` stands for when it is more than one,
+/// to show on the row.
+pub fn row_count(message: &MessageSummary) -> Option<usize> {
+    (!message.others.is_empty()).then(|| message.others.len() + 1)
+}
+
 /// Returns sorted user label names for `message`, excluding `except` (the currently
 /// viewed label) and looking up display names in `labels` (`AccountFolders::user_labels`).
 pub fn label_names<S: Clone + Ord>(
@@ -249,8 +284,9 @@ pub fn message_label(
     labels: &[impl AsRef<str>],
     clock: &format::Clock,
 ) -> Text {
-    let unread = !message.flags.contains(Flags::SEEN);
-    let flagged = message.flags.contains(Flags::FLAGGED);
+    let flags = row_flags(message);
+    let unread = !flags.contains(Flags::SEEN);
+    let flagged = flags.contains(Flags::FLAGGED);
     let part = |on: bool, key| if on { Text::key(key) } else { Text::default() };
     let labels = if labels.is_empty() {
         Text::default()
@@ -264,6 +300,12 @@ pub fn message_label(
         .arg(
             "time",
             format::time(message.date, clock).unwrap_or_default(),
+        )
+        .arg(
+            "count",
+            row_count(message).map_or_else(Text::default, |count| {
+                Text::key("list.a11y.count").arg("count", count)
+            }),
         )
         .arg("unread", part(unread, "list.a11y.unread"))
         .arg("flagged", part(flagged, "list.a11y.flagged"))
@@ -342,6 +384,24 @@ mod tests {
 
     use super::*;
     use crate::fixtures;
+
+    #[test]
+    fn a_row_shows_unread_while_one_of_its_messages_is_and_flagged_when_one_is() {
+        let message = |id, flags| MessageSummary {
+            flags,
+            ..fixtures::message(id, 1, 1)
+        };
+        let mut row = message(3, Flags::SEEN);
+        assert_eq!(row_flags(&row), Flags::SEEN);
+        assert_eq!(row_count(&row), None);
+        row.others = vec![message(2, Flags::FLAGGED), message(1, Flags::SEEN)];
+        assert_eq!(row_flags(&row), Flags::FLAGGED);
+        assert_eq!(row_count(&row), Some(3));
+        row.others[0].flags = Flags::SEEN;
+        assert_eq!(row_flags(&row), Flags::SEEN);
+        let all: Vec<_> = stood_for(&row).iter().map(|m| m.id.0).collect();
+        assert_eq!(all, [3, 2, 1]);
+    }
 
     #[test]
     fn an_outbox_row_says_who_it_goes_to() {
