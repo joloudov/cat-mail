@@ -70,6 +70,9 @@ fn a_server_draft_opens_in_the_composer_from_edit() {
 
     let (mut desktop, main) = mail.open();
     let composer = edit_server_draft(&mut desktop, &main, "From phone");
+    // The list has the local draft in the message's place: a row without the sender.
+    let from_phone = main.at("id:list >> text:Alice");
+    desktop.app.wait_for_gone(&from_phone, WAIT).unwrap();
     assert_eq!(drafts().len(), 1);
     assert_eq!(drafts()[0].subject, "From phone");
     assert!(
@@ -86,6 +89,9 @@ fn a_server_draft_opens_in_the_composer_from_edit() {
     });
     assert_eq!(mail.imap.state().received("APPEND"), 0);
     assert_eq!(mail.on_server("Drafts"), ["From phone"]);
+    // The list has the message again: pressed sooner, the row is still the draft that is
+    // gone, and nothing opens.
+    desktop.app.wait_for_within(&from_phone, WAIT).unwrap();
 
     // Changed, it stays a draft of this client.
     let composer = edit_server_draft(&mut desktop, &main, "From phone");

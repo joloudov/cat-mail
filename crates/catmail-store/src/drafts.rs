@@ -1775,6 +1775,52 @@ mod tests {
         assert!(again.is_empty());
     }
 
+    /// What is to be let go of is read before the server is asked: a message moved out of
+    /// Drafts meanwhile is kept, and so is its move.
+    #[test]
+    fn an_original_moved_away_meanwhile_is_let_go_of_but_kept() {
+        let (store, account, folder, draft) = with_drafts_folder();
+        let message = from_elsewhere(&store, account, folder, 3);
+        store.write(|db| db.drafts().adopt(draft, message)).unwrap();
+        store
+            .write(|db| edit(db, draft, &content("two"), 2))
+            .unwrap();
+        settle(&store, &begin(&store, draft, folder, "two@x"), 7, &[4]);
+        let due = store.read(|db| db.drafts().originals_due(account)).unwrap();
+        assert_eq!(due[0].copy, OriginalCopy::Stored);
+
+        let archive = store
+            .write(|db| {
+                let remote = |name: &str, role| RemoteFolder {
+                    remote_name: name.into(),
+                    name: name.into(),
+                    delimiter: Some('/'),
+                    role: Some(role),
+                    kind: catmail_types::FolderKind::Location,
+                    selectable: true,
+                    inferiors: true,
+                };
+                let remotes = [
+                    remote("Drafts", FolderRole::Drafts),
+                    remote("Archive", FolderRole::Archive),
+                ];
+                db.reconcile_folders(account, &remotes)?;
+                let archive = db.folders().by_role(account, FolderRole::Archive)?;
+                let (archive, _) = archive.expect("an archive");
+                db.reset_uidvalidity(archive, 3)?;
+                db.ops().move_messages(&[message], None, archive, 5)?;
+                Ok(archive)
+            })
+            .unwrap();
+        let touched = store
+            .write(|db| db.delete_draft_original(&due[0], None, 6))
+            .unwrap();
+        assert!(touched.is_empty(), "{touched:?}");
+        assert_eq!(test_util::count(&store, "draft_originals"), 0);
+        assert_eq!(store.read(|db| db.messages().count(archive)).unwrap(), 1);
+        assert!(deletions(&store, folder).is_empty(), "still a move");
+    }
+
     #[test]
     fn a_draft_deleted_as_it_was_taken_lets_go_of_the_message() {
         let (store, account, folder, draft) = with_drafts_folder();

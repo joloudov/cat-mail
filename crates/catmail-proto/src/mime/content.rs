@@ -87,9 +87,9 @@ pub fn parse_draft(raw: &[u8]) -> Option<ParsedDraft> {
     let content = extract(&message, &sections(&message), &[], &HashMap::new());
     Some(ParsedDraft {
         from: super::draft_addresses(message.from())?,
-        to: super::draft_addresses(message.to())?,
-        cc: super::draft_addresses(message.cc())?,
-        bcc: super::draft_addresses(message.bcc())?,
+        to: super::draft_addresses(message.all_to())?,
+        cc: super::draft_addresses(message.all_cc())?,
+        bcc: super::draft_addresses(message.all_bcc())?,
         subject: message.subject().unwrap_or_default().to_owned(),
         in_reply_to: super::id_list(message.in_reply_to()),
         references: super::id_list(message.references()),
@@ -602,6 +602,22 @@ mod tests {
         \r\n\
         \xb1\xca\xbc\xc7\r\n\
         --outer--\r\n";
+
+    #[test]
+    fn a_draft_keeps_the_recipients_of_a_repeated_field() {
+        let draft = parse_draft(
+            b"From: a@example.com\r\nTo: one@example.com\r\nTo: two@example.com\r\n\
+              Cc: three@example.com\r\nCc: four@example.com\r\n\r\nHi\r\n",
+        )
+        .expect("a draft");
+        let emails = |list: &[Address]| list.iter().map(|a| a.email.clone()).collect::<Vec<_>>();
+        assert_eq!(emails(&draft.to), ["one@example.com", "two@example.com"]);
+        assert_eq!(emails(&draft.cc), ["three@example.com", "four@example.com"]);
+
+        // One unfinished field still rejects the draft.
+        let unfinished = b"To: one@example.com\r\nTo: bob <\r\n\r\nHi\r\n";
+        assert!(parse_draft(unfinished).is_none());
+    }
 
     #[test]
     fn extracts_text_html_and_attachments() {

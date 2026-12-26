@@ -218,10 +218,16 @@ impl Db<'_> {
         labelled: Option<(u32, u32)>,
         now: i64,
     ) -> Result<Touched> {
-        if !self.drafts().let_go(original.message)? {
+        // Read again in this transaction: since `original` was read the user may have moved
+        // the message out of Drafts, and deleting it would take a message they kept.
+        let due = self.drafts().originals_due(original.account)?;
+        let Some(current) = due.into_iter().find(|o| o.message == original.message) else {
             return Ok(Touched::new());
-        }
-        match (&original.copy, labelled) {
+        };
+        self.drafts().let_go(original.message)?;
+        // `labelled` was looked up for the copy `original` named.
+        let labelled = labelled.filter(|_| current.copy == original.copy);
+        match (&current.copy, labelled) {
             (OriginalCopy::Stored, _) => {
                 (self.ops()).delete_messages(&[original.message], DeleteMode::Permanent, now)
             }

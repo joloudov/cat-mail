@@ -49,3 +49,6 @@ Drafts 列表同时显示本机草稿和服务器 Drafts 文件夹里由其他�
   消失后照常上传、重复导入）；`tests/gmail.rs`（按 `X-GM-MSGID` 在草稿标签里删除）；`catmail-gui` 无头测试
   （Edit 打开写信窗口、没动过就关闭后恢复原样、Edit 只在显示草稿本身时出现）。
 - 文档：`docs/architecture/sending.md`（新增"编辑其他客户端写的草稿"）、`gui.md`、`backup.md`。
+- 审查后补的三处：`Db::delete_draft_original` 在写事务里重新读原邮件的位置（读到期列表和删除之间用户可能把它移出
+  Drafts，那样只放手不删）；`parse_draft` 读同名的每一个收件人字段（`all_to` 等，`to()` 只读最后一个）；有 HTML 的
+  草稿，纯文本从 HTML 生成而不取原邮件的 text/plain（编辑器只显示 HTML，不一致的纯文本会在没被看到的情况下发出）。

@@ -104,8 +104,13 @@ pub(super) fn addresses(value: Option<AddressList<'_>>) -> Vec<Address> {
 
 /// Converts a draft's parsed address list strictly: an unfinished or malformed mailbox
 /// makes the whole field unreadable instead of silently dropping that recipient.
-pub(super) fn draft_addresses(value: Option<AddressList<'_>>) -> Option<Vec<Address>> {
-    value
+///
+/// `fields` is every field of one name (`all_to`, not `to`, which reads the last one only):
+/// a draft that repeats a field keeps the recipients of each.
+pub(super) fn draft_addresses<'a>(
+    fields: impl IntoIterator<Item = AddressList<'a>>,
+) -> Option<Vec<Address>> {
+    fields
         .into_iter()
         .flat_map(|a| a.mailboxes())
         .map(|mailbox| address(mailbox).filter(|a| !a.email.is_empty()))

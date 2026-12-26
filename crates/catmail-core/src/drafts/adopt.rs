@@ -42,6 +42,10 @@ struct Fields {
 
 /// Returns what a draft takes of `parsed`. All of the message's text is the draft's body:
 /// what it quotes isn't told apart.
+///
+/// The plain text of a formatted message is read off its HTML, as the composer does for
+/// what is written in it: the editor shows the HTML alone, and a plain-text part saying
+/// something else would be sent without ever having been seen.
 fn fields(parsed: ParsedDraft) -> Fields {
     let in_reply_to = parsed.in_reply_to.into_iter().next();
     let references = parsed.references;
@@ -59,7 +63,10 @@ fn fields(parsed: ParsedDraft) -> Fields {
             cc: parsed.cc,
             bcc: parsed.bcc,
             body: DraftBody {
-                text: parsed.content.text.unwrap_or_default(),
+                text: match &parsed.content.html {
+                    Some(html) => catmail_html::text(html),
+                    None => parsed.content.text.unwrap_or_default(),
+                },
                 html: parsed.content.html,
             },
             quote: None,
@@ -200,14 +207,14 @@ mod tests {
             subject: "From phone".into(),
             ..Default::default()
         };
-        parsed.content.text = Some("Hello\n> quoted".into());
+        parsed.content.text = Some("Something the HTML doesn't say".into());
         parsed.content.html = Some("<p>Hello</p>".into());
         let taken = fields(parsed);
         assert_eq!(taken.from.as_deref(), Some("alice@example.com"));
         assert_eq!(taken.content.subject, "From phone");
         assert_eq!(taken.content.to, [address("bob@example.com")]);
         assert_eq!(taken.content.bcc, [address("dave@example.com")]);
-        assert_eq!(taken.content.body.text, "Hello\n> quoted");
+        assert_eq!(taken.content.body.text.trim(), "Hello", "what is shown");
         assert_eq!(taken.content.body.html.as_deref(), Some("<p>Hello</p>"));
         assert_eq!(taken.content.quote, None);
         assert_eq!(taken.reply, None, "not a reply");
