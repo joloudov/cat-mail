@@ -230,6 +230,23 @@ pub fn scroll_sideways(offset: f32) -> String {
     )
 }
 
+/// Returns the tallest a web view may be, in points, where it is drawn into one buffer of
+/// at most `device_height` device pixels, on a screen of `pixel_ratio` device pixels per
+/// point. The ratio is rounded up: a toolkit draws at a whole scale and scales down.
+pub fn height_limit(device_height: f32, pixel_ratio: f32) -> f32 {
+    (device_height / pixel_ratio.ceil().max(1.0)).floor()
+}
+
+/// Returns the height to give the web view of a page `page_height` points tall, at least
+/// [`MIN_HEIGHT`] and at most `limit`, and whether that cuts the page short.
+pub fn view_height(page_height: f32, limit: Option<f32>) -> (f32, bool) {
+    let wanted = page_height.max(MIN_HEIGHT);
+    match limit {
+        Some(limit) if wanted > limit => (limit, true),
+        _ => (wanted, false),
+    }
+}
+
 /// Returns `true` when the web view viewport `height` covers `page_height` (at least
 /// [`MIN_HEIGHT`]) within 1 point, comparing [`FromPage::Painted`] against
 /// [`FromPage::Height`].
@@ -575,6 +592,24 @@ pub(super) mod tests {
             page.contains("<meta name=\"catmail-page\" content=\"7\">"),
             "{page}"
         );
+    }
+
+    #[test]
+    fn a_web_view_is_no_taller_than_its_buffer_can_be() {
+        assert_eq!(height_limit(16000.0, 1.0), 16000.0);
+        assert_eq!(height_limit(16000.0, 2.0), 8000.0);
+        // Drawn at 2 and scaled down; at 3 with larger text on top of 2.
+        assert_eq!(height_limit(16000.0, 1.5), 8000.0);
+        assert_eq!(height_limit(16000.0, 2.5), 5333.0);
+
+        assert_eq!(view_height(620.0, Some(8000.0)), (620.0, false));
+        assert_eq!(view_height(8000.0, Some(8000.0)), (8000.0, false));
+        assert_eq!(view_height(8000.5, Some(8000.0)), (8000.0, true));
+        assert_eq!(view_height(40000.0, None), (40000.0, false));
+        assert_eq!(view_height(12.0, Some(8000.0)), (MIN_HEIGHT, false));
+        // The page as cut is shown once the web view is as tall as it gets.
+        let (shown, _) = view_height(40000.0, Some(8000.0));
+        assert!(tall_enough(8000.0, shown));
     }
 
     #[test]

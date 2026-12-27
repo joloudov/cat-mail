@@ -286,7 +286,8 @@ fn message(w: Window, quote: Rc<Quote>) -> impl IntoElement {
         sideways,
     )
     .bg(move || web::background(page.with(|p| p.1)))
-    .h(move || px(height.get().max(web::MIN_HEIGHT)));
+    // Reading it whole is for the reader: here a quote too tall to draw is just cut.
+    .h(move || px(web::view_height(height.get()).0));
     view()
         .flex_1()
         .min_h(px(0.0))

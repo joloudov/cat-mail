@@ -482,6 +482,7 @@ web view、图片的应答、远程图片的下载在 `web/`，写信窗口的�
 - **不离开页面**：web view 设置 `allow_navigation([])`，nsh 在请求发出前就会拒绝所有 `http` / `https` 顶层导航（三平台一致），远程页面载不进来；但 nsh 不管拖入的 `file:` 等其他 scheme，且给 Rust 应用的默认策略会放行它们，因此其余逃逸路径由应用自己拦截：
   - **链接与拖放拦截**：点击链接由注入脚本 `BRIDGE` 交给系统打开；不显示链接右键菜单（否则 WebKit 的“打开链接”会在 web view 里加载无 CSP 保护的远程页面，“下载链接文件”会把文件存盘），空白处与文本复制菜单保留；拦截页面上的 `dragover` / `drop`，防止拖入的链接在内部打开（从页面向外拖链接保留）。
   - **兜底重载（`StaysOnPage`）**：一旦 `on_load_start` / `on_load` 报告的 URL 不是当前加载的页面（WebKit 正常应报 `about:blank`，WebView2 的 `NavigateToString` 报装有页面的 `data:` URL，而页面自身无法导航到 `data:`），就立刻重新加载当前页面（保持页号不变，并在 HTML 末尾交替增删一个换行以免同内容被忽略）。重载期间暂停再次触发，直到新一页的 `BRIDGE` 报出高度或首帧绘制完成为止（不等页面完全载完，因为未放行的远程图片请求会一直挂起）。
+- **正文高度有上限（Linux）**：正文的 web view 自己不滚动，高度撑到页面那么高。WebKitGTK 把整个 web view 画进一块 GPU 缓冲区，缓冲区高不过纹理上限（常见硬件是 16384 设备像素）。更高时缓冲区建不出来（`Failed to create GBM buffer`），而且之后不管换成什么页面都不再出帧：读信区的标题照常换，正文停在旧画面，直到重启。2 倍缩放下约十屏长的邮件就会碰到。所以 web view 最高到 16000 设备像素（`web::view_height`，按屏幕缩放向上取整换算成点）；页面更长时只显示到这里，下面一行说明邮件太长，带"在浏览器中打开"。这种邮件少，没有为它做正文内滚动。写信窗口里的引用同样有上限，不带说明。macOS 和 Windows 的 web view 分块绘制，没有上限。
 - **Windows 的遮挡判断**：Chromium 判断窗口有没有被别的窗口挡住，挡住就不再出帧。在一些虚拟机和远程会话里它
   会误判，WebView2 于是一帧也不画，`requestAnimationFrame` 也不跑：正文一片空白，`p` 永远不来，打开 DevTools
   才画出来。启动时（`main` 最前面，还没有别的线程）经 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` 给它

@@ -252,6 +252,7 @@
   "reader.hide_details": "隐藏详情",
   "reader.earlier_messages": "%{count} 封更早的邮件",
   "reader.one_earlier_message": "1 封更早的邮件",
+  "reader.cut_short": "邮件太长，无法完整显示。",
   "reader.hide_earlier_messages": "隐藏更早的邮件",
   "reader.loading": "正在加载邮件…",
   "reader.unnamed_attachment": "未命名附件",
