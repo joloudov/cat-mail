@@ -38,8 +38,9 @@ not be run.
 Module structure is checked by [`korsai`](https://github.com/PfauLabs/korsai) (in the Nix
 dev shell; on macOS the standalone bundle of the release `ci.yml` pins, from its releases
 page; it brings its own compiler): `korsai check --baseline .korsai-baseline.json` checks
-the host's OS, and CI runs it on macOS, Linux and Windows, as code behind another OS's
-`cfg` isn't compiled otherwise. `[workspace.metadata.korsai]` in `Cargo.toml` names the
+the host's OS, and CI runs it for macOS, Linux and Windows, as code behind another OS's
+`cfg` isn't compiled otherwise (macOS from a Linux runner, with `--target`, like its
+Clippy and Rustdoc: only the tests run on a macOS runner). `[workspace.metadata.korsai]` in `Cargo.toml` names the
 rules that run: the module structure ones (module cycles, tangles, field leaks, wide
 directories, long files) and a number of others (duplicated functions, needless clones,
 locks held across `.await`, blocking calls in async code, code only tests reach, and so on). The
