@@ -131,26 +131,32 @@ async fn a_conversation_spans_folders_and_grows_as_mail_arrives() {
     // The answer is stored after the reply to it, and before what it answers arrives.
     state
         .inbox()
-        .append(&threaded("thanks", "t@x", 12, &["q@x", "a@x"]), &[]);
+        .append(&threaded("RE: Re: trip", "t@x", 12, &["q@x", "a@x"]), &[]);
     state
         .mailbox_mut("Sent")
-        .append(&threaded("answer", "a@x", 11, &["q@x"]), &[]);
+        .append(&threaded("Re: trip", "a@x", 11, &["q@x"]), &[]);
     let env = env(state).await;
     env.sync().await;
     assert_eq!(
-        env.conversation("INBOX", "thanks").await,
-        ["answer", "thanks"]
+        env.conversation("INBOX", "RE: Re: trip").await,
+        ["Re: trip", "RE: Re: trip"]
     );
     assert_eq!(env.conversation("INBOX", "unrelated").await, ["unrelated"]);
 
     env.fake
         .state()
         .inbox()
-        .append(&threaded("question", "q@x", 10, &[]), &[]);
+        .append(&threaded("trip", "q@x", 10, &[]), &[]);
+    // An answer that is about something else is a conversation of its own.
+    env.fake
+        .state()
+        .inbox()
+        .append(&threaded("tickets", "n@x", 13, &["q@x", "a@x"]), &[]);
     env.sync().await;
-    let all = ["question", "answer", "thanks"];
-    assert_eq!(env.conversation("INBOX", "question").await, all);
-    assert_eq!(env.conversation("Sent", "answer").await, all);
+    let all = ["trip", "Re: trip", "RE: Re: trip"];
+    assert_eq!(env.conversation("INBOX", "trip").await, all);
+    assert_eq!(env.conversation("Sent", "Re: trip").await, all);
+    assert_eq!(env.conversation("INBOX", "tickets").await, ["tickets"]);
     let listed = env.list("INBOX").await;
     let thread = |subject: &str| {
         let found = listed
@@ -158,15 +164,16 @@ async fn a_conversation_spans_folders_and_grows_as_mail_arrives() {
             .find(|m| m.subject.as_deref() == Some(subject));
         found.unwrap().thread_id
     };
-    assert_eq!(thread("question"), thread("thanks"));
-    assert_ne!(thread("question"), thread("unrelated"));
+    assert_eq!(thread("trip"), thread("RE: Re: trip"));
+    assert_ne!(thread("trip"), thread("unrelated"));
+    assert_ne!(thread("trip"), thread("tickets"));
 }
 
 /// A message naming two conversations rewrites rows in folders it didn't arrive in.
 #[tokio::test(flavor = "multi_thread")]
 async fn joining_two_conversations_tells_the_folders_of_the_rows_that_moved() {
     let mut state = state_with(&[]);
-    for (name, subject, id) in [("Sent", "answer", "a@x"), ("Kept", "kept", "k@x")] {
+    for (name, subject, id) in [("Sent", "plan", "a@x"), ("Kept", "Re: plan", "k@x")] {
         let mut mailbox = FakeMailbox::new(name);
         mailbox.append(&threaded(subject, id, 10, &[]), &[]);
         state.mailboxes.push(mailbox);
@@ -180,7 +187,7 @@ async fn joining_two_conversations_tells_the_folders_of_the_rows_that_moved() {
     env.fake
         .state()
         .inbox()
-        .append(&threaded("both", "b@x", 11, &["a@x", "k@x"]), &[]);
+        .append(&threaded("RE: plan", "b@x", 11, &["a@x", "k@x"]), &[]);
     let mut events = env.client.subscribe();
     env.sync().await;
     let seen = drain(&mut events);
