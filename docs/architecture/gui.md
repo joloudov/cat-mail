@@ -208,20 +208,24 @@ src/
 
 `mailbox/sidebar.rs` 只负责把模型结果写入 nsh 的 signal 并渲染出来。各账户的分组子树通过 `Rc` 共享：每当账户变化时只构建一次，向各视图层传递时无需整棵复制。
 
-有多个账户时最上面一组是**统一文件夹**（只有一个账户时不列），账户分组在它下面，默认折叠。统一的一组依次是：
+有多个账户时最上面一组是**统一文件夹**（只有一个账户时不列），标题是 Unified Folders，和下面账户分组的标题 Accounts 一样的样式；账户分组在它下面，默认折叠。统一的一组依次是：
 
 - **角色文件夹**：和账户里的顺序一样（见下），每行是所有账户的对应文件夹（`Place::Unified`），Inbox、Drafts 和
-  Flagged 总在，其余没有账户有时不列。Drafts（`Place::Drafts(None)`）和账户里的 Drafts 一样，合并本机草稿和其他客户端写的草稿，
+  Flagged 总在，其余没有账户有时不列。All Mail 和 Important 不列，只在各自的账户里：基本只有 Gmail 有这两个，
+  而且 All Mail 里的邮件在别的行里都找得到（收件箱、已发送、草稿各在各的行，其余的在 Archive），列出来只是把
+  Gmail 的邮件再列一遍。它们下面的文件夹（如果有）按没有角色的文件夹算。Drafts（`Place::Drafts(None)`）和账户里的 Drafts 一样，合并本机草稿和其他客户端写的草稿，
   只是列所有账户的；Outbox（`Place::Outbox(None)`）有待发的邮件时才出现。子文件夹挂在角色文件夹下面，
   默认收起。
 - **Folders** 和 **Labels**：没有角色的文件夹、Gmail 用户标签各收在一行下面，按层级嵌套，默认收起。这两行本身不能
-  选中，点一下就展开或收起；跳到其中某一项时（`Folds::reveal`）展开它所在的行。
+  选中，点一下就展开或收起；跳到其中某一项时（`Folds::reveal`）展开它所在的行。这两行下面的每一行（以及角色
+  文件夹下的子文件夹）指针停留时提示它来自哪些账户，一行一个地址（`Item::listed_by`）：角色文件夹各账户都有，
+  这些不一定。只是一个层级、没有账户直接列出的行，提示的是它下面的文件夹所在的账户。
 
 有两样不是（或不全是）整个文件夹，由 `UnifiedPart` 表示，查询在 `Messages::list_part`：
 
 - **Archive** 除了各账户的归档文件夹，还有 Gmail 已归档的邮件（`UnifiedPart::Archived`）。Gmail 归档只是去掉 `\Inbox`
   （见[标签](labels.md)），没有对应的文件夹，所以取 All Mail 里不带 INBOX、Sent、Drafts 标签的。All Mail 本身还包含收件箱
-  和已发送的邮件，不能并进来，单独一行。Sent 或 Drafts 在 Gmail 设置里对 IMAP 隐藏时，邮件的标签照样存着
+  和已发送的邮件，不能并进来（它也不单独成行，见上）。Sent 或 Drafts 在 Gmail 设置里对 IMAP 隐藏时，邮件的标签照样存着
   （见[标签 / 存储](labels.md#存储)），仍认得出。
 - **Flagged** 按 `\Flagged` 列每个账户的邮件（`UnifiedPart::Flagged`），不管在哪个文件夹，因为少有服务器为它设文件夹；
   和 Gmail 的"已加星标"一样不含 Trash 和 Junk。服务器上带 `\Flagged` 的虚拟文件夹里是同样的邮件，不再列。它不对应
