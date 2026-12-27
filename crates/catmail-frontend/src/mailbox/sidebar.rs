@@ -131,7 +131,8 @@ pub struct Item {
     pub children: Rc<[Item]>,
     /// Addresses of the accounts that a unified folder or label below Folders and Labels, or
     /// what is nested in it, comes from, told on hover: unlike a role folder, not every
-    /// account has it. Empty for the other rows.
+    /// account has it. Empty for the other rows: whether a row has any never changes while
+    /// its `key` stays, which the view relies on to give the hint once.
     pub listed_by: Rc<[String]>,
 }
 
@@ -258,7 +259,7 @@ impl Merged {
             for (unified, unread) in account.folders.unified() {
                 merged.add(&unified);
                 let levels = std::iter::successors(Some(unified.clone()), UnifiedFolder::parent);
-                for level in levels.filter(|level| !matches!(level, UnifiedFolder::Role(_))) {
+                for level in levels.filter(|level| row_above(level).is_some()) {
                     let by = merged.listed_by.entry(level).or_default();
                     // An account can list two folders nested in the same level.
                     if by.last() != Some(&account.account.email) {
@@ -317,10 +318,10 @@ impl Merged {
         let unread = self.unread.get(unified).copied().flatten();
         let count = unread.unwrap_or_default() as usize;
         let item = Item::of(Place::Unified(unified.clone()), &[], count);
-        let listed_by = self.listed_by.get(unified).cloned().unwrap_or_default();
+        let listed_by = self.listed_by.get(unified);
         Item {
             place: item.place.filter(|_| unread.is_some()),
-            listed_by: listed_by.into(),
+            listed_by: listed_by.map(|by| by.as_slice().into()).unwrap_or_default(),
             ..item
         }
     }
