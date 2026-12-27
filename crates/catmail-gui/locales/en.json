@@ -252,6 +252,7 @@
   "reader.hide_details": "Hide details",
   "reader.earlier_messages": "%{count} earlier messages",
   "reader.one_earlier_message": "1 earlier message",
+  "reader.cut_short": "This message is too long to show in full.",
   "reader.hide_earlier_messages": "Hide earlier messages",
   "reader.loading": "Loading the message…",
   "reader.unnamed_attachment": "Unnamed attachment",
