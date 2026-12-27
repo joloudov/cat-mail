@@ -147,6 +147,7 @@
   "sidebar.compose": "Compose",
   "sidebar.compose_hint": "Compose (%{shortcut})",
   "sidebar.settings_hint": "Settings (%{shortcut})",
+  "sidebar.unified_folders": "Unified Folders",
   "sidebar.accounts": "Accounts",
   "sidebar.folders": "Folders",
   "sidebar.labels": "Labels",

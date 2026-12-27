@@ -147,6 +147,7 @@
   "sidebar.compose": "撰寫",
   "sidebar.compose_hint": "撰寫 (%{shortcut})",
   "sidebar.settings_hint": "設定 (%{shortcut})",
+  "sidebar.unified_folders": "聚合資料夾",
   "sidebar.accounts": "帳號",
   "sidebar.folders": "資料夾",
   "sidebar.labels": "標籤",

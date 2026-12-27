@@ -352,7 +352,10 @@ fn group(w: Window, group: ReadSignal<Group>) -> AnyElement {
             },
         ));
     motion::fold(open)
-        .child(when(move || headed, move || heading(w, group)))
+        .child(
+            when(move || headed, move || heading(w, group))
+                .otherwise(|| title(i18n::key("sidebar.unified_folders"))),
+        )
         .content(places)
         .into_element()
 }
@@ -533,6 +536,13 @@ fn place_row(w: Window, item: ReadSignal<Item>) -> View {
             .mr(px(-4.0))
         },
     ));
+    // The row of a unified folder that only some accounts have tells which. It has them from
+    // the start: a row is made for what some account lists.
+    let row = if item.with_untracked(|i| i.listed_by.is_empty()) {
+        row
+    } else {
+        row.tooltip(tooltip(move || item.with(|i| i.listed_by.join("\n"))))
+    };
     drag::destination(row, w, folder)
 }
 

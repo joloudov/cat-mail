@@ -147,6 +147,7 @@
   "sidebar.compose": "写邮件",
   "sidebar.compose_hint": "写邮件 (%{shortcut})",
   "sidebar.settings_hint": "设置 (%{shortcut})",
+  "sidebar.unified_folders": "聚合文件夹",
   "sidebar.accounts": "账户",
   "sidebar.folders": "文件夹",
   "sidebar.labels": "标签",

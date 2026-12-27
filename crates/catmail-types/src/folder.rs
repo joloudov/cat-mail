@@ -301,11 +301,19 @@ fn listable(folders: &[Folder]) -> impl Iterator<Item = &Folder> {
 /// Returns the folders that unified folders list whole. Leaves out those some servers have for
 /// `\Flagged`: their messages are among the account's flagged ones ([`UnifiedPart::Flagged`]).
 fn whole_folders(folders: &[Folder]) -> impl Iterator<Item = &Folder> {
-    listable(folders).filter(|f| f.role != Some(FolderRole::Flagged))
+    listable(folders)
+        .filter(|f| f.role != Some(FolderRole::Flagged) && !f.role.is_some_and(stays_in_account))
+}
+
+/// Returns whether folders with `role` are left out of the unified folders: All Mail and
+/// Important, which few servers but Gmail have, and which only list again what the other
+/// unified folders do.
+fn stays_in_account(role: FolderRole) -> bool {
+    matches!(role, FolderRole::All | FolderRole::Important)
 }
 
 fn role_folders(folders: &[Folder]) -> Vec<&Folder> {
-    listable(folders).filter(|f| f.role.is_some()).collect()
+    (listable(folders).filter(|f| f.role.is_some_and(|role| !stays_in_account(role)))).collect()
 }
 
 impl Folder {
@@ -893,7 +901,11 @@ mod tests {
         let gmail = gmail();
         assert_eq!(parts(UnifiedFolder::ARCHIVE, &gmail), ["archived in 5"]);
         assert_eq!(parts(UnifiedFolder::FLAGGED, &gmail), ["flagged in true"]);
-        assert_eq!(parts(UnifiedFolder::Role(FolderRole::All), &gmail), ["5"]);
+        // All Mail lists what the other unified folders do, and only Gmail has it.
+        assert!(parts(UnifiedFolder::Role(FolderRole::All), &gmail).is_empty());
+        let important = UnifiedFolder::Role(FolderRole::Important);
+        assert!(parts(important.clone(), &gmail).is_empty());
+        assert!(UnifiedFolder::each(&gmail).all(|(unified, _)| unified != important));
         // A folder for `\Flagged` would list the same messages again.
         let standard = [
             named(1, "INBOX", Some(FolderRole::Inbox)),
@@ -909,13 +921,11 @@ mod tests {
         // Before the first sync there is nothing to list.
         assert!(parts(UnifiedFolder::FLAGGED, &[]).is_empty());
         let each: Vec<_> = UnifiedFolder::each(&standard).map(|(u, _)| u).collect();
-        let role = UnifiedFolder::Role;
         assert_eq!(
             each,
             [
                 UnifiedFolder::INBOX,
                 UnifiedFolder::ARCHIVE,
-                role(FolderRole::All),
                 UnifiedFolder::FLAGGED
             ]
         );

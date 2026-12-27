@@ -129,6 +129,10 @@ pub struct Item {
     pub open: Option<bool>,
     /// Subfolders kept on the item so views can collapse or expand without rebuilding.
     pub children: Rc<[Item]>,
+    /// Addresses of the accounts that a unified folder or label below Folders and Labels, or
+    /// what is nested in it, comes from, told on hover: unlike a role folder, not every
+    /// account has it. Empty for the other rows.
+    pub listed_by: Rc<[String]>,
 }
 
 impl Item {
@@ -144,6 +148,7 @@ impl Item {
             attention: false,
             open: None,
             children: Rc::default(),
+            listed_by: Rc::default(),
         }
     }
 
@@ -209,8 +214,8 @@ pub fn sidebar_groups(accounts: &[AccountEntry], folds: &Folds) -> Vec<Group> {
 /// each with its subfolders, then one row that holds the other folders and one that holds
 /// the labels.
 ///
-/// Gmail's All Mail has a row of its own rather than merging into Archive, which lists only what
-/// is archived there: All Mail also has what is in INBOX and Sent.
+/// Gmail's All Mail and Important have no row: only Gmail has them, and All Mail lists again
+/// what is in the other rows (Archive lists what is archived there).
 fn unified_items(accounts: &[AccountEntry], folds: &Folds) -> Vec<Item> {
     let merged = Merged::of(accounts);
     let row = |item: Item| {
@@ -241,6 +246,9 @@ struct Merged {
     unread: HashMap<UnifiedFolder, Option<u32>>,
     /// What is listed under each row ([`row_above`]), in order of first appearance.
     rows: HashMap<String, Vec<UnifiedFolder>>,
+    /// The addresses of the accounts that list each folder without a role, each label, or
+    /// something nested in it ([`Item::listed_by`]).
+    listed_by: HashMap<UnifiedFolder, Vec<String>>,
 }
 
 impl Merged {
@@ -249,6 +257,14 @@ impl Merged {
         for account in accounts {
             for (unified, unread) in account.folders.unified() {
                 merged.add(&unified);
+                let levels = std::iter::successors(Some(unified.clone()), UnifiedFolder::parent);
+                for level in levels.filter(|level| !matches!(level, UnifiedFolder::Role(_))) {
+                    let by = merged.listed_by.entry(level).or_default();
+                    // An account can list two folders nested in the same level.
+                    if by.last() != Some(&account.account.email) {
+                        by.push(account.account.email.clone());
+                    }
+                }
                 let total = merged.unread.entry(unified).or_default();
                 *total.get_or_insert_default() += unread;
             }
@@ -301,8 +317,10 @@ impl Merged {
         let unread = self.unread.get(unified).copied().flatten();
         let count = unread.unwrap_or_default() as usize;
         let item = Item::of(Place::Unified(unified.clone()), &[], count);
+        let listed_by = self.listed_by.get(unified).cloned().unwrap_or_default();
         Item {
             place: item.place.filter(|_| unread.is_some()),
+            listed_by: listed_by.into(),
             ..item
         }
     }
@@ -724,7 +742,8 @@ mod tests {
         second.outbox = vec![outbox_entry(1, 2, OutboxStatus::Unknown)];
         let accounts = [first, second];
         let mut folds = Folds::default();
-        // Every role folder is listed; what Gmail has archived is told from its All Mail.
+        // The role folders that accounts share are listed, not Gmail's All Mail; what Gmail has
+        // archived is told from it.
         assert_eq!(
             shape(&sidebar_groups(&accounts, &folds)),
             [
@@ -733,7 +752,6 @@ mod tests {
                 "  [folder.outbox] 1 !",
                 "  [folder.role.sent]",
                 "  [folder.role.archive] 6",
-                "  [folder.role.all] 9",
                 "  [folder.role.flagged] 1",
                 "  [folder.role.junk]",
                 "  [folder.role.trash]",
@@ -746,7 +764,7 @@ mod tests {
         // Items and labels remain populated on collapsed groups for view binding.
         let folded = sidebar_groups(&accounts, &folds);
         assert_eq!((folded[2].items.len(), folded[2].labels.len()), (6, 1));
-        let labels = &folded[0].items[10];
+        let labels = &folded[0].items[9];
         assert_eq!((labels.place.clone(), labels.folder), (None, None));
         assert_eq!(
             labels.children[0].children[0].place,
@@ -755,11 +773,20 @@ mod tests {
                 "Clients".into()
             ])))
         );
+        // Rows below Folders and Labels tell which accounts they come from, a level by what is
+        // nested in it; a role folder doesn't.
+        let listed_by = |item: &Item| item.listed_by.to_vec();
+        assert_eq!(listed_by(&labels.children[0]), ["user2@example.com"]);
+        assert_eq!(
+            listed_by(&folded[0].items[8].children[0]),
+            ["user1@example.com"]
+        );
+        assert!(folded[0].items.iter().all(|item| item.listed_by.is_empty()));
         folds.set_folder_open("unified-folders", true);
         folds.set_folder_open("unified-labels", true);
         // A label is apart from the folder of the same name.
         assert_eq!(
-            shape(&sidebar_groups(&accounts, &folds))[9..14],
+            shape(&sidebar_groups(&accounts, &folds))[8..13],
             [
                 "  [sidebar.folders] -",
                 "    Work 3",
@@ -772,7 +799,7 @@ mod tests {
         folds.set_folder_open("unified-labels", false);
         folds.set_account_open(AccountId(2), true);
         assert_eq!(
-            shape(&sidebar_groups(&accounts, &folds))[13..],
+            shape(&sidebar_groups(&accounts, &folds))[12..],
             [
                 "  [folder.role.inbox] 5",
                 "  [folder.role.drafts] 2",
@@ -789,7 +816,7 @@ mod tests {
         folds.unfold_all();
         assert!(folds.account_open(&accounts, AccountId(1)));
         // What the user collapsed stays so, as with accounts.
-        let folders_open = |folds: &Folds| sidebar_groups(&accounts, folds)[0].items[9].open;
+        let folders_open = |folds: &Folds| sidebar_groups(&accounts, folds)[0].items[8].open;
         assert_eq!(folders_open(&folds), Some(false));
         let unfolded = Folds {
             unfold_all: true,
