@@ -26,6 +26,11 @@ ignore = [
     { id = "RUSTSEC-2026-0370", reason = "zvariant, via zbus" },
     { id = "RUSTSEC-2026-0371", reason = "zbus_names, via zbus" },
     { id = "RUSTSEC-2026-0372", reason = "zvariant_derive, via zbus" },
+    # zbus 5 stops reading from the bus at a header field it doesn't know; fixed in zbus 6
+    # only. We are on the session bus alone, so the message has to come from a program of
+    # the same user, and it costs the keyring, the tray and the portals until a restart,
+    # nothing more. Goes with the three above (#582).
+    { id = "RUSTSEC-2026-0724", reason = "zbus 5, session bus only; no 5.x fix" },
     # Unmaintained, no known vulnerability, no release without it: through nsh-base, at
     # its latest (rmcp has moved to jiff). It goes when nsh does.
     { id = "RUSTSEC-2026-0543", reason = "chrono, via nsh-base" },
