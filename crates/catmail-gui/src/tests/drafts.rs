@@ -203,7 +203,7 @@ fn edit_is_offered_while_the_reader_shows_the_draft() {
     mail.server_draft(
         b"From: Alice <alice@example.com>\r\n\
           To: bob@example.com\r\n\
-          Subject: Draft answer\r\n\
+          Subject: Re: Where to?\r\n\
           Date: Sat, 17 Oct 2026 10:11:00 +0800\r\n\
           Message-ID: <d@x>\r\n\
           In-Reply-To: <q@x>\r\n\
@@ -213,7 +213,7 @@ fn edit_is_offered_while_the_reader_shows_the_draft() {
     );
 
     let (mut desktop, main) = mail.open();
-    open_server_draft(&mut desktop, &main, "Draft answer");
+    open_server_draft(&mut desktop, &main, "Re: Where to?");
     let app = &mut desktop.app;
     app.press("id:reader-earlier >> text:1 earlier message")
         .unwrap();
@@ -225,6 +225,6 @@ fn edit_is_offered_while_the_reader_shows_the_draft() {
     app.wait_for_gone(&main.at("label:Edit"), WAIT).unwrap();
 
     // Back on the row's own message, it is there again.
-    app.press("id:list >> text:Draft answer").unwrap();
+    app.press("id:list >> text:Re: Where to?").unwrap();
     app.wait_for_within(&main.at("label:Edit"), WAIT).unwrap();
 }

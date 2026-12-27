@@ -18,6 +18,7 @@ mod ops;
 mod outbox;
 mod rule;
 mod search;
+mod subject;
 mod sync;
 
 pub use account::{
@@ -52,4 +53,5 @@ pub use rule::{
     size_text,
 };
 pub use search::{FlagFilter, ListFilter, ListQuery, SearchField, SearchQuery, SearchTerm};
+pub use subject::{base_subject, has_forward_prefix, has_reply_prefix};
 pub use sync::{FolderSyncReport, GcReport, SyncReport};
