@@ -69,6 +69,69 @@ jobs:
         with:
           baseline: .korsai-baseline.json
 
+  # A trial: the macOS half of `structure` and of `check`'s lints, cross-compiled on a Linux
+  # runner, because macOS runners have been slow to come. macos-cross-action stages Apple's
+  # macOS SDK (downloaded from Apple, under the Xcode and Apple SDKs Agreement) and points
+  # cargo's build scripts at a clang that targets it. Nothing here is signed and no secret
+  # is used. The macOS runners still run everything, tests included, until this has shown
+  # it reports the same.
+  #
+  # korsai's own action has no input for a target, so its release is fetched and run by
+  # hand: the version and checksum follow the pin in `structure`.
+  structure-macos-cross:
+    name: Module structure (macOS, from Linux)
+    runs-on: ubuntu-latest
+    env:
+      KORSAI_VERSION: 0.19.0
+      KORSAI_SHA256: cfc1621bce962799b97ca9f9d278f55997b0140141fb85605133224698a10ddd
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ShintoKosei/macos-cross-action/actions/setup@9d7f6deea0c14e351fa452d31274741a79d7600a # v1.1.0
+        with:
+          accept-apple-sdk-license: "true"
+          install-codesign-shim: "false"
+
+      - name: Install korsai
+        run: |
+          name="korsai-$KORSAI_VERSION-x86_64-unknown-linux-gnu"
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -O "https://github.com/PfauLabs/korsai/releases/download/v$KORSAI_VERSION/$name.tar.gz"
+          echo "$KORSAI_SHA256  $name.tar.gz" | sha256sum -c -
+          tar -xzf "$name.tar.gz"
+          echo "$RUNNER_TEMP/$name/bin" >> "$GITHUB_PATH"
+
+      - name: Install the macOS standard library for korsai's compiler
+        run: korsai setup --target aarch64-apple-darwin
+
+      - name: Check
+        run: korsai check . --target aarch64-apple-darwin --baseline .korsai-baseline.json --color never
+
+  # No cache while this is a trial: one more per-OS cache would crowd the 10 GB.
+  check-macos-cross:
+    name: Clippy (macOS, from Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+          targets: aarch64-apple-darwin
+
+      - uses: ShintoKosei/macos-cross-action/actions/setup@9d7f6deea0c14e351fa452d31274741a79d7600a # v1.1.0
+        with:
+          accept-apple-sdk-license: "true"
+          install-codesign-shim: "false"
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked --target aarch64-apple-darwin -- -D warnings
+
+      - name: Rustdoc
+        run: cargo doc --workspace --no-deps --locked --target aarch64-apple-darwin
+        env:
+          RUSTDOCFLAGS: -D warnings
+
   # The core must stay platform-neutral, and the desktop app runs on all three: lint and
   # test on every target OS, pull requests too.
   #
