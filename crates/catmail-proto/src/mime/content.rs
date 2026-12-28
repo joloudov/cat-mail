@@ -3,9 +3,10 @@ use std::cell::OnceCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use catmail_html::{cid_image_ids, sanitize_html, split_address, text_and_preheader, visible};
+use catmail_types::Address;
 use mail_parser::{Encoding, Message, MessageParser, MessagePart, PartKind, PartRole};
 
-use super::transcode_fields;
+use super::{DraftRecipients, transcode_fields};
 
 /// Maximum snippet length in Unicode scalar values.
 const SNIPPET_CHARS: usize = 200;
@@ -64,6 +65,50 @@ pub fn parse_message(raw: &[u8]) -> Content {
         Some(message) => extract(&message, &sections(&message), &[], &HashMap::new()),
         None => Content::default(),
     }
+}
+
+/// Editable fields and display content of a draft message stored on the server.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ParsedDraft {
+    pub from: Vec<Address>,
+    pub to: DraftRecipients,
+    pub cc: DraftRecipients,
+    pub bcc: DraftRecipients,
+    pub subject: String,
+    pub in_reply_to: Vec<String>,
+    pub references: Vec<String>,
+    pub content: Content,
+}
+
+/// Returns the editable fields of a server-side draft, or `None` for what isn't a message.
+/// No recipient is dropped: one that isn't written out yet is kept as text
+/// ([`DraftRecipients::unfinished`]).
+pub fn parse_draft(raw: &[u8]) -> Option<ParsedDraft> {
+    let message = MessageParser::new().parse(raw)?;
+    let content = extract(&message, &sections(&message), &[], &HashMap::new());
+    let [to, cc, bcc] = parse_draft_recipients(raw)?;
+    Some(ParsedDraft {
+        // Only read to choose who it is sent as: one that isn't written out is no one.
+        from: super::addresses(message.from()),
+        to,
+        cc,
+        bcc,
+        subject: message.subject().unwrap_or_default().to_owned(),
+        in_reply_to: super::id_list(message.in_reply_to()),
+        references: super::id_list(message.references()),
+        content,
+    })
+}
+
+/// Returns the `To`, `Cc` and `Bcc` of a server-side draft as [`parse_draft`] reads
+/// them, from its header alone.
+pub fn parse_draft_recipients(raw: &[u8]) -> Option<[DraftRecipients; 3]> {
+    let message = MessageParser::new().parse_headers(raw)?;
+    Some([
+        super::draft_addresses(message.all_to()),
+        super::draft_addresses(message.all_cc()),
+        super::draft_addresses(message.all_bcc()),
+    ])
 }
 
 /// Decodes `base64` or `quoted-printable` transfer encodings, returning other encodings verbatim.
@@ -571,6 +616,39 @@ mod tests {
         \r\n\
         \xb1\xca\xbc\xc7\r\n\
         --outer--\r\n";
+
+    #[test]
+    fn a_draft_keeps_the_recipients_of_a_repeated_field() {
+        let draft = parse_draft(
+            b"From: a@example.com\r\nTo: one@example.com\r\nTo: two@example.com\r\n\
+              Cc: three@example.com\r\nCc: four@example.com\r\n\r\nHi\r\n",
+        )
+        .expect("a draft");
+        let emails = |list: &[Address]| list.iter().map(|a| a.email.clone()).collect::<Vec<_>>();
+        assert_eq!(
+            emails(&draft.to.addresses),
+            ["one@example.com", "two@example.com"]
+        );
+        assert_eq!(
+            emails(&draft.cc.addresses),
+            ["three@example.com", "four@example.com"]
+        );
+    }
+
+    #[test]
+    fn a_recipient_that_isnt_written_out_yet_is_kept_as_text() {
+        let draft = parse_draft(
+            b"To: one@example.com, bob <\r\nTo: Carol Jones\r\nCc: =?utf-8?B?5byg5LiJ?=\r\n\
+              Bcc: <>\r\n\r\nHi\r\n",
+        )
+        .expect("a draft");
+        assert_eq!(draft.to.addresses.len(), 1);
+        assert_eq!(draft.to.addresses[0].email, "one@example.com");
+        assert_eq!(draft.to.unfinished, ["bob", "Carol Jones"]);
+        assert_eq!(draft.cc.unfinished, ["张三"]);
+        // Nothing was written there.
+        assert_eq!(draft.bcc, DraftRecipients::default());
+    }
 
     #[test]
     fn extracts_text_html_and_attachments() {

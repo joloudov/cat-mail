@@ -537,7 +537,8 @@ fn in_conversation(
     )
 }
 
-/// Bob's question and his thanks in INBOX, Alice's answer between them in Sent.
+/// Bob's question and his thanks in INBOX, Alice's answer between them in Sent: one
+/// subject, each answer with a prefix more.
 fn mail_with_a_conversation() -> TestMail {
     let (bob, alice) = ("Bob <bob@example.com>", "Alice <alice@example.com>");
     let question = in_conversation(
@@ -549,7 +550,7 @@ fn mail_with_a_conversation() -> TestMail {
         "Which place did you mean?",
     );
     let thanks = in_conversation(
-        "Thanks",
+        "RE: Re: Where to?",
         bob,
         alice,
         ("t@x", &["q@x", "a@x"]),
@@ -557,7 +558,7 @@ fn mail_with_a_conversation() -> TestMail {
         "See you there.",
     );
     let answer = in_conversation(
-        "The answer",
+        "Re: Where to?",
         alice,
         bob,
         ("a@x", &["q@x"]),
@@ -575,7 +576,7 @@ fn the_reader_shows_the_conversation_around_the_open_message() {
     let (mut desktop, _main) = mail.open();
     let app = &mut desktop.app;
 
-    open_message(app, "Thanks");
+    open_message(app, "RE: Re: Where to?");
     // The earlier ones wait behind one line: the open message starts where it would alone.
     let earlier = "id:reader-earlier >> text:2 earlier messages";
     app.wait_for_within(earlier, WAIT).unwrap();
@@ -592,7 +593,7 @@ fn the_reader_shows_the_conversation_around_the_open_message() {
 
     // The answer is in Sent: it opens in the reader, and the list keeps its row.
     app.press("id:reader-earlier >> text:Alice").unwrap();
-    app.wait_for_within("id:reader >> text:The answer", WAIT)
+    app.wait_for_within("id:reader >> text:Re: Where to?", WAIT)
         .unwrap();
     app.wait_for_within("id:reader >> text:To Bob", WAIT)
         .unwrap();
@@ -600,10 +601,14 @@ fn the_reader_shows_the_conversation_around_the_open_message() {
         .unwrap();
     app.wait_for_within("id:reader-later >> text:Bob", WAIT)
         .unwrap();
-    assert!(app.screen().matches("id:list >> text:Thanks").unwrap());
+    assert!(
+        app.screen()
+            .matches("id:list >> text:RE: Re: Where to?")
+            .unwrap()
+    );
 
     // The row that is selected already opens its own message again.
-    app.press("id:list >> text:Thanks").unwrap();
+    app.press("id:list >> text:RE: Re: Where to?").unwrap();
     app.wait_for_within("id:reader >> text:To Alice", WAIT)
         .unwrap();
     app.wait_for_within("id:reader-earlier >> text:2 earlier messages", WAIT)
@@ -622,21 +627,22 @@ fn a_row_stands_for_its_conversation_in_the_folder() {
     let app = &mut desktop.app;
 
     // Bob's two messages are one row, the newer one's; Alice's answer in Sent isn't counted.
-    app.wait_for_within("id:list >> text:Thanks", WAIT).unwrap();
+    app.wait_for_within("id:list >> text:RE: Re: Where to?", WAIT)
+        .unwrap();
     app.wait_for_within("id:list >> id:row-count", WAIT)
         .unwrap();
     assert!(app.screen().matches("id:list >> text:2").unwrap());
     assert!(!app.screen().matches("id:list >> text:Where to?").unwrap());
 
     // What is done to the row is done to both, and not to the answer.
-    open_message(app, "Thanks");
+    open_message(app, "RE: Re: Where to?");
     app.press_key("delete").unwrap();
     wait_until("the server has both in Trash", || {
         let mut trash = mail.on_server("Trash");
         trash.sort();
-        trash == ["Thanks", "Where to?"]
+        trash == ["RE: Re: Where to?", "Where to?"]
     });
-    assert_eq!(mail.on_server("Sent"), ["The answer"]);
+    assert_eq!(mail.on_server("Sent"), ["Re: Where to?"]);
 }
 
 #[test]
@@ -644,11 +650,11 @@ fn a_new_message_of_the_open_conversation_takes_its_row_and_leaves_the_reader() 
     let mail = mail_with_a_conversation();
     let (mut desktop, _main) = mail.open();
     let app = &mut desktop.app;
-    open_message(app, "Thanks");
+    open_message(app, "RE: Re: Where to?");
 
     let (bob, alice) = ("Bob <bob@example.com>", "Alice <alice@example.com>");
     let again = in_conversation(
-        "Again",
+        "Re: RE: Re: Where to?",
         bob,
         alice,
         ("z@x", &["q@x"]),
@@ -658,12 +664,21 @@ fn a_new_message_of_the_open_conversation_takes_its_row_and_leaves_the_reader() 
     mail.deliver_to("INBOX", &again);
     // The row is the new message's now, still selected; what was being read stays open,
     // with the new one below it.
-    app.wait_for_within("id:list >> text:Again", WAIT).unwrap();
-    assert!(!app.screen().matches("id:list >> text:Thanks").unwrap());
+    app.wait_for_within("id:list >> text:Re: RE: Re: Where to?", WAIT)
+        .unwrap();
+    assert!(
+        !app.screen()
+            .matches("id:list >> text:RE: Re: Where to?")
+            .unwrap()
+    );
     assert!(app.screen().matches("id:list >> text:3").unwrap());
     app.wait_for_within("id:reader-later >> text:Bob", WAIT)
         .unwrap();
-    assert!(app.screen().matches("id:reader >> text:Thanks").unwrap());
+    assert!(
+        app.screen()
+            .matches("id:reader >> text:RE: Re: Where to?")
+            .unwrap()
+    );
 }
 
 /// Toggles "Group messages by conversation" from Settings › Reading while the app runs.
@@ -683,16 +698,20 @@ fn the_list_has_a_row_for_each_message_once_grouping_is_off() {
     set_group_conversations(app, false);
     app.wait_for_within("id:list >> text:Where to?", WAIT)
         .unwrap();
-    assert!(app.screen().matches("id:list >> text:Thanks").unwrap());
+    assert!(
+        app.screen()
+            .matches("id:list >> text:RE: Re: Where to?")
+            .unwrap()
+    );
     assert!(!app.screen().matches("id:row-count").unwrap());
 
     // The row's message alone is acted on; the reader still shows its conversation.
-    open_message(app, "Thanks");
+    open_message(app, "RE: Re: Where to?");
     app.wait_for_within("id:reader-earlier >> text:2 earlier messages", WAIT)
         .unwrap();
     app.press_key("delete").unwrap();
     wait_until("the server has it in Trash", || {
-        mail.on_server("Trash") == ["Thanks"]
+        mail.on_server("Trash") == ["RE: Re: Where to?"]
     });
 
     set_group_conversations(app, true);
@@ -706,30 +725,30 @@ fn shortcuts_act_on_the_open_message_of_a_conversation() {
     let (mut desktop, _main) = mail.open();
     let app = &mut desktop.app;
 
-    open_message(app, "Thanks");
+    open_message(app, "RE: Re: Where to?");
     app.press("id:reader-earlier >> text:2 earlier messages")
         .unwrap();
     app.press("id:reader-earlier >> text:Alice").unwrap();
-    app.wait_for_within("id:reader >> text:The answer", WAIT)
+    app.wait_for_within("id:reader >> text:Re: Where to?", WAIT)
         .unwrap();
 
     app.press_key("mod+shift+l").unwrap();
     wait_until("the server has the answer flagged", || {
-        let flags = mail.flags_on_server("Sent", "The answer");
+        let flags = mail.flags_on_server("Sent", "Re: Where to?");
         flags.iter().any(|f| f == "\\Flagged")
     });
     assert!(
-        !(mail.flags_on_server("INBOX", "Thanks").iter()).any(|f| f == "\\Flagged"),
+        !(mail.flags_on_server("INBOX", "RE: Re: Where to?").iter()).any(|f| f == "\\Flagged"),
         "the selected row's message was left alone"
     );
 
     // Deleted, it leaves the conversation: the reader goes back to the selected message.
     app.press_key("delete").unwrap();
     wait_until("the server has the answer in Trash", || {
-        mail.on_server("Trash") == ["The answer"]
+        mail.on_server("Trash") == ["Re: Where to?"]
     });
     assert_eq!(mail.on_server("INBOX").len(), 5);
-    app.wait_for_within("id:reader >> text:Thanks", WAIT)
+    app.wait_for_within("id:reader >> text:RE: Re: Where to?", WAIT)
         .unwrap();
     app.wait_for_within("id:reader-earlier >> text:1 earlier message", WAIT)
         .unwrap();

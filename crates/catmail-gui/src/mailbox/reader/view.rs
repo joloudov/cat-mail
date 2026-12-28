@@ -9,7 +9,9 @@ use nsh_base::theme;
 use nsh_core::element::linked_signal;
 use nsh_core::prelude::*;
 
-use crate::buttons::{Size, busy_note, icon_button, menu_button, separator, text_button};
+use crate::buttons::{
+    Size, busy_note, edit_button, icon_button, menu_button, separator, text_button,
+};
 use crate::clock::clock;
 use crate::icons::{Icon, icon};
 use crate::mailbox::commands;
@@ -26,7 +28,7 @@ use catmail_frontend::mailbox::rules as model;
 
 use super::{
     BodyHeight, Reading, Retry, State, open_in_browser, page_painted, page_state, save_attachment,
-    show_remote_images,
+    show_remote_images, view_height,
 };
 use crate::shell::Window;
 
@@ -146,10 +148,30 @@ fn toolbar(w: Window) -> impl IntoElement {
     };
     let has_html = move || w.local::<Reading>().with(|r| r.html.is_some());
     let has_sender = move || message.with(|m| m.as_ref().is_some_and(|m| !m.from.is_empty()));
+    let draft = computed(move || opened::edits(w));
     chrome::toolbar()
         .gap(px(2.0))
         .child(close_button(w))
         .child(separator(Size::Bar))
+        // Where a local draft has it (`mailbox::draft`), and the same button.
+        .child(when(
+            move || draft.get().is_some(),
+            move || {
+                view()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(2.0))
+                    .child(edit_button(
+                        || true,
+                        move || {
+                            if let Some(draft) = draft.get_untracked() {
+                                compose::open(w, draft);
+                            }
+                        },
+                    ))
+                    .child(separator(Size::Bar))
+            },
+        ))
         .child(commands::group(
             w,
             &MessageCommand::PLACE,
@@ -572,6 +594,7 @@ fn body(w: Window, sideways: web::Sideways) -> impl IntoElement {
     view()
         .mx(px(-16.0))
         .child(web_view(w, sideways))
+        .child(when(move || view_height(w).1, move || cut_short(w)))
         // Cover the WebView with an opaque overlay while hidden so WebKit continues painting underneath.
         .child(when(hidden, move || {
             view()
@@ -586,6 +609,29 @@ fn body(w: Window, sideways: web::Sideways) -> impl IntoElement {
                 .pt(px(32.0))
                 .child(when(loading, loading_message))
         }))
+}
+
+/// Says below a page taller than its web view can be that it goes on, and where to read
+/// the rest.
+fn cut_short(w: Window) -> impl IntoElement {
+    view()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .justify_center()
+        .gap(px(12.0))
+        .px(px(16.0))
+        .py(px(12.0))
+        .child(
+            text(|| i18n::t("reader.cut_short"))
+                .text_sm()
+                .text_color(move || theme().muted_foreground),
+        )
+        .child(text_button(
+            i18n::key("command.open_in_browser"),
+            true,
+            move || open_in_browser(w),
+        ))
 }
 
 /// Renders the loading indicator shown inside the body overlay.
@@ -610,7 +656,7 @@ fn web_view(w: Window, sideways: web::Sideways) -> impl IntoElement {
         sideways,
     )
     .bg(move || page_background(w))
-    .h(move || px(w.local::<BodyHeight>().with(|h| h.0).max(web::MIN_HEIGHT)))
+    .h(move || px(view_height(w).0))
 }
 
 /// Renders the attachment chips below the message body.

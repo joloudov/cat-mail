@@ -155,6 +155,7 @@
   "sidebar.compose": "撰寫",
   "sidebar.compose_hint": "撰寫 (%{shortcut})",
   "sidebar.settings_hint": "設定 (%{shortcut})",
+  "sidebar.unified_folders": "聚合資料夾",
   "sidebar.accounts": "帳號",
   "sidebar.folders": "資料夾",
   "sidebar.labels": "標籤",
@@ -260,6 +261,7 @@
   "reader.hide_details": "隱藏詳細資訊",
   "reader.earlier_messages": "%{count} 封較早的郵件",
   "reader.one_earlier_message": "1 封較早的郵件",
+  "reader.cut_short": "郵件太長，無法完整顯示。",
   "reader.hide_earlier_messages": "隱藏較早的郵件",
   "reader.loading": "正在載入郵件…",
   "reader.unnamed_attachment": "未命名附件",
@@ -302,6 +304,7 @@
 
   "composer.new_message": "新郵件",
   "composer.forwarded_message": "轉寄的郵件",
+  "composer.quoted_text": "引用的內容",
   "composer.cc_bcc": "副本、密件副本",
   "composer.message_body": "內文",
   "composer.send": "寄出",

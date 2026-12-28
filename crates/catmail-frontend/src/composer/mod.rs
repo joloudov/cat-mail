@@ -20,20 +20,21 @@ use std::time::Duration;
 use catmail_core::{
     AccountId, Address, Draft, DraftBody, DraftChanges, DraftContent, DraftEditor, DraftId,
     EditMark, Forwarding, Identity, IdentityId, MailClient, MessageId, Quote, QuoteHead,
-    parse_addresses,
+    format_addresses, parse_addresses,
 };
 use futures_channel::oneshot;
 
 use crate::confirm::Confirm;
 use crate::format;
 use crate::i18n::Text;
+use crate::mailbox::list::Row;
 use crate::mailbox::{AccountEntry, Place};
 use rich_text::Images;
 
 /// How long typing has to pause before the draft is saved.
 pub const SAVE_DELAY: Duration = Duration::from_millis(800);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ComposeFrom {
     New(AccountId),
     Reply {
@@ -45,7 +46,10 @@ pub enum ComposeFrom {
         message: MessageId,
         as_attachment: bool,
     },
+    /// A local draft to edit.
     Draft(DraftId),
+    /// A draft another client left in an account's Drafts folder, to edit as a local draft.
+    ServerDraft(MessageId),
 }
 
 #[derive(Debug, Clone)]
@@ -62,11 +66,37 @@ pub struct Opening {
     pub focus_body: bool,
     /// Maps inline image Content-IDs to their local file paths.
     pub images: Images,
+    /// What the To, Cc and Bcc fields hold as the window opens: the draft's addresses,
+    /// then what another client left unfinished
+    /// ([`MailClient::unfinished_recipients`]), for the user to go on typing. The draft
+    /// doesn't hold the latter, and a field with one doesn't parse.
+    pub recipients: [String; 3],
+}
+
+/// The text of a recipient field: `addresses`, then what isn't one yet.
+fn recipients_text(addresses: &[Address], unfinished: &[String]) -> String {
+    let mut entries = Vec::new();
+    if !addresses.is_empty() {
+        entries.push(format_addresses(addresses));
+    }
+    entries.extend(unfinished.iter().cloned());
+    entries.join(", ")
 }
 
 impl ComposeFrom {
+    /// Returns what editing `row` opens, if the row is a draft: one written here, or one
+    /// another client left in the Drafts folder.
+    pub fn editing(row: &Row) -> Option<Self> {
+        match row {
+            Row::Draft(draft) => Some(Self::Draft(draft.id)),
+            Row::ServerDraft(draft) => Some(Self::ServerDraft(draft.message.id)),
+            Row::Message(_) | Row::Outbox(_) => None,
+        }
+    }
+
     /// Creates or loads the draft, opens it for editing, and fetches valid sender identities.
     pub async fn start(self, client: &MailClient) -> catmail_core::Result<(Opening, EditMark)> {
+        let mut created_here = !matches!(self, ComposeFrom::Draft(_));
         let id = match self {
             ComposeFrom::New(account) => {
                 client
@@ -94,10 +124,20 @@ impl ComposeFrom {
                     .id
             }
             ComposeFrom::Draft(id) => id,
+            ComposeFrom::ServerDraft(message) => {
+                let imported = client.import_server_draft(message).await?;
+                // Closed untouched, a draft made just now is deleted, which leaves the
+                // message as it was; one made of it before is the user's.
+                created_here = imported.created;
+                imported.draft.id
+            }
         };
         // Re-read the draft as it opens; this snapshot holds until the window closes.
         let (editor, mark, draft) = client.edit_draft(id).await?;
         let identities = client.draft_senders(draft.id).await?;
+        // Of a draft taken from another client's and not changed since, however it is
+        // opened: the mark keeps it from changing meanwhile.
+        let unfinished = client.unfinished_recipients(draft.id).await?;
         let mut images = Images::default();
         for (id, path) in editor.images().await? {
             images.insert(id, path);
@@ -105,16 +145,25 @@ impl ComposeFrom {
         // Focus the body when recipients are already filled in.
         let focus_body = match self {
             ComposeFrom::Reply { .. } => true,
-            ComposeFrom::Draft(_) => !draft.content.to.is_empty(),
+            ComposeFrom::Draft(_) | ComposeFrom::ServerDraft(_) => {
+                !draft.content.to.is_empty() && unfinished.is_empty()
+            }
             _ => false,
         };
+        let content = &draft.content;
+        let recipients = [
+            recipients_text(&content.to, &unfinished.to),
+            recipients_text(&content.cc, &unfinished.cc),
+            recipients_text(&content.bcc, &unfinished.bcc),
+        ];
         let opening = Opening {
             identities,
             draft,
             editor,
-            created_here: !matches!(self, ComposeFrom::Draft(_)),
+            created_here,
             focus_body,
             images,
+            recipients,
         };
         Ok((opening, mark))
     }
@@ -225,6 +274,7 @@ pub fn quote_heading(quote: &Quote) -> Text {
     match &quote.head {
         QuoteHead::Reply(attribution) => attribution.to_string().into(),
         QuoteHead::Forward(_) => Text::key("composer.forwarded_message"),
+        QuoteHead::Verbatim => Text::key("composer.quoted_text"),
     }
 }
 
@@ -347,6 +397,11 @@ pub struct Lifecycle {
     finishing: Option<Finish>,
     /// Last draft state submitted to the engine; unparseable address fields keep their saved values.
     saved: Written,
+    /// The fields opened with recipients the draft doesn't hold ([`Opening::recipients`]),
+    /// and nothing was saved since. The draft is then still what another client wrote,
+    /// which has them: once the fields read, they are saved even if they say what
+    /// `saved` does, so that taking such a recipient out is a change like any other.
+    unfinished: bool,
 }
 
 impl Lifecycle {
@@ -360,7 +415,17 @@ impl Lifecycle {
             save_state: SaveState::Unchanged,
             finishing: None,
             saved: Written::of(&opening.draft),
+            unfinished: {
+                let content = &opening.draft.content;
+                opening.recipients
+                    != [&content.to, &content.cc, &content.bcc].map(|list| format_addresses(list))
+            },
         }
+    }
+
+    /// Whether `written` is to be saved: `parsed` tells that every recipient field read.
+    fn unsaved(&self, written: &Written, parsed: bool) -> bool {
+        *written != self.saved || (self.unfinished && parsed)
     }
 
     /// Returns the last draft state submitted to the engine.
@@ -421,12 +486,13 @@ impl Lifecycle {
     }
 
     /// Starts saving `written` if a save is due ([`Self::save_due`]) and the fields differ from the last save.
-    pub fn begin_save(&mut self, written: Written) -> Option<Written> {
+    /// `parsed` tells that every recipient field read ([`Self::written`] found no problem).
+    pub fn begin_save(&mut self, written: Written, parsed: bool) -> Option<Written> {
         if !self.save_due() {
             return None;
         }
         self.dirty = false;
-        if written == self.saved {
+        if !self.unsaved(&written, parsed) {
             return None;
         }
         self.saving = true;
@@ -438,6 +504,7 @@ impl Lifecycle {
         match result {
             Ok(()) => {
                 self.saved = written;
+                self.unfinished = false;
                 self.save_state = SaveState::Saved;
             }
             Err(e) => {
@@ -501,9 +568,11 @@ impl Lifecycle {
     pub fn close(&self, unparsed: bool) -> Closing {
         if self.finishing.is_some() {
             Closing::Wait
-        } else if unparsed {
+        } else if unparsed && self.edited {
             // Unparseable fields are never saved (saved addresses always re-parse via `format_addresses`),
-            // so closing would silently discard what the user typed.
+            // so closing would silently discard what the user typed. Nothing was typed in a
+            // window left as it opened: what doesn't parse came with a draft another client
+            // wrote, which closing leaves as it was.
             Closing::Fix
         } else {
             Closing::Finish
@@ -521,10 +590,10 @@ impl Lifecycle {
     }
 
     /// Computes the final [`Steps`] for `written`; run them in order, then call [`Self::finish_ended`].
-    pub fn begin_finish(&mut self, written: &Written) -> Option<Steps> {
+    pub fn begin_finish(&mut self, written: &Written, parsed: bool) -> Option<Steps> {
         let how = self.finishing?;
         self.saving = true;
-        Some(steps(how, self.untouched(), *written != self.saved))
+        Some(steps(how, self.untouched(), self.unsaved(written, parsed)))
     }
 
     /// Records the result of running the final steps; returns an error message if the window must stay open.
@@ -622,8 +691,8 @@ fn steps(how: Finish, untouched: bool, unsaved: bool) -> Steps {
 #[derive(Debug)]
 pub struct OpenComposers<W> {
     windows: HashMap<DraftId, W>,
-    /// Tracks drafts currently loading so repeated open requests are ignored.
-    opening: HashSet<DraftId>,
+    /// Tracks requests currently creating or loading a draft so repeated opens are ignored.
+    opening: HashSet<ComposeFrom>,
     /// Notifies [`Self::close_all`] once every open composer closes or one blocks shutdown.
     closing_all: Option<oneshot::Sender<bool>>,
 }
@@ -643,14 +712,14 @@ impl<W: Clone> OpenComposers<W> {
         self.windows.get(&draft).cloned()
     }
 
-    /// Marks `draft` as loading, returning `false` if a window for it is already opening.
-    pub fn begin_opening(&mut self, draft: DraftId) -> bool {
-        self.opening.insert(draft)
+    /// Marks `from` as loading, returning `false` if it is already opening.
+    pub fn begin_opening(&mut self, from: ComposeFrom) -> bool {
+        self.opening.insert(from)
     }
 
     /// Clears the loading mark after the draft finishes opening or fails to load.
-    pub fn end_opening(&mut self, draft: DraftId) {
-        self.opening.remove(&draft);
+    pub fn end_opening(&mut self, from: ComposeFrom) {
+        self.opening.remove(&from);
     }
 
     pub fn insert(&mut self, draft: DraftId, window: W) {
@@ -701,6 +770,12 @@ mod tests {
     #[test]
     fn closing_waits_fixes_or_finishes() {
         let mut life = lifecycle();
+        // Nothing typed here: what doesn't parse is another client's, and stays there.
+        assert_eq!(life.close(true), Closing::Finish);
+        // Also in a window of a draft made before.
+        life.created_here = false;
+        assert_eq!(life.close(true), Closing::Finish);
+        life.changed();
         assert_eq!(life.close(true), Closing::Fix);
         // Clean closes still run through the finish steps to drop unused images.
         assert_eq!(life.close(false), Closing::Finish);
@@ -750,6 +825,7 @@ mod tests {
                 content: DraftContent::default(),
                 quoted: false,
             },
+            unfinished: false,
         }
     }
 
@@ -768,14 +844,14 @@ mod tests {
     fn a_send_waits_for_the_save_in_flight() {
         let mut life = lifecycle();
         assert!(life.changed());
-        let saving = life.begin_save(with_subject("a")).unwrap();
+        let saving = life.begin_save(with_subject("a"), true).unwrap();
         // The user edits and sends before the in-flight save finishes.
         assert!(life.changed());
         assert!(!life.finish(Finish::Send));
         // Further edits are ignored once closing starts.
         assert!(!life.changed());
         assert_eq!(life.save_ended(saving, Ok(())), AfterSave::Finish);
-        let steps = life.begin_finish(&with_subject("ab")).unwrap();
+        let steps = life.begin_finish(&with_subject("ab"), true).unwrap();
         assert_eq!(
             steps,
             Steps {
@@ -792,9 +868,9 @@ mod tests {
     fn one_save_at_a_time_and_a_failed_one_again() {
         let mut life = lifecycle();
         life.changed();
-        let saving = life.begin_save(with_subject("a")).unwrap();
+        let saving = life.begin_save(with_subject("a"), true).unwrap();
         life.changed();
-        assert_eq!(life.begin_save(with_subject("ab")), None);
+        assert_eq!(life.begin_save(with_subject("ab"), true), None);
         assert_eq!(
             life.status().map(|s| s.text()),
             Some(Text::key("composer.status.saving"))
@@ -807,7 +883,7 @@ mod tests {
             life.status().map(|s| s.text()),
             Some(Text::key("composer.status.not_saved").arg("error", "Offline."))
         );
-        let saving = life.begin_save(with_subject("ab")).unwrap();
+        let saving = life.begin_save(with_subject("ab"), true).unwrap();
         assert_eq!(life.save_ended(saving, Ok(())), AfterSave::Nothing);
         assert_eq!(
             life.status().map(|s| s.text()),
@@ -815,7 +891,7 @@ mod tests {
         );
         // Matching saved content triggers no new save.
         life.changed();
-        assert_eq!(life.begin_save(with_subject("ab")), None);
+        assert_eq!(life.begin_save(with_subject("ab"), true), None);
     }
 
     #[test]
@@ -840,7 +916,7 @@ mod tests {
         let fields = life.saved().clone();
         assert_eq!(life.close(false), Closing::Finish);
         assert!(life.finish(Finish::Close));
-        let steps = life.begin_finish(&fields).unwrap();
+        let steps = life.begin_finish(&fields, true).unwrap();
         assert!(steps.delete);
         assert_eq!(
             life.finish_ended(Err("gone".into())),
@@ -867,7 +943,46 @@ mod tests {
         assert_eq!(written.from, IdentityId(2));
         assert!(written.quoted);
         assert_eq!(problem.map(|(field, _)| field), Some(Field::To));
+        life.changed();
         assert_eq!(life.close(true), Closing::Fix);
+    }
+
+    #[test]
+    fn taking_out_a_recipient_the_draft_doesnt_hold_is_saved() {
+        let as_saved = || lifecycle().saved;
+        let mut life = lifecycle();
+        life.unfinished = true;
+        // The field doesn't read yet: nothing to save.
+        life.changed();
+        assert_eq!(life.begin_save(as_saved(), false), None);
+        // It reads, and says what the draft holds: the other client's draft holds more.
+        life.changed();
+        let saving = life.begin_save(as_saved(), true).expect("a save");
+        life.save_ended(saving, Ok(()));
+        // The draft is what was written here now.
+        life.changed();
+        assert_eq!(life.begin_save(as_saved(), true), None);
+
+        // Closing right after taking it out saves too.
+        let mut life = lifecycle();
+        life.unfinished = true;
+        life.changed();
+        assert!(life.finish(Finish::Close));
+        let steps = life.begin_finish(&as_saved(), true).unwrap();
+        assert_eq!(steps, super::steps(Finish::Close, false, true));
+    }
+
+    #[test]
+    fn a_field_opens_with_its_addresses_and_then_what_isnt_one_yet() {
+        let saved = parse_addresses("Bob <bob@example.com>").unwrap();
+        let unfinished = ["carol".to_owned(), "dave@".to_owned()];
+        assert_eq!(
+            recipients_text(&saved, &unfinished),
+            "Bob <bob@example.com>, carol, dave@"
+        );
+        assert_eq!(recipients_text(&[], &unfinished[..1]), "carol");
+        assert_eq!(recipients_text(&saved, &[]), "Bob <bob@example.com>");
+        assert_eq!(recipients_text(&[], &[]), "");
     }
 
     #[test]
@@ -936,12 +1051,56 @@ mod tests {
     }
 
     #[test]
+    fn editing_a_row_opens_its_draft() {
+        use std::rc::Rc;
+
+        use catmail_core::{DraftSummary, IdentityId, OutboxStatus};
+
+        use crate::fixtures;
+
+        let local = DraftSummary {
+            id: DraftId(4),
+            account_id: AccountId(1),
+            identity: IdentityId(1),
+            subject: String::new(),
+            to: Vec::new(),
+            cc: Vec::new(),
+            bcc: Vec::new(),
+            text: String::new(),
+            formatted: false,
+            quote: None,
+            attachments: Vec::new(),
+            reply_to: None,
+            in_reply_to: None,
+            references: Vec::new(),
+            outbox: None,
+            on_server: false,
+            upload_error: None,
+            updated_at: 0,
+        };
+        assert_eq!(
+            ComposeFrom::editing(&Row::Draft(Rc::new(local))),
+            Some(ComposeFrom::Draft(DraftId(4)))
+        );
+        // The same message is a draft only where the list says another client left it.
+        let message = fixtures::message(7, 1, 1);
+        assert_eq!(
+            ComposeFrom::editing(&Row::ServerDraft(message.clone().into())),
+            Some(ComposeFrom::ServerDraft(MessageId(7)))
+        );
+        assert_eq!(ComposeFrom::editing(&Row::Message(message.into())), None);
+        let queued = fixtures::outbox_entry(1, 1, OutboxStatus::Queued);
+        assert_eq!(ComposeFrom::editing(&Row::Outbox(queued)), None);
+    }
+
+    #[test]
     fn a_draft_opens_once_at_a_time() {
         let mut open = OpenComposers::<u32>::default();
-        assert!(open.begin_opening(DraftId(1)));
-        assert!(!open.begin_opening(DraftId(1)));
-        open.end_opening(DraftId(1));
-        assert!(open.begin_opening(DraftId(1)));
+        let from = ComposeFrom::Draft(DraftId(1));
+        assert!(open.begin_opening(from));
+        assert!(!open.begin_opening(from));
+        open.end_opening(from);
+        assert!(open.begin_opening(from));
     }
 
     #[test]

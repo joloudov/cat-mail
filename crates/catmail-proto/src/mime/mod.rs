@@ -14,8 +14,8 @@ use mail_parser::{AddressList, MessageParser, TextList};
 
 pub use build::{InvalidHeader, Outgoing, OutgoingAttachment, build_message};
 pub use content::{
-    CONTENT_VERSION, Content, Part, decode_transfer, is_inline, parse_message, preview_snippet,
-    sanitized_html,
+    CONTENT_VERSION, Content, ParsedDraft, Part, decode_transfer, is_inline, parse_draft,
+    parse_draft_recipients, parse_message, preview_snippet, sanitized_html,
 };
 pub use structure::{Leaf, MimeNode, Params};
 
@@ -63,21 +63,6 @@ fn summary_headers(raw: &[u8]) -> Headers {
     let Some(msg) = MessageParser::new().parse_headers(raw) else {
         return Headers::default();
     };
-    let addresses = |a: Option<AddressList<'_>>| -> Vec<Address> {
-        a.into_iter()
-            .flat_map(|a| a.mailboxes())
-            .filter_map(|mailbox| {
-                Some(Address {
-                    name: mailbox
-                        .name()
-                        .map(str::trim)
-                        .filter(|n| !n.is_empty())
-                        .map(String::from),
-                    email: mailbox.address()?.trim().to_owned(),
-                })
-            })
-            .collect()
-    };
     Headers {
         // `mail-parser` 1.0 returns empty `Subject` headers as `Some("")`; normalize to `None` to
         // match prior rows.
@@ -94,6 +79,56 @@ fn summary_headers(raw: &[u8]) -> Headers {
         in_reply_to: id_list(msg.in_reply_to()),
         references: id_list(msg.references()),
     }
+}
+
+/// The display name of a parsed mailbox, if one is written.
+fn name<'a>(mailbox: &'a mail_parser::Mailbox<'_>) -> Option<&'a str> {
+    mailbox.name().map(str::trim).filter(|n| !n.is_empty())
+}
+
+/// Converts a parsed mailbox to the crate's address pair, if it has an address.
+fn address(mailbox: mail_parser::Mailbox<'_>) -> Option<Address> {
+    Some(Address {
+        name: name(&mailbox).map(String::from),
+        email: mailbox.address()?.trim().to_owned(),
+    })
+}
+
+/// Converts a parsed address list to the crate's address pairs.
+pub(super) fn addresses(value: Option<AddressList<'_>>) -> Vec<Address> {
+    value
+        .into_iter()
+        .flat_map(|a| a.mailboxes())
+        .filter_map(address)
+        .collect()
+}
+
+/// The recipients of one field of a draft another client wrote.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DraftRecipients {
+    pub addresses: Vec<Address>,
+    /// What stands where an address isn't written yet (the `bob` of `To: bob` or
+    /// `To: bob <`), as text: a draft is saved while it is being typed.
+    pub unfinished: Vec<String>,
+}
+
+/// Converts a draft's parsed address list without dropping a recipient: a mailbox that has
+/// no address yet is kept as the text written for it.
+///
+/// `fields` is every field of one name (`all_to`, not `to`, which reads the last one only):
+/// a draft that repeats a field keeps the recipients of each.
+pub(super) fn draft_addresses<'a>(
+    fields: impl IntoIterator<Item = AddressList<'a>>,
+) -> DraftRecipients {
+    let mut recipients = DraftRecipients::default();
+    for mailbox in fields.into_iter().flat_map(|a| a.mailboxes()) {
+        let written = name(&mailbox).map(String::from);
+        match address(mailbox).filter(|a| !a.email.is_empty()) {
+            Some(address) => recipients.addresses.push(address),
+            None => recipients.unfinished.extend(written),
+        }
+    }
+    recipients
 }
 
 /// Decodes raw 8-bit non-UTF-8 header fields in `raw` using the first matching charset in `hints`.
@@ -163,7 +198,7 @@ fn legacy_encodings(labels: &[&str]) -> Vec<&'static Encoding> {
     encodings
 }
 
-fn id_list(value: Option<TextList<'_>>) -> Vec<String> {
+pub(super) fn id_list(value: Option<TextList<'_>>) -> Vec<String> {
     value
         .into_iter()
         .flat_map(|ids| ids.iter())

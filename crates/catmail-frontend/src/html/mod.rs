@@ -17,7 +17,7 @@ mod sideways;
 
 pub use page::{
     Appearance, BRIDGE, Colors, DarkAppearance, FromPage, IMAGE_SCHEME, MIN_HEIGHT, WATCH_IMAGES,
-    scroll_sideways, tall_enough,
+    height_limit, scroll_sideways, tall_enough, view_height,
 };
 pub use pages::{BodyPages, RemoteImages};
 pub use sideways::Sideways;

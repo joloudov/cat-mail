@@ -155,6 +155,7 @@
   "sidebar.compose": "写邮件",
   "sidebar.compose_hint": "写邮件 (%{shortcut})",
   "sidebar.settings_hint": "设置 (%{shortcut})",
+  "sidebar.unified_folders": "聚合文件夹",
   "sidebar.accounts": "账户",
   "sidebar.folders": "文件夹",
   "sidebar.labels": "标签",
@@ -260,6 +261,7 @@
   "reader.hide_details": "隐藏详情",
   "reader.earlier_messages": "%{count} 封更早的邮件",
   "reader.one_earlier_message": "1 封更早的邮件",
+  "reader.cut_short": "邮件太长，无法完整显示。",
   "reader.hide_earlier_messages": "隐藏更早的邮件",
   "reader.loading": "正在加载邮件…",
   "reader.unnamed_attachment": "未命名附件",
@@ -302,6 +304,7 @@
 
   "composer.new_message": "新邮件",
   "composer.forwarded_message": "转发的邮件",
+  "composer.quoted_text": "引用的内容",
   "composer.cc_bcc": "抄送、密送",
   "composer.message_body": "正文",
   "composer.send": "发送",

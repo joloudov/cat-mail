@@ -31,9 +31,6 @@ mod sideways;
 
 pub use sideways::Sideways;
 
-/// Minimum height of a web view before the page reports its rendered content height.
-pub use catmail_frontend::html::MIN_HEIGHT;
-
 /// Maximum in-flight image bytes paced to WebKitGTK, which reads responses in 8 KiB chunks
 /// (see `catmail_frontend::html`'s pacer).
 #[cfg(target_os = "linux")]
@@ -42,6 +39,24 @@ const IMAGES_IN_FLIGHT: Option<usize> = Some(1 << 20);
 /// `WKURLSchemeHandler` consumes each image whole, so no byte pacing is needed.
 #[cfg(not(target_os = "linux"))]
 const IMAGES_IN_FLIGHT: Option<usize> = None;
+
+/// The tallest buffer a web view is drawn into, in device pixels. WebKitGTK draws the
+/// whole view into one GPU buffer, and none is taller than the texture limit (16384 on
+/// common hardware). Given a taller view it fails to make the buffer, and draws nothing
+/// from then on, whatever page it is given later.
+#[cfg(target_os = "linux")]
+const TALLEST_BUFFER: Option<f32> = Some(16000.0);
+
+/// `WKWebView` and WebView2 draw in tiles.
+#[cfg(not(target_os = "linux"))]
+const TALLEST_BUFFER: Option<f32> = None;
+
+/// Returns the height to give the web view of a page `page_height` points tall, and
+/// whether that cuts the page short (reactive: follows the screen's scale).
+pub fn view_height(page_height: f32) -> (f32, bool) {
+    let limit = TALLEST_BUFFER.map(|tallest| html::height_limit(tallest, pixel_ratio()));
+    html::view_height(page_height, limit)
+}
 
 /// Timeout before releasing stalled held-back images.
 const UNSTICK_AFTER: Duration = Duration::from_secs(3);

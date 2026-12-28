@@ -44,7 +44,8 @@ jobs:
   # long files, and the other rules `[workspace.metadata.korsai]` in Cargo.toml names). The debt that was
   # there when the check came in is listed in `.korsai-baseline.json`; anything new fails.
   # A run compiles one configuration, and code behind another OS's `cfg` isn't in it, so
-  # each OS checks itself, all against the one list. The action runs the release it is
+  # each OS is checked, all against the one list: Linux and Windows on their own runners
+  # here, macOS in `structure-macos` below. The action runs the release it is
   # pinned to, which brings its own compiler; `flake.nix` builds the same one for the dev
   # shell. No cache: its build is apart from cargo's (`target/korsai`), and another
   # gigabyte per OS would push the test jobs' caches out of the repository's 10 GB.
@@ -53,7 +54,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -69,15 +70,80 @@ jobs:
         with:
           baseline: .korsai-baseline.json
 
+  # The macOS half of `structure` and of `check`'s lints, cross-compiled on a Linux runner:
+  # macOS runners are slow to come, and neither needs to run what it compiles. Only the
+  # tests wait for one (`check`). macos-cross-action stages Apple's macOS SDK (downloaded
+  # from Apple, under the Xcode and Apple SDKs Agreement) and points cargo's build scripts
+  # at a clang that targets it. Nothing here is signed and no secret is used.
+  #
+  # korsai's own action has no input for a target, so its release is fetched and run by
+  # hand: the version and checksum follow the pin in `structure`. Findings are in the log
+  # only, not annotations on the pull request.
+  structure-macos:
+    name: Module structure (macOS, from Linux)
+    runs-on: ubuntu-latest
+    env:
+      KORSAI_VERSION: 0.19.0
+      KORSAI_SHA256: cfc1621bce962799b97ca9f9d278f55997b0140141fb85605133224698a10ddd
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ShintoKosei/macos-cross-action/actions/setup@9d7f6deea0c14e351fa452d31274741a79d7600a # v1.1.0
+        with:
+          accept-apple-sdk-license: "true"
+          install-codesign-shim: "false"
+
+      - name: Install korsai
+        run: |
+          name="korsai-$KORSAI_VERSION-x86_64-unknown-linux-gnu"
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -O "https://github.com/PfauLabs/korsai/releases/download/v$KORSAI_VERSION/$name.tar.gz"
+          echo "$KORSAI_SHA256  $name.tar.gz" | sha256sum -c -
+          tar -xzf "$name.tar.gz"
+          echo "$RUNNER_TEMP/$name/bin" >> "$GITHUB_PATH"
+
+      - name: Install the macOS standard library for korsai's compiler
+        run: korsai setup --target aarch64-apple-darwin
+
+      - name: Check
+        run: korsai check . --target aarch64-apple-darwin --baseline .korsai-baseline.json --color never
+
+  # No cache: one more per-OS cache would crowd the repository's 10 GB, and a build from
+  # nothing takes about four minutes.
+  clippy-macos:
+    name: Clippy (macOS, from Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+          targets: aarch64-apple-darwin
+
+      - uses: ShintoKosei/macos-cross-action/actions/setup@9d7f6deea0c14e351fa452d31274741a79d7600a # v1.1.0
+        with:
+          accept-apple-sdk-license: "true"
+          install-codesign-shim: "false"
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked --target aarch64-apple-darwin -- -D warnings
+
+      - name: Rustdoc
+        run: cargo doc --workspace --no-deps --locked --target aarch64-apple-darwin
+        env:
+          RUSTDOCFLAGS: -D warnings
+
   # The core must stay platform-neutral, and the desktop app runs on all three: lint and
-  # test on every target OS, pull requests too.
+  # test on every target OS, pull requests too. The macOS runner only tests: its lints are
+  # `clippy-macos` above.
   #
   # On Linux the tests also run against real servers: Dovecot for IMAP and SMTP
   # submission, relaying to mailpit (the fake servers cover faults on every OS). Only the
   # servers come from the flake's `testenv` dev shell; cargo stays on this job's toolchain
   # so the real-server tests reuse its cached build instead of compiling from scratch.
   check:
-    name: Clippy & Test (${{ matrix.os }})
+    name: ${{ matrix.os == 'macos-latest' && 'Test' || 'Clippy & Test' }} (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
@@ -123,10 +189,12 @@ jobs:
           sudo apt-get install -y --no-install-recommends libgtk-4-dev libwebkitgtk-6.0-dev
 
       - name: Clippy
+        if: runner.os != 'macOS'
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       # On every OS: a link to an item only one OS compiles breaks on the others.
       - name: Rustdoc
+        if: runner.os != 'macOS'
         run: cargo doc --workspace --no-deps --locked
         env:
           RUSTDOCFLAGS: -D warnings

@@ -150,6 +150,17 @@ impl TestMail {
         }
     }
 
+    /// Leaves `raw` in Drafts as a draft another client wrote, and syncs the account.
+    pub fn server_draft(&self, raw: &[u8]) -> AccountId {
+        self.imap
+            .state()
+            .mailbox_mut("Drafts")
+            .append(raw, &["\\Draft"]);
+        let account = self.account.expect("an account");
+        pollster::block_on(self.client.sync_account(account)).unwrap();
+        account
+    }
+
     /// Returns message subjects currently in server mailbox `name`, in UID order.
     pub fn on_server(&self, name: &str) -> Vec<String> {
         let state = self.imap.state();
@@ -384,7 +395,8 @@ pub fn answer(app: &mut Headless, button: &str) {
 
 /// Clicks `subject` in the list and waits for the reading pane to display it.
 pub fn open_message(app: &mut Headless, subject: &str) {
-    app.press(subject).unwrap();
+    // As a text: a subject may start like a selector's prefix ("Re: ...").
+    app.press(&format!("text:{subject}")).unwrap();
     app.wait_for_within(&format!("id:reader >> text:{subject}"), WAIT)
         .unwrap();
 }

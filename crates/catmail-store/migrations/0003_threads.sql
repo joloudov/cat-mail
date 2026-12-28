@@ -3,25 +3,30 @@
 -- (catmail_store::messages, threads.rs; docs/architecture/storage.md).
 
 -- One row per conversation. On Gmail it is one X-GM-THRID (stored as its bits, like
--- messages.gm_msgid); on a standard account gm_thrid is NULL and thread_refs says which
--- Message-IDs it holds. The unique index also finds an account's rows when the account
--- goes (NULLs don't collide in it).
+-- messages.gm_msgid) and subject is NULL; on a standard account gm_thrid is NULL,
+-- thread_refs says which Message-IDs it holds, and subject is what all its messages are
+-- about (catmail_types::base_subject of theirs: no "Re:", no "[list]"; empty for none).
+-- The unique index also finds an account's rows when the account goes (NULLs don't
+-- collide in it).
 CREATE TABLE threads (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
     gm_thrid   INTEGER,
+    subject    TEXT,
     UNIQUE (id, account_id),
     UNIQUE (account_id, gm_thrid)
 ) STRICT;
 
--- On a standard account, the conversation of each Message-ID a stored message has or
+-- On a standard account, the conversations of each Message-ID a stored message has or
 -- refers to (In-Reply-To, References), whether or not the message it names is stored: a
--- message joins the conversations of the IDs it names, in whichever order they arrive.
+-- message joins the conversations of the IDs it names that are about its subject, in
+-- whichever order they arrive. An ID has one conversation for each subject: a reply that
+-- changes the subject names the old messages and starts a conversation of its own.
 CREATE TABLE thread_refs (
     account_id     INTEGER NOT NULL,
     message_id_hdr TEXT    NOT NULL, -- without brackets, as in messages
     thread_id      INTEGER NOT NULL,
-    PRIMARY KEY (account_id, message_id_hdr),
+    PRIMARY KEY (account_id, message_id_hdr, thread_id),
     FOREIGN KEY (thread_id, account_id) REFERENCES threads(id, account_id) ON DELETE CASCADE
 ) STRICT, WITHOUT ROWID;
 

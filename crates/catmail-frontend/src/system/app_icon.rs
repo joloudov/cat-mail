@@ -33,7 +33,11 @@ pub fn file(dir: &Path) -> Option<PathBuf> {
 
 /// Renders [`APP_ICON`] at all [`SIZES`] and encodes an `.ico` payload.
 fn drawn() -> Result<Vec<u8>, Box<dyn Error>> {
-    let tree = usvg::Tree::from_str(APP_ICON, &usvg::Options::default())?;
+    let tree = usvg::Tree::from_str(
+        APP_ICON,
+        &usvg::Options::default(),
+        &usvg::Resolvers::default(),
+    )?;
     let pngs = SIZES
         .iter()
         .map(|&size| {

@@ -7,9 +7,9 @@ use std::time::Duration;
 use catmail_store::Db;
 use catmail_types::{
     Account, AccountAuth, AccountId, AccountOverview, AccountStatus, Address, Answer, AttachmentId,
-    BackupManifest, ChangeReport, ConversationMessage, DeleteMode, Draft, DraftAttachment,
-    DraftAttachmentId, DraftChanges, DraftContent, DraftId, DraftSummary, Event, Flags,
-    FlushReport, Folder, FolderId, FolderRole, FolderSyncReport, Forwarding, GatheredUnread,
+    BackupManifest, ChangeReport, ConversationMessage, ConversationRow, DeleteMode, Draft,
+    DraftAttachment, DraftAttachmentId, DraftChanges, DraftContent, DraftId, DraftSummary, Event,
+    Flags, FlushReport, Folder, FolderId, FolderRole, FolderSyncReport, Forwarding, GatheredUnread,
     GcReport, Identity, IdentityId, ListQuery, Message, MessageId, MessageSummary, NewAccount,
     NewFile, NewIdentity, OAuthProvider, OutboxEntry, OutboxId, PasswordOf, PendingOp, PendingOpId,
     ReplayReport, SearchQuery, SyncReport, UnifiedFolder, UnifiedPart, special_folder,
@@ -20,6 +20,7 @@ use tokio::sync::broadcast;
 use self::backup::{BackupOptions, StagedRestore};
 use crate::body::images::RemoteImageStream;
 use crate::drafts::address_book;
+use crate::drafts::adopt::{ImportedDraft, Unfinished};
 use crate::engine::Engine;
 use crate::engine::runtime::Runtime;
 use crate::html::RemoteImage;
@@ -625,6 +626,19 @@ impl MailClient {
             .await
     }
 
+    /// Lists a page of `folder` like [`list_messages`](Self::list_messages), with a row for
+    /// each conversation instead of each message: the newest message of it that the folder
+    /// holds and the filter lets through, standing for the others the folder holds. Pages
+    /// follow these rows.
+    pub async fn list_conversations(
+        &self,
+        folder: FolderId,
+        query: ListQuery,
+    ) -> Result<Vec<ConversationRow>> {
+        self.read(move |db| db.messages().list_conversations(folder, &query))
+            .await
+    }
+
     /// Lists a merged page of `INBOX` messages across `accounts` (or all accounts when
     /// `None`), paged like [`list_messages`](Self::list_messages).
     pub async fn list_inboxes(
@@ -650,12 +664,25 @@ impl MailClient {
         query: ListQuery,
     ) -> Result<Vec<MessageSummary>> {
         self.read(move |db| {
-            let mut accounts = Vec::new();
-            for account in db.accounts().list()? {
-                accounts.push(db.folders().list(account.id)?);
-            }
+            let accounts = folders_by_account(db)?;
             let listed = accounts.iter().flat_map(|folders| folder.parts_in(folders));
             db.messages().list_merged(listed, &query)
+        })
+        .await
+    }
+
+    /// Lists a merged page of what [`list_unified`](Self::list_unified) lists, with a row
+    /// for each conversation as in [`list_conversations`](Self::list_conversations): a row
+    /// stands for what its account's part of `folder` holds of the conversation.
+    pub async fn list_unified_conversations(
+        &self,
+        folder: UnifiedFolder,
+        query: ListQuery,
+    ) -> Result<Vec<ConversationRow>> {
+        self.read(move |db| {
+            let accounts = folders_by_account(db)?;
+            let listed = accounts.iter().flat_map(|folders| folder.parts_in(folders));
+            db.messages().list_merged_conversations(listed, &query)
         })
         .await
     }
@@ -1143,6 +1170,42 @@ impl MailClient {
         .await
     }
 
+    /// Makes a local draft of `message`, a draft another client left in the account's
+    /// `Drafts` folder, to edit it: with its recipients (`Bcc` too), threading headers,
+    /// formatted body, inline images and attachments. Asked again for the same message, it
+    /// returns the draft made before.
+    ///
+    /// Nothing changes on the server until the draft does: `message` stays there as the
+    /// draft's copy. The first change is uploaded like any other draft's, and `message` is
+    /// deleted after that; a draft deleted unchanged leaves it as it was. Fails if `message`
+    /// isn't in a `Drafts` folder or is a copy of a local draft.
+    ///
+    /// A recipient that isn't written out in full (`To: bob`) is not in the draft, which
+    /// holds addresses only: see [`unfinished_recipients`](Self::unfinished_recipients).
+    pub async fn import_server_draft(&self, message: MessageId) -> Result<ImportedDraft> {
+        let engine = self.engine()?;
+        self.shared
+            .rt
+            .run(async move { drafts::adopt::import_server_draft(&engine, message).await })
+            .await
+    }
+
+    /// Returns the recipients draft `id` doesn't hold because they aren't addresses yet:
+    /// those of the message it was taken from
+    /// ([`import_server_draft`](Self::import_server_draft)), for as long as the draft is
+    /// as it was taken. Empty for any other draft, and once the draft has changed.
+    ///
+    /// Whoever shows the draft to be written on puts them where recipients are typed: a
+    /// change made without them replaces the message, and they are gone. Downloads the
+    /// message if it isn't stored any more.
+    pub async fn unfinished_recipients(&self, id: DraftId) -> Result<Unfinished> {
+        let engine = self.engine()?;
+        self.shared
+            .rt
+            .run(async move { drafts::adopt::unfinished_recipients(&engine, id).await })
+            .await
+    }
+
     /// Counts what [`list_drafts`](Self::list_drafts) and
     /// [`list_server_drafts`](Self::list_server_drafts) return together.
     pub async fn count_drafts(&self, account: AccountId) -> Result<usize> {
@@ -1415,6 +1478,15 @@ fn special_folders(db: &Db<'_>, role: FolderRole) -> catmail_store::Result<Vec<F
 }
 
 /// Counts the drafts other clients left in the Drafts folder among an account's `folders`.
+/// Returns the folders of each account, which a unified folder takes its parts from.
+fn folders_by_account(db: &Db<'_>) -> catmail_store::Result<Vec<Vec<Folder>>> {
+    let mut accounts = Vec::new();
+    for account in db.accounts().list()? {
+        accounts.push(db.folders().list(account.id)?);
+    }
+    Ok(accounts)
+}
+
 fn server_drafts(db: &Db<'_>, folders: &[Folder]) -> catmail_store::Result<usize> {
     match special_folder(folders, FolderRole::Drafts) {
         Some(folder) => db.drafts().count_from_elsewhere(folder),

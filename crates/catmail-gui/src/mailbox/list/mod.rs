@@ -9,7 +9,6 @@
 mod rows;
 
 use catmail_core::FlagFilter;
-use catmail_frontend::composer::ComposeFrom;
 use catmail_frontend::mailbox::commands::MessageCommand;
 use catmail_frontend::mailbox::list::{self, Listing, RowId};
 use catmail_frontend::mailbox::{self, Source};
@@ -28,8 +27,8 @@ use crate::icons::{Icon, icon};
 use crate::mailbox::commands;
 use crate::mailbox::listing::{
     Checked, ListRef, Loading, SearchText, Selected, SelectedPlace, checked_messages,
-    clear_checked, clear_search, filter, load_more, select_all_messages, settle, toggle_checked,
-    typed,
+    clear_checked, clear_search, edits_selected, filter, load_more, select_all_messages, settle,
+    toggle_checked, typed,
 };
 use crate::mailbox::opened;
 use crate::mailbox::rules;
@@ -96,8 +95,8 @@ pub fn close_button(w: Window) -> View {
 
 /// Opens the selected draft in a composer window (triggered by Enter or double-click).
 fn edit_selected_draft(w: Window) {
-    if let Some(RowId::Draft(id)) = w.local::<Selected>().with_untracked(|s| s.0) {
-        super::compose::open(w, ComposeFrom::Draft(id));
+    if let Some(draft) = untracked(|| edits_selected(w)) {
+        super::compose::open(w, draft);
     }
 }
 

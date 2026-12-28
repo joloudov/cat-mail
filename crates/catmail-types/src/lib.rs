@@ -18,6 +18,7 @@ mod ops;
 mod outbox;
 mod rule;
 mod search;
+mod subject;
 mod sync;
 
 pub use account::{
@@ -41,8 +42,8 @@ pub use ids::{
     OutboxId, PendingOpId, ThreadId,
 };
 pub use message::{
-    Address, Attachment, ConversationMessage, FlagState, Flags, GmailLabel, Message, MessageBody,
-    MessageCursor, MessageSummary,
+    Address, Attachment, ConversationMessage, ConversationRow, FlagState, Flags, GmailLabel,
+    Message, MessageBody, MessageCursor, MessageSummary,
 };
 pub use ops::{ChangeReport, OpKind, OpStatus, PendingOp, ReplayCounts, ReplayReport};
 pub use outbox::{FlushReport, OutboxEntry, OutboxStatus};
@@ -52,4 +53,5 @@ pub use rule::{
     size_text,
 };
 pub use search::{FlagFilter, ListFilter, ListQuery, SearchField, SearchQuery, SearchTerm};
+pub use subject::{base_subject, has_forward_prefix, has_reply_prefix};
 pub use sync::{FolderSyncReport, GcReport, SyncReport};

@@ -3,10 +3,12 @@
 //! Every stored message has a conversation (`messages.thread_id`), given in the write that
 //! stores it. On Gmail it is the server's `X-GM-THRID`. On a standard account it comes from
 //! the headers: `thread_refs` maps each `Message-ID` a message has or names (`In-Reply-To`,
-//! `References`) to a conversation, and a message joins the conversations of the IDs it
-//! names, so the order of arrival doesn't matter and neither does the folder.
+//! `References`) to its conversations, one for each subject, and a message joins the
+//! conversations of the IDs it names that are about its subject ([`base_subject`]), so the
+//! order of arrival doesn't matter and neither does the folder. A reply that changes the
+//! subject starts a conversation of its own, and what answers it follows it there.
 
-use catmail_types::{AccountId, ConversationMessage, FolderId, MessageId};
+use catmail_types::{AccountId, ConversationMessage, FolderId, MessageId, base_subject};
 use rusqlite::{OptionalExtension, params};
 
 use super::lists::{SUMMARY_COLUMNS, summary_from_row};
@@ -40,44 +42,54 @@ impl Messages<'_> {
             .chain(&m.in_reply_to)
             .chain(&m.references)
             .map(String::as_str);
-        self.group(account.0, id, m.gm_thrid.map(|v| v as i64), ids)
+        let subject = m.subject.as_deref();
+        self.group(account.0, id, m.gm_thrid.map(|v| v as i64), subject, ids)
     }
 
     /// Groups up to `limit` rows that have no conversation (stored before messages had
     /// one), oldest first, from the headers they were stored with. Returns how many there
     /// were: fewer than `limit` means none are left.
     pub(crate) fn group_some(&self, limit: usize) -> Result<usize> {
-        let rows: Vec<(i64, i64, Option<i64>, Vec<String>)> = self
+        type Ungrouped = (i64, i64, Option<i64>, Option<String>, Vec<String>);
+        let rows: Vec<Ungrouped> = self
             .conn
             .prepare_cached(
-                "SELECT id, account_id, gm_thrid, message_id_hdr, in_reply_to_hdr, references_hdr
+                "SELECT id, account_id, gm_thrid, subject,
+                        message_id_hdr, in_reply_to_hdr, references_hdr
                  FROM messages WHERE thread_id IS NULL ORDER BY id LIMIT ?1",
             )?
             .query_map([limit as i64], |r| {
                 let mut ids = id_list(r, "message_id_hdr")?;
                 ids.extend(id_list(r, "in_reply_to_hdr")?);
                 ids.extend(id_list(r, "references_hdr")?);
-                Ok((r.get("id")?, r.get("account_id")?, r.get("gm_thrid")?, ids))
+                let (id, account) = (r.get("id")?, r.get("account_id")?);
+                Ok((id, account, r.get("gm_thrid")?, r.get("subject")?, ids))
             })?
             .collect::<rusqlite::Result<_>>()?;
-        for (id, account, gm_thrid, ids) in &rows {
-            self.group(*account, *id, *gm_thrid, ids.iter().map(String::as_str))?;
+        for (id, account, gm_thrid, subject, ids) in &rows {
+            let ids = ids.iter().map(String::as_str);
+            self.group(*account, *id, *gm_thrid, subject.as_deref(), ids)?;
         }
         Ok(rows.len())
     }
 
     /// Sets the conversation of row `id`: the one of `gm_thrid` on Gmail, else the one
-    /// the Message-IDs in `ids` (its own and those it refers to) belong to.
+    /// about `subject` (none is a subject like any other) that the Message-IDs in `ids`
+    /// (its own and those it refers to) belong to.
     fn group<'a>(
         &self,
         account: i64,
         id: i64,
         gm_thrid: Option<i64>,
+        subject: Option<&str>,
         ids: impl Iterator<Item = &'a str>,
     ) -> Result<()> {
         let thread = match gm_thrid {
             Some(gm_thrid) => self.gmail_thread(account, gm_thrid)?,
-            None => self.thread_of(account, &ids.collect::<Vec<_>>())?,
+            None => {
+                let subject = base_subject(subject.unwrap_or_default());
+                self.thread_of(account, &subject, &ids.collect::<Vec<_>>())?
+            }
         };
         self.conn
             .prepare_cached("UPDATE messages SET thread_id = ?2 WHERE id = ?1")?
@@ -101,20 +113,28 @@ impl Messages<'_> {
         Ok(self.conn.last_insert_rowid())
     }
 
-    /// Returns the conversation that the Message-IDs `ids` belong to on a standard account,
-    /// and records them as its own. IDs that were in different conversations bring those
-    /// together into the oldest (a reply stored before what it answers, or a message naming
-    /// two conversations); none known starts a new one, as does a message with no IDs.
-    fn thread_of(&self, account: i64, ids: &[&str]) -> Result<i64> {
+    /// Returns the conversation about `subject` (a [`base_subject`]) that the Message-IDs
+    /// `ids` belong to on a standard account, and records them as its own. IDs that were in
+    /// different conversations about it bring those together into the oldest (a reply
+    /// stored before what it answers, or a message naming two conversations); none known
+    /// starts a new one, as does a message with no IDs.
+    ///
+    /// Conversations about something else that hold the same IDs are left alone: a reply
+    /// under a new subject names the messages of the old one. So two conversations never
+    /// hold the same ID under one subject, and a merge never brings back together what a
+    /// subject set apart.
+    fn thread_of(&self, account: i64, subject: &str, ids: &[&str]) -> Result<i64> {
         let ids = to_json(ids);
         let known: Vec<i64> = self
             .conn
             .prepare_cached(
-                "SELECT DISTINCT thread_id FROM thread_refs
-                 WHERE account_id = ?1 AND message_id_hdr IN (SELECT value FROM json_each(?2))
-                 ORDER BY thread_id",
+                "SELECT DISTINCT r.thread_id FROM thread_refs r
+                 JOIN threads t ON t.id = r.thread_id
+                 WHERE r.account_id = ?1 AND t.subject = ?3
+                   AND r.message_id_hdr IN (SELECT value FROM json_each(?2))
+                 ORDER BY r.thread_id",
             )?
-            .query_map(params![account, ids], |r| r.get(0))?
+            .query_map(params![account, ids, subject], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?;
         let thread = match known.split_first() {
             Some((&oldest, joining)) => {
@@ -125,8 +145,8 @@ impl Messages<'_> {
             }
             None => {
                 self.conn
-                    .prepare_cached("INSERT INTO threads (account_id) VALUES (?1)")?
-                    .execute([account])?;
+                    .prepare_cached("INSERT INTO threads (account_id, subject) VALUES (?1, ?2)")?
+                    .execute(params![account, subject])?;
                 self.conn.last_insert_rowid()
             }
         };
@@ -166,35 +186,52 @@ impl Messages<'_> {
 
 #[cfg(test)]
 mod tests {
-    use catmail_types::{FolderRole, MessageSummary, ThreadId};
+    use catmail_types::{ConversationRow, FolderRole, MessageSummary, ThreadId};
 
     use super::super::fixtures::{copy, folders, inbox, inserted, setup};
     use super::*;
     use crate::Store;
     use crate::test_util::{self, TestStore};
 
-    /// A message whose subject is its `Message-ID`, referring to `references`; `date` is
-    /// its UID.
+    /// A message about "hello" with the `Message-ID` `id`, referring to `references`; `date`
+    /// is its UID.
     fn mail(uid: u32, id: &str, references: &[&str]) -> NewMessage {
         NewMessage {
-            subject: Some(id.into()),
+            subject: Some("hello".into()),
             references: references.iter().map(|r| r.to_string()).collect(),
             ..copy(uid, Some(id))
         }
     }
 
-    /// The conversation of the message at `uid` in `folder`, and its subjects in order.
+    /// What the tests call a row: its `Message-ID`, or its subject if it has none.
+    fn name(store: &Store, m: &MessageSummary) -> String {
+        let id: Option<String> = store
+            .read(|db| {
+                let sql = "SELECT message_id_hdr FROM messages WHERE id = ?1";
+                Ok(db.conn.query_row(sql, [m.id.0], |r| r.get(0))?)
+            })
+            .unwrap();
+        id.or_else(|| m.subject.clone()).unwrap()
+    }
+
+    /// `mail` under a `subject` of its own.
+    fn about(subject: &str, uid: u32, id: &str, references: &[&str]) -> NewMessage {
+        NewMessage {
+            subject: Some(subject.into()),
+            ..mail(uid, id, references)
+        }
+    }
+
+    /// The conversation of the message at `uid` in `folder`, and its messages in order,
+    /// each by its `Message-ID` (its subject if it has none).
     fn conversation(store: &Store, folder: FolderId, uid: u32) -> (ThreadId, Vec<String>) {
         let id = test_util::message_id(store, folder, uid);
         let found = store.read(|db| db.messages().conversation(id)).unwrap();
-        let found: Vec<_> = found.into_iter().map(|m| m.summary).collect();
-        let thread = found[0].thread_id;
-        assert!(found.iter().all(|m| m.thread_id == thread));
-        assert!(found.iter().any(|m| m.id == id));
-        (
-            thread,
-            found.into_iter().map(|m| m.subject.unwrap()).collect(),
-        )
+        let thread = found[0].summary.thread_id;
+        assert!(found.iter().all(|m| m.summary.thread_id == thread));
+        assert!(found.iter().any(|m| m.summary.id == id));
+        let named = |m: ConversationMessage| m.message_id.or(m.summary.subject).unwrap();
+        (thread, found.into_iter().map(named).collect())
     }
 
     #[test]
@@ -256,15 +293,16 @@ mod tests {
         inserted(&store, account, sent, &[mail(5, "b", &["a"])]);
 
         let list = |query: ListQuery| {
-            let rows = store.read(|db| db.messages().list(inbox, &query)).unwrap();
-            let subject = |m: &MessageSummary| m.subject.clone().unwrap();
-            let row = |m: &MessageSummary| (subject(m), m.others.iter().map(subject).collect());
+            let rows = store
+                .read(|db| db.messages().list_conversations(inbox, &query))
+                .unwrap();
+            let subject = |m: &MessageSummary| name(&store, m);
+            let row = |row: &ConversationRow| {
+                let others = row.others.iter().map(subject).collect();
+                (subject(&row.message), others)
+            };
             let rows: Vec<(String, Vec<String>)> = rows.iter().map(row).collect();
             rows
-        };
-        let by_conversation = |limit| ListQuery {
-            by_conversation: true,
-            ..ListQuery::new(limit)
         };
         let row = |head: &str, others: &[&str]| {
             let others = others.iter().map(|s| s.to_string()).collect::<Vec<_>>();
@@ -272,24 +310,28 @@ mod tests {
         };
         // What Sent holds of the conversation is not in this list.
         assert_eq!(
-            list(by_conversation(10)),
+            list(ListQuery::new(10)),
             [row("d", &["c", "a"]), row("other", &[])]
         );
-        assert_eq!(list(ListQuery::new(10)).len(), 4);
+        let messages = store.read(|db| db.messages().list(inbox, &ListQuery::new(10)));
+        assert_eq!(messages.unwrap().len(), 4);
 
         // Pages follow the rows: nothing of a conversation comes back as a row of its own.
         let first = store
-            .read(|db| db.messages().list(inbox, &by_conversation(1)))
+            .read(|db| db.messages().list_conversations(inbox, &ListQuery::new(1)))
             .unwrap();
         let after = |m: &MessageSummary| ListQuery {
             after: Some(m.cursor()),
-            ..by_conversation(1)
+            ..ListQuery::new(1)
         };
-        assert_eq!(list(after(&first[0])), [row("other", &[])]);
+        assert_eq!(list(after(&first[0].message)), [row("other", &[])]);
         let second = store
-            .read(|db| db.messages().list(inbox, &after(&first[0])))
+            .read(|db| {
+                db.messages()
+                    .list_conversations(inbox, &after(&first[0].message))
+            })
             .unwrap();
-        assert_eq!(list(after(&second[0])), []);
+        assert_eq!(list(after(&second[0].message)), []);
 
         // A row that is shown stays the row of its conversation on the next page: "d", kept
         // in view though it is read. Without that, "c" would follow as a row of its own.
@@ -299,9 +341,10 @@ mod tests {
                 ..ListFilter::new(FlagFilter::Unread)
             },
             after,
-            ..by_conversation(10)
+            ..ListQuery::new(10)
         };
-        let (shown, cursor) = (vec![first[0].id], Some(first[0].cursor()));
+        let first = &first[0].message;
+        let (shown, cursor) = (vec![first.id], Some(first.cursor()));
         assert_eq!(list(unread(shown, cursor)), [row("other", &[])]);
         assert_eq!(
             list(unread(Vec::new(), cursor)),
@@ -313,7 +356,7 @@ mod tests {
         for flags in [FlagFilter::Unread, FlagFilter::Unflagged] {
             let filtered = ListQuery {
                 filter: ListFilter::new(flags),
-                ..by_conversation(10)
+                ..ListQuery::new(10)
             };
             let all = if flags == FlagFilter::Unread {
                 [row("c", &["d", "a"]), row("other", &[])]
@@ -322,6 +365,26 @@ mod tests {
             };
             assert_eq!(list(filtered), all, "{flags:?}");
         }
+
+        // Merged with Sent, each folder has its own row for what it holds of "a".
+        let merged = store
+            .read(|db| {
+                let folders = [db.folders().get(inbox)?, db.folders().get(sent)?];
+                let parts = folders
+                    .iter()
+                    .flatten()
+                    .map(catmail_types::UnifiedPart::Folder);
+                db.messages()
+                    .list_merged_conversations(parts, &ListQuery::new(10))
+            })
+            .unwrap();
+        let mut rows: Vec<(String, usize)> = merged
+            .iter()
+            .map(|row| (name(&store, &row.message), row.others.len()))
+            .collect();
+        rows.sort();
+        let row = |head: &str, others| (head.to_owned(), others);
+        assert_eq!(rows, [row("b", 0), row("d", 2), row("other", 0)]);
     }
 
     #[test]
@@ -352,6 +415,59 @@ mod tests {
         // What named the conversation that went still leads here.
         inserted(&store, account, inbox, &[mail(6, "w", &["y"])]);
         assert_eq!(conversation(&store, inbox, 6).1, ["x", "y", "z", "w"]);
+    }
+
+    #[test]
+    fn a_reply_under_another_subject_starts_a_conversation() {
+        let (store, account, inbox) = setup();
+        let inbox = inbox.id;
+        // An answer to the new subject arrives before the message that changed it.
+        let batch = [
+            about("Lunch", 1, "a", &[]),
+            about("Re: Lunch", 2, "b", &["a"]),
+            about("RE: Dinner", 4, "d", &["a", "b", "c"]),
+            about("Dinner", 3, "c", &["a", "b"]),
+            about("AW: [list] lunch", 5, "e", &["a", "b"]),
+        ];
+        inserted(&store, account, inbox, &batch);
+        let (lunch, messages) = conversation(&store, inbox, 1);
+        assert_eq!(messages, ["a", "b", "e"]);
+        let (dinner, messages) = conversation(&store, inbox, 3);
+        assert_eq!(messages, ["c", "d"]);
+        assert_ne!(lunch, dinner);
+
+        // Naming messages of both joins the one it is about, and merges nothing.
+        let later = about("Re: Dinner", 6, "f", &["b", "d"]);
+        inserted(&store, account, inbox, &[later]);
+        assert_eq!(conversation(&store, inbox, 6).0, dinner);
+        assert_eq!(conversation(&store, inbox, 1).0, lunch);
+        assert_eq!(test_util::count(&store, "threads"), 2);
+        // Back under the old subject, back in the old conversation.
+        inserted(
+            &store,
+            account,
+            inbox,
+            &[about("Re: Lunch", 7, "g", &["a", "f"])],
+        );
+        assert_eq!(conversation(&store, inbox, 7).0, lunch);
+    }
+
+    #[test]
+    fn a_message_without_a_subject_is_about_nothing() {
+        let (store, account, inbox) = setup();
+        let inbox = inbox.id;
+        let unnamed = |uid, id: &str, references: &[&str]| NewMessage {
+            subject: None,
+            ..mail(uid, id, references)
+        };
+        let batch = [
+            about("Lunch", 1, "a", &[]),
+            unnamed(2, "b", &["a"]),
+            about("Re:", 3, "c", &["a", "b"]),
+        ];
+        inserted(&store, account, inbox, &batch);
+        assert_eq!(conversation(&store, inbox, 1).1, ["a"]);
+        assert_eq!(conversation(&store, inbox, 2).1, ["b", "c"]);
     }
 
     #[test]
@@ -530,7 +646,7 @@ mod tests {
                     db.conn.execute(
                         "INSERT INTO messages (account_id, folder_id, uid, date, subject,
                                                message_id_hdr, in_reply_to_hdr, references_hdr)
-                         VALUES (?1, ?2, ?3, ?3, ?4, ?4, ?5, ?6)",
+                         VALUES (?1, ?2, ?3, ?3, 'hello', ?4, ?5, ?6)",
                         params![account.0, inbox.0, uid, id, in_reply_to, references],
                     )?;
                 }

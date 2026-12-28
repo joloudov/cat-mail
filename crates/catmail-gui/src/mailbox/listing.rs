@@ -12,6 +12,7 @@ use std::rc::Rc;
 use catmail_core::{
     AccountId, DraftSummary, FlagFilter, Flags, FolderId, MessageId, MessageSummary, OutboxEntry,
 };
+use catmail_frontend::composer::ComposeFrom;
 use catmail_frontend::mailbox::commands::Change;
 use catmail_frontend::mailbox::conversation::Opened;
 use catmail_frontend::mailbox::list::{
@@ -337,6 +338,18 @@ pub fn selected_id(w: Window) -> Option<MessageId> {
         Some(RowId::Message(id)) => Some(id),
         _ => None,
     }
+}
+
+/// Returns the messages the selected row stands for (reactive): its own, and in a list by
+/// conversation the others of its conversation there.
+pub fn selected_messages(w: Window) -> Vec<MessageSummary> {
+    let all = |row: &Row| Some(row.conversation()?.messages().cloned().collect());
+    selected_row(w, all).unwrap_or_default()
+}
+
+/// Returns what editing the selected row opens, if it is a draft (reactive).
+pub fn edits_selected(w: Window) -> Option<ComposeFrom> {
+    selected_row(w, ComposeFrom::editing)
 }
 
 /// Returns the selected draft summary, if a draft row is selected (reactive).

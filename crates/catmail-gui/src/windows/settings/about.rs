@@ -53,7 +53,8 @@ pub fn about() -> impl IntoElement {
                 .items_center()
                 .gap(px(16.0))
                 .child(
-                    svg(|| ImageSrc::svg_markup(APP_ICON))
+                    image(ImageSrc::svg_markup(APP_ICON))
+                        .test_id("about-icon")
                         .w(px(64.0))
                         .h(px(64.0))
                         .flex_shrink_0(),

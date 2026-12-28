@@ -5,7 +5,7 @@ use std::collections::HashSet;
 
 use catmail_types::{
     Address, Attribution, DraftBody, DraftContent, ForwardField, IdentityId, Message, Quote,
-    QuoteHead,
+    QuoteHead, has_forward_prefix, has_reply_prefix,
 };
 
 use crate::body::filename::safe_filename;
@@ -91,26 +91,18 @@ pub(crate) fn reply_recipients(message: &Message, own: &[Own], all: bool) -> Rep
 }
 
 fn reply_subject(subject: &str) -> String {
-    prefixed(
-        subject,
-        "Re",
-        &["re:", "re：", "回复:", "回复：", "答复:", "答复："],
-    )
+    prefixed(subject, "Re", has_reply_prefix)
 }
 
 pub(crate) fn forward_subject(subject: &str) -> String {
-    prefixed(
-        subject,
-        "Fwd",
-        &["fwd:", "fw:", "fwd：", "fw：", "转发:", "转发："],
-    )
+    prefixed(subject, "Fwd", has_forward_prefix)
 }
 
-/// Prepends `prefix: ` to `subject` unless it already starts with one of `known` prefixes.
-fn prefixed(subject: &str, prefix: &str, known: &[&str]) -> String {
+/// Prepends `prefix: ` to `subject` unless it `has` one already, in any of the languages
+/// conversations know.
+fn prefixed(subject: &str, prefix: &str, has: fn(&str) -> bool) -> String {
     let subject = subject.trim();
-    let lower = subject.to_lowercase();
-    if known.iter().any(|known| lower.starts_with(known)) {
+    if has(subject) {
         subject.to_owned()
     } else {
         format!("{prefix}: {subject}")
@@ -198,7 +190,6 @@ mod tests {
                 flags: Flags::empty(),
                 has_attachments: false,
                 labels: Vec::new(),
-                others: Vec::new(),
             },
             reply_to: Vec::new(),
             message_id: Some("m1@example.com".into()),
@@ -323,6 +314,8 @@ mod tests {
         assert_eq!(reply_subject("hello"), "Re: hello");
         assert_eq!(reply_subject("RE: hello"), "RE: hello");
         assert_eq!(reply_subject("回复：你好"), "回复：你好");
+        assert_eq!(reply_subject("AW: hallo"), "AW: hallo");
+        assert_eq!(reply_subject("Refund: order 5"), "Re: Refund: order 5");
         assert_eq!(reply_subject(""), "Re: ");
     }
 

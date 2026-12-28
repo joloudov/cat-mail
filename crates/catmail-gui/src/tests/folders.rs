@@ -81,7 +81,7 @@ fn unified_folders_lead_the_sidebar_and_fold() {
         .unwrap();
     app.wait_for_within("label:Expand bob@example.com", WAIT)
         .unwrap();
-    for name in ["Inbox", "Drafts", "Trash"] {
+    for name in ["Unified Folders", "Inbox", "Drafts", "Trash"] {
         assert!(app.screen().shows(name), "{name}");
     }
     assert!(!app.screen().shows("Projects"));
@@ -90,6 +90,12 @@ fn unified_folders_lead_the_sidebar_and_fold() {
     // A click anywhere on the row expands it.
     app.press("Folders").unwrap();
     app.wait_for_within("Projects", WAIT).unwrap();
+
+    // Not every account has a folder that has no role: the row tells which do.
+    let from = "alice@example.com\nbob@example.com";
+    assert!(!app.screen().shows(from));
+    app.hover("Projects").unwrap();
+    app.wait_for_within(from, WAIT).unwrap();
 
     // The unified folder lists matching folders of both accounts.
     app.press("Projects").unwrap();

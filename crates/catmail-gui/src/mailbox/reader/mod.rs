@@ -70,6 +70,12 @@ const SHOWN_ANYWAY: Duration = Duration::from_secs(1);
 #[derive(Clone, Default)]
 struct BodyHeight(f32);
 
+/// Returns the height of the page's web view, and whether that cuts the page short
+/// (reactive): a page taller than the web view can be is shown down to there.
+fn view_height(w: Window) -> (f32, bool) {
+    web::view_height(w.local::<BodyHeight>().with(|h| h.0))
+}
+
 /// Counter incremented by "Try again" to re-trigger loading.
 #[derive(Clone, Default)]
 struct Retry(u64);
@@ -299,7 +305,7 @@ impl web::RemoteImagesAt for Open {
 
 /// Reveals a hidden WebView once WebKit paints up to the reported `BodyHeight`, preventing blank flashes as the view grows.
 fn page_painted(w: Window, height: f32) {
-    let page_height = w.local::<BodyHeight>().with_untracked(|h| h.0);
+    let (page_height, _) = untracked(|| view_height(w));
     if !catmail_frontend::html::tall_enough(height, page_height) {
         return;
     }

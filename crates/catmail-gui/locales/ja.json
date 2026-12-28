@@ -155,6 +155,7 @@
   "sidebar.compose": "作成",
   "sidebar.compose_hint": "作成 (%{shortcut})",
   "sidebar.settings_hint": "設定 (%{shortcut})",
+  "sidebar.unified_folders": "統合フォルダ",
   "sidebar.accounts": "アカウント",
   "sidebar.folders": "フォルダ",
   "sidebar.labels": "ラベル",
@@ -260,6 +261,7 @@
   "reader.hide_details": "詳細を隠す",
   "reader.earlier_messages": "以前のメール %{count} 件",
   "reader.one_earlier_message": "以前のメール 1 件",
+  "reader.cut_short": "メールが長すぎるため、全体を表示できません。",
   "reader.hide_earlier_messages": "以前のメールを隠す",
   "reader.loading": "メールを読み込んでいます…",
   "reader.unnamed_attachment": "名称未設定の添付ファイル",
@@ -302,6 +304,7 @@
 
   "composer.new_message": "新規メール",
   "composer.forwarded_message": "転送メッセージ",
+  "composer.quoted_text": "引用文",
   "composer.cc_bcc": "Cc、Bcc",
   "composer.message_body": "本文",
   "composer.send": "送信",

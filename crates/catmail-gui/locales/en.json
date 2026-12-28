@@ -155,6 +155,7 @@
   "sidebar.compose": "Compose",
   "sidebar.compose_hint": "Compose (%{shortcut})",
   "sidebar.settings_hint": "Settings (%{shortcut})",
+  "sidebar.unified_folders": "Unified Folders",
   "sidebar.accounts": "Accounts",
   "sidebar.folders": "Folders",
   "sidebar.labels": "Labels",
@@ -260,6 +261,7 @@
   "reader.hide_details": "Hide details",
   "reader.earlier_messages": "%{count} earlier messages",
   "reader.one_earlier_message": "1 earlier message",
+  "reader.cut_short": "This message is too long to show in full.",
   "reader.hide_earlier_messages": "Hide earlier messages",
   "reader.loading": "Loading the message…",
   "reader.unnamed_attachment": "Unnamed attachment",
@@ -302,6 +304,7 @@
 
   "composer.new_message": "New message",
   "composer.forwarded_message": "Forwarded message",
+  "composer.quoted_text": "Quoted text",
   "composer.cc_bcc": "Cc, Bcc",
   "composer.message_body": "Message",
   "composer.send": "Send",
