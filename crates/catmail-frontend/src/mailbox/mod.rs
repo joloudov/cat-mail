@@ -145,11 +145,15 @@ impl Place {
             _ => return None,
         };
         let count: u32 = folders.iter().map(|f| f.total_count).sum();
-        let description = match (count, folders.len()) {
+        // By account, not by folder: one account can have two folders of the role.
+        let several = folders
+            .iter()
+            .any(|f| f.account_id != folders[0].account_id);
+        let description = match (count, several) {
             (0, _) => return None,
             (1, _) => Text::key("folder.empty_one_desc"),
-            (_, 1) => Text::key("folder.empty_many_desc").arg("count", count),
-            _ => Text::key("folder.empty_accounts_desc").arg("count", count),
+            (_, false) => Text::key("folder.empty_many_desc").arg("count", count),
+            (_, true) => Text::key("folder.empty_accounts_desc").arg("count", count),
         };
         Some(Emptying {
             folders: folders.iter().map(|f| f.id).collect(),
@@ -628,6 +632,23 @@ mod tests {
         assert_eq!(
             unified(FolderRole::Junk).unwrap().confirm.description,
             Text::key("folder.empty_one_desc")
+        );
+
+        // Two Trash folders in the only account that has one are still one account's.
+        let twice = [
+            account(
+                1,
+                vec![holding(14, 1, "Trash", 2), holding(16, 1, "Old/Trash", 3)],
+            ),
+            account(2, vec![holding(21, 2, "INBOX", 9)]),
+        ];
+        let both = Place::Unified(UnifiedFolder::Role(FolderRole::Trash))
+            .emptying(&twice)
+            .unwrap();
+        assert_eq!(both.folders, [FolderId(14), FolderId(16)]);
+        assert_eq!(
+            both.confirm.description,
+            Text::key("folder.empty_many_desc").arg("count", 5u32)
         );
 
         assert_eq!(folder(11), None, "not a folder to empty");
