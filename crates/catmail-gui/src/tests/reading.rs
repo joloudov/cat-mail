@@ -400,6 +400,64 @@ fn shift_click_checks_a_range_of_messages() {
 }
 
 #[test]
+fn mod_click_checks_a_row_without_opening_it_and_again_unchecks_it() {
+    let mail = TestMail::start();
+    let (mut desktop, _main) = mail.open();
+    let app = &mut desktop.app;
+    app.wait_for("3 unread").unwrap();
+
+    app.hold_keys("mod", true).unwrap();
+    app.press("text:Quarterly report").unwrap();
+    app.press("text:Lunch on Friday").unwrap();
+    app.press("text:Quarterly report").unwrap();
+    app.hold_keys("mod", false).unwrap();
+    assert_eq!(app.screen().count("id:reader"), Ok(0), "a row was opened");
+    app.press("label:Archive").unwrap();
+    wait_until("the one still checked is archived", || {
+        mail.on_server("Archive") == ["Lunch on Friday"]
+    });
+    assert_eq!(mail.on_server("INBOX").len(), 2);
+}
+
+#[test]
+fn a_nearer_shift_click_shortens_the_range() {
+    let mail = TestMail::start();
+    let (mut desktop, _main) = mail.open();
+    let app = &mut desktop.app;
+    app.wait_for("3 unread").unwrap();
+
+    app.press("label:Select >> nth=0").unwrap();
+    app.hold_keys("shift", true).unwrap();
+    app.press("label:Select >> nth=2").unwrap();
+    app.press("label:Select >> nth=1").unwrap();
+    app.hold_keys("shift", false).unwrap();
+    app.press("label:Archive").unwrap();
+    wait_until("the first two messages are archived", || {
+        mail.on_server("Archive").len() == 2
+    });
+    assert_eq!(mail.on_server("INBOX"), ["Lunch on Friday"]);
+}
+
+#[test]
+fn a_shift_click_from_an_unchecked_message_unchecks_the_range() {
+    let mail = TestMail::start();
+    let (mut desktop, _main) = mail.open();
+    let app = &mut desktop.app;
+    app.wait_for("3 unread").unwrap();
+
+    app.press_key("mod+a").unwrap();
+    app.press("label:Select >> nth=0").unwrap();
+    app.hold_keys("shift", true).unwrap();
+    app.press("label:Select >> nth=1").unwrap();
+    app.hold_keys("shift", false).unwrap();
+    app.press("label:Archive").unwrap();
+    wait_until("only the last message is archived", || {
+        mail.on_server("Archive") == ["Lunch on Friday"]
+    });
+    assert_eq!(mail.on_server("INBOX").len(), 2);
+}
+
+#[test]
 fn shift_click_on_an_avatar_checks_the_range() {
     let mail = TestMail::start();
     let (mut desktop, _main) = mail.open();

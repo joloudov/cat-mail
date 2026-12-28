@@ -4,6 +4,7 @@ use catmail_core::{ConversationRow, Flags, MessageId, MessageSummary};
 use catmail_frontend::format;
 use catmail_frontend::mailbox::list::{self, Line, Listing, ROW_LABELS, Row, RowId, Severity};
 use nsh_base::theme;
+use nsh_core::keymap::Modifiers;
 use nsh_core::prelude::*;
 
 use crate::buttons::Size;
@@ -190,11 +191,17 @@ fn row_box(rows: Rows, item: Memo<Option<Line>>) -> View {
         .on_mouse_leave(move |_: &MouseEvent| rows.leave(id()))
         .on_press(move |press: &PressEvent| {
             if let Some(id) = id() {
-                if press.modifiers.shift
-                    && let RowId::Message(message) = id
-                {
-                    select_range_to(w, message);
-                    return;
+                // As in any list: Shift runs a range to the row, Ctrl (Command on macOS)
+                // checks or unchecks it alone, and neither opens it.
+                if let RowId::Message(message) = id {
+                    if press.modifiers.shift {
+                        select_range_to(w, message);
+                        return;
+                    }
+                    if holds_mod(&press.modifiers) {
+                        toggle_checked(w, message);
+                        return;
+                    }
                 }
                 open(w, id);
                 if press.clicks == 2 {
@@ -353,6 +360,16 @@ fn message_row(rows: Rows, item: Memo<Option<Line>>) -> impl IntoElement {
                     .into_element()
             }
         }))
+}
+
+/// Whether the platform's command modifier is held: Command on macOS, Control elsewhere
+/// (nsh's `mod`).
+fn holds_mod(modifiers: &Modifiers) -> bool {
+    if cfg!(target_os = "macos") {
+        modifiers.cmd
+    } else {
+        modifiers.ctrl
+    }
 }
 
 /// Returns all user label display names for `message` (used by the reading pane).
