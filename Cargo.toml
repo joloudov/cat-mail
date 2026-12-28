@@ -144,15 +144,15 @@ mime_guess = "2.0.5"
 # Without default features: no JS runtime, sounds (GStreamer on Linux), WebSocket, HTTP or
 # updater; `svg` draws the icons, `webp` decodes the composer's WebP images (macOS decodes
 # them natively).
-nsh-core = "0.11.0"
-nsh-base = { version = "0.11.0", default-features = false }
-nsh-platform-linux = { version = "0.11.0", default-features = false, features = ["webview", "svg", "webp"] }
-nsh-platform-macos = { version = "0.11.0", default-features = false, features = ["svg"] }
-nsh-platform-windows = { version = "0.11.0", default-features = false, features = ["webview", "svg", "webp"] }
+nsh-core = "0.11.1"
+nsh-base = { version = "0.11.1", default-features = false }
+nsh-platform-linux = { version = "0.11.1", default-features = false, features = ["webview", "svg", "webp"] }
+nsh-platform-macos = { version = "0.11.1", default-features = false, features = ["svg"] }
+nsh-platform-windows = { version = "0.11.1", default-features = false, features = ["webview", "svg", "webp"] }
 # catmail-gui's window tests: its views on an engine without a window, driven as a user
 # would (`nsh_testing::Headless`). Without the JS runtime.
-nsh-engine = { version = "0.11.0", default-features = false }
-nsh-testing = { version = "0.11.0", default-features = false }
+nsh-engine = { version = "0.11.1", default-features = false }
+nsh-testing = { version = "0.11.1", default-features = false }
 # catmail-gui's AppKit shell: the main thread's futures on the main dispatch queue
 # (async-task), and the notification observers' blocks (the versions nsh's macOS platform
 # uses).
@@ -195,7 +195,7 @@ pollster = "1"
 # lookup.
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }
 # The pixels of the app's icon on Windows (its windows', its toasts'): nsh-core's resvg.
-resvg = { version = "0.48", default-features = false }
+resvg = { version = "0.51", default-features = false }
 # Packs those pixels into an `.ico` file; the version nsh uses, with only the ICO codec
 # (and the PNG one it takes).
 image = { version = "0.25.10", default-features = false, features = ["ico"] }
@@ -279,7 +279,7 @@ windows = { version = "0.62", features = [
 zip = { version = "9", default-features = false }
 # Opening at login in the Flatpak (the Background portal). The zbus already in the tree
 # (notifications, the keyring), its blocking calls on async-io.
-zbus = { version = "5.19.0", default-features = false, features = ["async-io", "blocking-api"] }
+zbus = { version = "5.19.1", default-features = false, features = ["async-io", "blocking-api"] }
 
 # Dependencies a little optimized in dev builds and tests (our crates stay at 0, for
 # quick rebuilds and debugging). Unoptimized, catmail-gui's unwind tables outgrew what
