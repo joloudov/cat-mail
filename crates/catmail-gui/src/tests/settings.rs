@@ -178,6 +178,25 @@ fn about_shows_the_version_and_opens_the_website_and_the_repository() {
     .unwrap();
 }
 
+/// The app icon masks the envelope's fold around the paw. An `svg` element draws without
+/// masks (the fold would run into the paw), so About shows the icon as a rasterized image.
+#[test]
+fn about_shows_the_app_icon_as_an_image() {
+    let mail = TestMail::start();
+    let (mut desktop, _main) = mail.open();
+    let app = &mut desktop.app;
+    app.press_key("mod+,").unwrap();
+    app.press("About").unwrap();
+    app.wait_for_within("id:about-icon", WAIT).unwrap();
+    let kind = app
+        .screen()
+        .layout_nodes()
+        .into_iter()
+        .find(|node| node.test_id.as_deref() == Some("about-icon"))
+        .map(|node| node.kind);
+    assert_eq!(kind, Some(nsh_core::ViewKind::Image));
+}
+
 #[test]
 fn templates_are_managed_in_settings_and_inserted_in_the_composer() {
     let mail = TestMail::start();
