@@ -80,8 +80,6 @@ fn window_placement_is_restored_when_the_main_window_reopens() {
             })
         })
     });
-    // Let the engine process the reported window state and keep the placement.
-    app.wait(std::time::Duration::from_millis(50)).unwrap();
     let saved = app.window_state("main").unwrap().unwrap().placement;
 
     desktop.close(&main);

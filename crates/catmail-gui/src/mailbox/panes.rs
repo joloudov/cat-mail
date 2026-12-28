@@ -25,7 +25,8 @@ enum Pane {
     Outbox,
 }
 
-/// User-adjusted sidebar and list widths persisted for the lifetime of the window.
+/// The window's sidebar and list widths while they are dragged: they start from the saved
+/// ones and are saved again when a drag ends.
 #[derive(Clone, Copy, PartialEq)]
 struct PaneWidths {
     sidebar: f32,
