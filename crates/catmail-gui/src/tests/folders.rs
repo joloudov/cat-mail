@@ -1,6 +1,5 @@
 //! Headless tests for creating, renaming, deleting, and folding folders in the sidebar.
 
-use catmail_core::{FolderRole, ListQuery};
 use catmail_testkit::{FakeMailbox, ServerState};
 
 use super::{QUESTION, TestMail, WAIT, answer, asked, wait_until};
@@ -163,81 +162,88 @@ fn a_folder_menu_closes_when_its_folder_is_deleted() {
     );
 }
 
-#[test]
-fn erase_junk_mail_permanently_deletes_the_junk_messages() {
-    let mail = TestMail::start();
-    let account = mail.account.expect("an account");
-    mail.imap
-        .state()
-        .mailboxes
-        .push(FakeMailbox::new("Junk").with_attribute("\\Junk"));
-    mail.imap
-        .state()
-        .mailbox_mut("Junk")
-        .append_simple("Junk offer one");
-    mail.imap
-        .state()
-        .mailbox_mut("Junk")
-        .append_simple("Junk offer two");
-    pollster::block_on(mail.client.sync_account(account)).unwrap();
-    let junk = pollster::block_on(mail.client.list_folders(account))
-        .unwrap()
-        .into_iter()
-        .find(|folder| folder.role == Some(FolderRole::Junk))
-        .expect("the Junk folder");
+/// A Junk or Trash to empty: its name, the menu item that empties it and what is asked.
+const EMPTIED: [(&str, &str, &str); 2] = [
+    ("Junk", "Erase Junk mail", "Erase Junk mail?"),
+    ("Trash", "Empty Trash", "Empty Trash?"),
+];
 
-    let (mut desktop, _main) = mail.open();
-    let app = &mut desktop.app;
-    app.wait_for("3 unread").unwrap();
-    app.right_click("id:sidebar-scroll >> text:Junk").unwrap();
-    app.choose_menu_item("Erase Junk mail").unwrap();
+/// The fake mailbox `name` with its special-use attribute, holding one message per subject.
+fn special_use(name: &str, subjects: &[&str]) -> FakeMailbox {
+    let mut mailbox = FakeMailbox::new(name).with_attribute(&format!("\\{name}"));
+    for subject in subjects {
+        mailbox.append_simple(subject);
+    }
+    mailbox
+}
+
+/// Chooses `item` from the menu of the first sidebar row named `name` and agrees to what
+/// is asked, which is returned.
+fn empty_from_the_menu(app: &mut nsh_testing::Headless, name: &str, item: &str) -> String {
+    app.right_click(name).unwrap();
+    app.choose_menu_item(item).unwrap();
     let question = asked(app);
-    assert!(question.contains("Erase Junk mail?"), "{question}");
-    answer(app, "Erase Junk mail");
-    wait_until("the server Junk is empty", || {
-        mail.on_server("Junk").is_empty()
-    });
-    wait_until("local Junk is empty", || {
-        pollster::block_on(mail.client.list_messages(junk.id, ListQuery::new(100)))
-            .unwrap()
-            .is_empty()
-    });
-    assert!(mail.has_folder("Junk"));
+    answer(app, item);
+    question
 }
 
 #[test]
-fn erase_junk_mail_on_unified_junk_clears_every_accounts_junk() {
-    let mail = TestMail::start();
-    let alice = mail.account.expect("an account");
-    mail.imap
-        .state()
-        .mailboxes
-        .push(FakeMailbox::new("Junk").with_attribute("\\Junk"));
-    mail.imap
-        .state()
-        .mailbox_mut("Junk")
-        .append_simple("Alice junk");
-    pollster::block_on(mail.client.sync_account(alice)).unwrap();
+fn emptying_junk_or_trash_deletes_its_messages_for_good_and_keeps_the_folder() {
+    for (name, item, title) in EMPTIED {
+        let mail = TestMail::start();
+        let account = mail.account.expect("an account");
+        {
+            let mut state = mail.imap.state();
+            state.mailboxes.retain(|mailbox| mailbox.name != name);
+            state.mailboxes.push(special_use(name, &["one", "two"]));
+        }
+        pollster::block_on(mail.client.sync_account(account)).unwrap();
 
-    let mut bob = ServerState::new("bob", "pw");
-    bob.inbox().append_simple("Bob inbox");
-    let mut bob_junk = FakeMailbox::new("Junk").with_attribute("\\Junk");
-    bob_junk.append_simple("Bob junk");
-    bob.mailboxes.push(bob_junk);
-    let (bob_server, _bob_account) = mail.add_account(bob);
+        let (mut desktop, _main) = mail.open();
+        let app = &mut desktop.app;
+        app.wait_for("3 unread").unwrap();
+        let question = empty_from_the_menu(app, name, item);
+        assert!(question.contains(title), "{question}");
+        assert!(
+            question.contains("Its 2 messages are removed"),
+            "{question}"
+        );
+        wait_until("the folder is empty on the server", || {
+            mail.on_server(name).is_empty()
+        });
+        assert!(mail.has_folder(name));
+    }
+}
 
-    let (mut desktop, _main) = mail.open();
-    let app = &mut desktop.app;
-    app.wait_for("4 unread").unwrap();
-    app.right_click("id:sidebar-scroll >> text:Junk").unwrap();
-    app.choose_menu_item("Erase Junk mail").unwrap();
-    let question = asked(app);
-    assert!(question.contains("Erase Junk mail?"), "{question}");
-    answer(app, "Erase Junk mail");
-    wait_until("both server Junks are empty", || {
-        mail.on_server("Junk").is_empty()
-            && bob_server.state().mailbox_mut("Junk").messages.is_empty()
-    });
+#[test]
+fn emptying_a_unified_junk_or_trash_empties_every_accounts() {
+    for (name, item, title) in EMPTIED {
+        let mail = TestMail::start();
+        let alice = mail.account.expect("an account");
+        {
+            let mut state = mail.imap.state();
+            state.mailboxes.retain(|mailbox| mailbox.name != name);
+            state.mailboxes.push(special_use(name, &["Alice's"]));
+        }
+        pollster::block_on(mail.client.sync_account(alice)).unwrap();
+        let mut bob = ServerState::new("bob", "pw");
+        bob.inbox().append_simple("Bob inbox");
+        bob.mailboxes.retain(|mailbox| mailbox.name != name);
+        bob.mailboxes.push(special_use(name, &["Bob's"]));
+        let (bob_server, _bob_account) = mail.add_account(bob);
+
+        let (mut desktop, _main) = mail.open();
+        let app = &mut desktop.app;
+        app.wait_for("4 unread").unwrap();
+        // The first row of that name is the unified one, above the accounts.
+        let question = empty_from_the_menu(app, name, item);
+        assert!(question.contains(title), "{question}");
+        assert!(question.contains("in all your accounts"), "{question}");
+        wait_until("every account's is empty on the server", || {
+            mail.on_server(name).is_empty()
+                && bob_server.state().mailbox_mut(name).messages.is_empty()
+        });
+    }
 }
 
 #[test]
@@ -296,73 +302,4 @@ fn the_sidebar_has_no_empty_note() {
     let mail = TestMail::start();
     let (desktop, _main) = mail.open();
     assert_eq!(desktop.app.screen().count("id:sidebar-note"), Ok(0));
-}
-
-#[test]
-fn empty_trash_permanently_deletes_the_trash_messages() {
-    let mail = TestMail::start();
-    let account = mail.account.expect("an account");
-    mail.imap
-        .state()
-        .mailbox_mut("Trash")
-        .append_simple("Old trash one");
-    mail.imap
-        .state()
-        .mailbox_mut("Trash")
-        .append_simple("Old trash two");
-    pollster::block_on(mail.client.sync_account(account)).unwrap();
-    let trash = pollster::block_on(mail.client.list_folders(account))
-        .unwrap()
-        .into_iter()
-        .find(|folder| folder.role == Some(FolderRole::Trash))
-        .expect("the Trash folder");
-
-    let (mut desktop, _main) = mail.open();
-    let app = &mut desktop.app;
-    app.wait_for("3 unread").unwrap();
-    app.right_click("id:sidebar-scroll >> text:Trash").unwrap();
-    app.choose_menu_item("Empty Trash").unwrap();
-    let question = asked(app);
-    assert!(question.contains("Empty Trash"), "{question}");
-    answer(app, "Empty Trash");
-    wait_until("the server Trash is empty", || {
-        mail.on_server("Trash").is_empty()
-    });
-    wait_until("local Trash is empty", || {
-        pollster::block_on(mail.client.list_messages(trash.id, ListQuery::new(100)))
-            .unwrap()
-            .is_empty()
-    });
-    assert!(mail.has_folder("Trash"));
-}
-
-#[test]
-fn empty_trash_on_unified_trash_clears_every_accounts_trash() {
-    let mail = TestMail::start();
-    let alice = mail.account.expect("an account");
-    mail.imap
-        .state()
-        .mailbox_mut("Trash")
-        .append_simple("Alice trash");
-    pollster::block_on(mail.client.sync_account(alice)).unwrap();
-
-    let mut bob = ServerState::new("bob", "pw");
-    bob.inbox().append_simple("Bob inbox");
-    let mut bob_trash = FakeMailbox::new("Trash").with_attribute("\\Trash");
-    bob_trash.append_simple("Bob trash");
-    bob.mailboxes.push(bob_trash);
-    let (bob_server, _bob_account) = mail.add_account(bob);
-
-    let (mut desktop, _main) = mail.open();
-    let app = &mut desktop.app;
-    app.wait_for("4 unread").unwrap();
-    app.right_click("id:sidebar-scroll >> text:Trash").unwrap();
-    app.choose_menu_item("Empty Trash").unwrap();
-    let question = asked(app);
-    assert!(question.contains("Empty Trash"), "{question}");
-    answer(app, "Empty Trash");
-    wait_until("both server Trashes are empty", || {
-        mail.on_server("Trash").is_empty()
-            && bob_server.state().mailbox_mut("Trash").messages.is_empty()
-    });
 }

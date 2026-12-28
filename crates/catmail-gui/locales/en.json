@@ -149,8 +149,9 @@
   "folder.delete.nested_folder_desc": "Its subfolders and all their messages are deleted from the server.",
   "folder.erase_junk_title": "Erase Junk mail?",
   "folder.empty_trash_title": "Empty Trash?",
-  "folder.erase_junk_desc": "Messages in Junk will be permanently deleted.",
-  "folder.empty_trash_desc": "Messages in Trash will be permanently deleted.",
+  "folder.empty_one_desc": "Its message is removed from the server and can't be brought back.",
+  "folder.empty_many_desc": "Its %{count} messages are removed from the server and can't be brought back.",
+  "folder.empty_accounts_desc": "Its %{count} messages, in all your accounts, are removed from the server and can't be brought back.",
 
   "sidebar.compose": "Compose",
   "sidebar.compose_hint": "Compose (%{shortcut})",

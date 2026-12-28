@@ -149,8 +149,9 @@
   "folder.delete.nested_folder_desc": "其子資料夾與所有郵件都將從伺服器刪除。",
   "folder.erase_junk_title": "清除垃圾郵件？",
   "folder.empty_trash_title": "清空垃圾桶？",
-  "folder.erase_junk_desc": "垃圾郵件中的郵件將被永久刪除。",
-  "folder.empty_trash_desc": "垃圾桶中的郵件將被永久刪除。",
+  "folder.empty_one_desc": "其中的郵件將從伺服器永久移除，無法復原。",
+  "folder.empty_many_desc": "其中的 %{count} 封郵件將從伺服器永久移除，無法復原。",
+  "folder.empty_accounts_desc": "所有帳號中的 %{count} 封郵件將從伺服器永久移除，無法復原。",
 
   "sidebar.compose": "撰寫",
   "sidebar.compose_hint": "撰寫 (%{shortcut})",

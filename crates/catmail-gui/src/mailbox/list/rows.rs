@@ -85,7 +85,7 @@ impl Rows {
     }
 
     fn checked(self, id: MessageId) -> bool {
-        self.checked.with(|c| c.0.contains(&id))
+        self.checked.with(|c| c.0.ids().contains(&id))
     }
 
     /// Returns display names for `message`'s user labels, excluding the folder currently viewed ([`ShownIn`]).

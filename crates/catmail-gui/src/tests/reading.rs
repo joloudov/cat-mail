@@ -363,6 +363,24 @@ fn mod_a_checks_every_listed_message() {
 }
 
 #[test]
+fn mod_a_in_the_search_box_leaves_the_messages_unchecked() {
+    let mail = TestMail::start();
+    let (mut desktop, _main) = mail.open();
+    let app = &mut desktop.app;
+    app.wait_for("3 unread").unwrap();
+
+    // With the focus in the search box the key selects its text, as in any text field.
+    app.press_key("mod+f").unwrap();
+    app.press_key("mod+a").unwrap();
+    app.wait(std::time::Duration::from_millis(50)).unwrap();
+    assert_eq!(
+        app.screen().count("label:Archive"),
+        Ok(0),
+        "the messages were checked"
+    );
+}
+
+#[test]
 fn shift_click_checks_a_range_of_messages() {
     let mail = TestMail::start();
     let (mut desktop, _main) = mail.open();

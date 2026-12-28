@@ -267,13 +267,15 @@ pub fn sidebar(w: Window) -> impl IntoElement {
                     move || compose::new_message(w),
                 )),
         )
-        .child(scroll().flex_1().test_id("sidebar-scroll").child(
-            view().px(px(12.0)).py(px(12.0)).child(each(
-                move || groups.get(),
-                |group| group.key.clone(),
-                move |g, _| group(w, g),
-            )),
-        ))
+        .child(
+            scroll()
+                .flex_1()
+                .child(view().px(px(12.0)).py(px(12.0)).child(each(
+                    move || groups.get(),
+                    |group| group.key.clone(),
+                    move |g, _| group(w, g),
+                ))),
+        )
         .child(
             view()
                 .flex_row()

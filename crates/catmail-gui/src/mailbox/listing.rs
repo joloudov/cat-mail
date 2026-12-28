@@ -2,11 +2,11 @@
 //!
 //! Delegates paging, day grouping, and selection logic to `catmail_frontend::mailbox::list`
 //! (`Listing`, `ListModel`) and exposes reactive nsh window-local signals for views in `list/`:
-//! - [`SelectedPlace`], [`Selected`], [`Checked`], [`CheckAnchor`], [`Loading`], [`SearchText`], [`LabelNames`], [`ShownIn`]
+//! - [`SelectedPlace`], [`Selected`], [`Checked`], [`Loading`], [`SearchText`], [`LabelNames`], [`ShownIn`]
 //! - [`run_change`]: executes message commands and advances selection when the active item leaves
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use catmail_core::{
@@ -16,8 +16,8 @@ use catmail_frontend::composer::ComposeFrom;
 use catmail_frontend::mailbox::commands::Change;
 use catmail_frontend::mailbox::conversation::Opened;
 use catmail_frontend::mailbox::list::{
-    Fetch, ListModel, Listing, Loaded, Row, RowId, Rows, SEARCH_DELAY, SERVER_SEARCH_DELAY, Select,
-    ServerSearch, Typed,
+    Checks, Fetch, ListModel, Listing, Loaded, Row, RowId, Rows, SEARCH_DELAY, SERVER_SEARCH_DELAY,
+    Select, ServerSearch, Typed,
 };
 use catmail_frontend::mailbox::{Place, Source};
 use nsh_core::element::ElementRef;
@@ -46,11 +46,7 @@ pub struct FromReader(pub Option<Opened>);
 
 /// Message IDs checked for bulk commands, independent of [`Selected`]. Always a subset of visible rows.
 #[derive(Clone, Default)]
-pub struct Checked(pub HashSet<MessageId>);
-
-/// Anchor message for Shift-click range checking; reset when the source or filter changes.
-#[derive(Clone, Copy, Default)]
-pub struct CheckAnchor(pub Option<MessageId>);
+pub struct Checked(pub Checks);
 
 /// Whether a list fetch is currently in flight (stored separately so [`Listing`] does not re-emit).
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -121,7 +117,6 @@ fn shown(w: Window, listing: Listing, fetch: Option<Fetch>) {
     set_shown_in(w);
     w.local::<Selected>().set(Selected(None));
     w.local::<Checked>().set(Checked::default());
-    w.local::<CheckAnchor>().set(CheckAnchor(None));
     if let Some(list) = w.kept::<ListRef>().with(|r| r.0) {
         list.scroll_to_index(0, Percentage(0.0), px(0.0), false);
     }
@@ -177,7 +172,7 @@ fn read(w: Window, fetch: Option<Fetch>) {
         let selected = w.local::<Selected>().with_untracked(|s| s.0);
         let loaded = w.local::<Checked>().with_untracked(|checked| {
             reads(w, |model, listing| {
-                model.loaded(&fetch, rows, listing, selected, &checked.0)
+                model.loaded(&fetch, rows, listing, selected, checked.0.ids())
             })
         });
         // Discard stale results because the active source changed while fetching.
@@ -201,7 +196,7 @@ fn show_loading(w: Window) {
 
 fn show_loaded(w: Window, loaded: Loaded) {
     if let Some(checked) = loaded.checked {
-        w.local::<Checked>().set(Checked(checked));
+        w.local::<Checked>().update(|c| c.0.drop_unlisted(&checked));
     }
     let replaced = matches!(loaded.rows, Some(Rows::Replace(..)));
     if let Some(rows) = loaded.rows {
@@ -377,7 +372,7 @@ fn selected_row<T>(w: Window, pick: impl FnOnce(&Row) -> Option<T>) -> Option<T>
 /// Returns checked messages in list order (reactive).
 pub fn checked_messages(w: Window) -> Vec<MessageSummary> {
     w.local::<Checked>()
-        .with(|c| w.local::<Listing>().with(|l| l.checked(&c.0)))
+        .with(|c| w.local::<Listing>().with(|l| l.checked(c.0.ids())))
 }
 
 /// Returns the messages a drag of the row `id` carries: the checked messages when it is one
@@ -385,14 +380,14 @@ pub fn checked_messages(w: Window) -> Vec<MessageSummary> {
 pub fn dragged(w: Window, id: MessageId) -> Vec<MessageSummary> {
     // Tracked: what follows the pointer names them, and follows the checks.
     w.local::<Checked>()
-        .with(|c| w.local::<Listing>().with(|l| l.dragged(id, &c.0)))
+        .with(|c| w.local::<Listing>().with(|l| l.dragged(id, c.0.ids())))
 }
 
 /// Removes `ids` from [`Checked`] after move or delete actions (important on Gmail where moved messages may remain in All Mail).
 fn uncheck(w: Window, ids: &[MessageId]) {
     let checked = w.local::<Checked>();
-    if checked.with_untracked(|c| ids.iter().any(|id| c.0.contains(id))) {
-        checked.update(|c| c.0.retain(|id| !ids.contains(id)));
+    if checked.with_untracked(|c| ids.iter().any(|id| c.0.ids().contains(id))) {
+        checked.update(|c| c.0.remove(ids));
     }
 }
 
@@ -498,49 +493,26 @@ pub fn clear_search(w: Window) -> Typed {
     typed
 }
 
+/// Checks `id`, or unchecks it; a Shift-click range then starts there.
 pub fn toggle_checked(w: Window, id: MessageId) {
-    w.local::<Checked>().update(|c| {
-        if !c.0.remove(&id) {
-            c.0.insert(id);
-        }
-    });
-    w.local::<CheckAnchor>().set(CheckAnchor(Some(id)));
+    w.local::<Checked>().update(|c| c.0.toggle(id));
 }
 
-/// Checks every currently visible message (the same set as the header checkbox) and
-/// anchors the next Shift-click range at the first row.
+/// Checks every listed message, as the heading's checkbox does.
 pub fn select_all_messages(w: Window) {
-    let ids: Vec<MessageId> = w
-        .local::<Listing>()
-        .with_untracked(|l| l.visible_messages().map(|m| m.id).collect());
-    let anchor = ids.first().copied();
-    w.local::<Checked>().set(Checked(ids.into_iter().collect()));
-    w.local::<CheckAnchor>().set(CheckAnchor(anchor));
+    w.local::<Checked>().set(Checked(Checks::all(listed(w))));
 }
 
-/// Clears checked messages and the Shift-click anchor.
-pub fn clear_checked(w: Window) {
-    w.local::<Checked>().set(Checked::default());
-    w.local::<CheckAnchor>().set(CheckAnchor(None));
-}
-
-/// Checks every visible message from the anchor through `target`, inclusive. With no live
-/// anchor (for example the first Shift-click), checks `target` and anchors there.
+/// Checks the listed messages from where the range starts through `target`
+/// ([`Checks::range_to`]).
 pub fn select_range_to(w: Window, target: MessageId) {
-    let anchor = w.local::<CheckAnchor>().with_untracked(|a| a.0);
-    let range = anchor.and_then(|from| {
-        w.local::<Listing>()
-            .with_untracked(|l| l.visible_messages_between(from, target))
-    });
-    match range {
-        Some(ids) => w.local::<Checked>().update(|c| {
-            c.0.extend(ids);
-        }),
-        None => {
-            w.local::<Checked>().update(|c| {
-                c.0.insert(target);
-            });
-            w.local::<CheckAnchor>().set(CheckAnchor(Some(target)));
-        }
-    }
+    let listed = listed(w);
+    w.local::<Checked>()
+        .update(|c| c.0.range_to(listed, target));
+}
+
+/// Returns the ids of the listed messages, from the top.
+fn listed(w: Window) -> Vec<MessageId> {
+    w.local::<Listing>()
+        .with_untracked(|l| l.messages().map(|m| m.id).collect())
 }

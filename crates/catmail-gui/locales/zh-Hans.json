@@ -149,8 +149,9 @@
   "folder.delete.nested_folder_desc": "其子文件夹及所有邮件都将从服务器上删除。",
   "folder.erase_junk_title": "清除垃圾邮件？",
   "folder.empty_trash_title": "清空废纸篓？",
-  "folder.erase_junk_desc": "垃圾邮件中的邮件将被永久删除。",
-  "folder.empty_trash_desc": "废纸篓中的邮件将被永久删除。",
+  "folder.empty_one_desc": "其中的邮件将从服务器上永久移除，无法恢复。",
+  "folder.empty_many_desc": "其中的 %{count} 封邮件将从服务器上永久移除，无法恢复。",
+  "folder.empty_accounts_desc": "所有账户中的 %{count} 封邮件将从服务器上永久移除，无法恢复。",
 
   "sidebar.compose": "写邮件",
   "sidebar.compose_hint": "写邮件 (%{shortcut})",

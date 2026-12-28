@@ -149,8 +149,9 @@
   "folder.delete.nested_folder_desc": "サブフォルダとすべてのメールがサーバーから削除されます。",
   "folder.erase_junk_title": "迷惑メールを消去しますか？",
   "folder.empty_trash_title": "ゴミ箱を空にしますか？",
-  "folder.erase_junk_desc": "迷惑メール内のメールは完全に削除されます。",
-  "folder.empty_trash_desc": "ゴミ箱内のメールは完全に削除されます。",
+  "folder.empty_one_desc": "中のメールはサーバーから完全に削除され、元に戻すことはできません。",
+  "folder.empty_many_desc": "中の %{count} 件のメールはサーバーから完全に削除され、元に戻すことはできません。",
+  "folder.empty_accounts_desc": "すべてのアカウントの %{count} 件のメールはサーバーから完全に削除され、元に戻すことはできません。",
 
   "sidebar.compose": "作成",
   "sidebar.compose_hint": "作成 (%{shortcut})",

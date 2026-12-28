@@ -1,9 +1,9 @@
-//! Sidebar context-menu commands for creating, renaming, and deleting folders.
+//! Sidebar context-menu commands for creating, renaming, and deleting folders, and for
+//! emptying Junk and Trash.
 
 use std::rc::Rc;
 
-use catmail_core::{AccountId, DeleteMode, FolderId, FolderRole, ListQuery};
-use catmail_frontend::confirm::Confirm;
+use catmail_core::{AccountId, FolderId};
 use catmail_frontend::mailbox::{AccountEntry, FolderMenuEntry, Place};
 use nsh_core::element::desktop::MenuItem;
 
@@ -15,35 +15,9 @@ use crate::shell::Window;
 use crate::shell::i18n;
 use crate::toast::report;
 
-/// Confirmation, menu, and error message keys for erasing every message of a role folder.
-#[derive(Clone, Copy)]
-struct EraseFolder {
-    role: FolderRole,
-    menu: &'static str,
-    title: &'static str,
-    description: &'static str,
-    error: &'static str,
-}
-
-const ERASE_TRASH: EraseFolder = EraseFolder {
-    role: FolderRole::Trash,
-    menu: "folder.menu.empty_trash",
-    title: "folder.empty_trash_title",
-    description: "folder.empty_trash_desc",
-    error: "error.empty_trash",
-};
-
-const ERASE_JUNK: EraseFolder = EraseFolder {
-    role: FolderRole::Junk,
-    menu: "folder.menu.erase_junk",
-    title: "folder.erase_junk_title",
-    description: "folder.erase_junk_desc",
-    error: "error.erase_junk",
-};
-
 /// Opens the context menu for `folder` (or the `account` heading when `None`) using [`AccountEntry::folder_menu_entries`]; does nothing if empty.
 pub fn folder_menu(w: Window, account: AccountId, folder: Option<FolderId>) {
-    let items = with_account(w, account, |entry| {
+    let mut items = with_account(w, account, |entry| {
         let mut items = Vec::new();
         for menu_entry in entry.folder_menu_entries(folder) {
             // Omit a leading separator if Rename is the first menu item.
@@ -55,25 +29,16 @@ pub fn folder_menu(w: Window, account: AccountId, folder: Option<FolderId>) {
                     .on_select(move || run(w, account, menu_entry)),
             );
         }
-        if let Some(folder) = folder {
-            let erase = match entry.folders.get(folder).and_then(|f| f.role) {
-                Some(FolderRole::Trash) => Some(ERASE_TRASH),
-                Some(FolderRole::Junk) => Some(ERASE_JUNK),
-                _ => None,
-            };
-            if let Some(erase) = erase {
-                if !items.is_empty() {
-                    items.push(MenuItem::separator());
-                }
-                items.push(MenuItem::new(i18n::t(erase.menu)).on_select(move || {
-                    let place = Place::Folder(folder);
-                    erase_messages(w, &place, erase);
-                }));
-            }
-        }
         items
-    });
-    if let Some(items) = items.filter(|items| !items.is_empty()) {
+    })
+    .unwrap_or_default();
+    if let Some(item) = folder.and_then(|folder| empty_item(w, Place::Folder(folder))) {
+        if !items.is_empty() {
+            items.push(MenuItem::separator());
+        }
+        items.push(item);
+    }
+    if !items.is_empty() {
         // Close it if a sync finds the folder (or the account) deleted meanwhile.
         let present = move || {
             accounts::with_entry(w, account, |entry| {
@@ -84,88 +49,39 @@ pub fn folder_menu(w: Window, account: AccountId, folder: Option<FolderId>) {
     }
 }
 
-/// Opens the context menu for a unified folder (under All Inboxes).
+/// Opens the context menu of a unified folder: only Junk and Trash have one, to empty them
+/// in every account.
 pub fn unified_menu(w: Window, place: Place) {
-    let mut items = Vec::new();
-    for erase in [ERASE_TRASH, ERASE_JUNK] {
-        if is_role_place(w, &place, erase.role) {
-            let target = place.clone();
-            if !items.is_empty() {
-                items.push(MenuItem::separator());
-            }
-            items.push(
-                MenuItem::new(i18n::t(erase.menu))
-                    .on_select(move || erase_messages(w, &target, erase)),
-            );
-        }
-    }
-    if items.is_empty() {
+    let Some(item) = empty_item(w, place.clone()) else {
         return;
-    }
-    let present = move || {
-        w.local::<Accounts>().with_untracked(|a| {
-            let Some(accounts) = a.0.as_deref() else {
-                return true;
-            };
-            place.is_in(accounts)
-        })
     };
-    w.open_menu_while(present, items);
+    // Close it if the unified folder goes (down to one account) meanwhile.
+    let present = move || w.local::<Accounts>().with(|a| place.is_in(a.list()));
+    w.open_menu_while(present, vec![item]);
 }
 
-/// Returns whether `place` names at least one folder with the special `role` (unified or
-/// account folder).
-fn is_role_place(w: Window, place: &Place, role: FolderRole) -> bool {
-    w.local::<Accounts>().with(|accounts| {
-        place
-            .folders(accounts.list())
-            .iter()
-            .any(|folder| folder.role == Some(role))
-    })
+/// Returns the menu item that empties `place`, if it is a Junk or Trash holding messages
+/// ([`Place::emptying`]).
+fn empty_item(w: Window, place: Place) -> Option<MenuItem> {
+    let label = with_accounts(w, |accounts| place.emptying(accounts))?
+        .confirm
+        .action;
+    Some(MenuItem::new(i18n::text_now(&label)).on_select(move || empty(w, &place)))
 }
 
-/// Permanently deletes every message in `place`'s folder(s) for `erase` after confirmation.
-fn erase_messages(w: Window, place: &Place, erase: EraseFolder) {
-    let folders = with_accounts(w, |accounts| {
-        place
-            .folders(accounts)
-            .iter()
-            .filter(|folder| folder.role == Some(erase.role))
-            .map(|folder| folder.id)
-            .collect::<Vec<_>>()
-    });
-    if folders.is_empty() {
+/// Asks, then deletes every message in `place`'s folders for good. What is asked is worked
+/// out again here: the menu may have been open while mail arrived.
+fn empty(w: Window, place: &Place) {
+    let Some(emptying) = with_accounts(w, |accounts| place.emptying(accounts)) else {
         return;
-    }
-    let answer = confirmed(
-        w,
-        Confirm {
-            title: i18n::key(erase.title),
-            description: i18n::key(erase.description),
-            action: i18n::key(erase.menu),
-        },
-    );
+    };
+    let answer = confirmed(w, emptying.confirm);
     w.spawn(async move {
         if !answer.await {
             return;
         }
-        let client = client();
-        let query = ListQuery::new(u32::MAX);
-        let mut ids = Vec::new();
-        for folder in folders {
-            match client.list_messages(folder, query.clone()).await {
-                Ok(messages) => ids.extend(messages.into_iter().map(|m| m.id)),
-                Err(e) => {
-                    report(w, i18n::key(erase.error), e);
-                    return;
-                }
-            }
-        }
-        if ids.is_empty() {
-            return;
-        }
-        if let Err(e) = client.delete_messages(ids, DeleteMode::Permanent).await {
-            report(w, i18n::key(erase.error), e);
+        if let Err(e) = client().empty_folders(emptying.folders).await {
+            report(w, emptying.failure, e);
         }
     });
 }
