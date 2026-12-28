@@ -200,7 +200,7 @@ resvg = { version = "0.51", default-features = false }
 # (and the PNG one it takes).
 image = { version = "0.25.10", default-features = false, features = ["ico"] }
 # Reads iTerm2 color schemes (XML property lists).
-quick-xml = "0.42.0"
+quick-xml = "0.43.0"
 rcgen = "0.14"
 # Checks the signature of the Windows app's update feed (Ed25519), and encrypts a backup
 # with a passphrase (ChaCha20-Poly1305, HKDF, HMAC): the ring rustls runs on.
@@ -208,8 +208,8 @@ ring = "0.17.14"
 # The Model Context Protocol (`catmail-mcp`): its tool macros and Streamable HTTP
 # service, without the client side, OAuth or reqwest.
 rmcp = { version = "3.9.0", default-features = false, features = ["server", "macros", "transport-streamable-http-server"] }
-rpassword = "7"
-rusqlite = { version = "0.43.0", features = ["bundled", "hooks"] }
+rpassword = "8"
+rusqlite = { version = "0.44.0", features = ["bundled", "hooks"] }
 # ring instead of the default aws-lc-rs: no cmake/NASM needed on Windows CI.
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 rustls-platform-verifier = "0.7.1"
